@@ -2,6 +2,23 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## November 29, 2026
+
+**Claude Haiku 5.5 and Claude Fable 5.2.** Adds `anthropic/claude-haiku-5-5` and
+`anthropic/claude-fable-5-2` to the model picker, both with the full low to max effort range. Both
+run on the OpenCode and Claude Agent harnesses.
+
+**New models on OpenCode Zen and OpenCode Go.** Zen gains Gemini 4 Neon and Hydrogen, Kimi K3.1 Pro,
+GLM 5.3 and 5.3 Flash, Qwen3.8 Max and Flash, DeepSeek V4.1 Flash, MiniMax M3, Mistral Large 4, and
+the Meta Muse Ember, Wonder, and Spark 1.3 models. Go gains Qwen4 Max, Hy4, LongCat 2.5, Kimi K3.1
+Pro, MiniMax M3.1 Flash, MiMo V2.6 Pro and Flash, Claude Haiku 5.5, GPT-6 Luna, and Grok 4.7. The
+Muse models offer low and above, because Open-Inspect has no `minimal` effort. Models from these
+groups are off until you enable them in **Settings › Models**. See
+[Available models](docs/AVAILABLE_MODELS.md).
+
+**GLM 5.3 Flash, GLM 5.4, and DeepSeek V4.1 Flash on their own plans.** Adds
+`zai-coding-plan/glm-5.3-flash`, `zai-coding-plan/glm-5.4`, and `deepseek/deepseek-flash`.
+
 ## November 24, 2026
 
 **Slack routing rules can start sessions with no repository.** A keyword rule under **Settings ›
