@@ -275,12 +275,13 @@
   },
   "devDependencies": {
     "@vitest/coverage-v8": "^5.1.0",
-    "typescript": "^5.7.2",
+    "oxc-parser": "^0.156.0",
+    "typescript": "^7.0.2",
     "vitest": "^5.1.0"
   },
   "dependencies": {
     "@octokit/webhooks-types": "^7.6.1",
-    "cron-parser": "^5.10.4",
+    "cron-parser": "^5.10.6",
     "zod": "^4.6.7"
   }
 }
