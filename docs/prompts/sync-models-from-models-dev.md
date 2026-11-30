@@ -66,9 +66,10 @@ before editing anything.
      `toggle` or `budget_tokens` option gets no `reasoning` block. Efforts here are authoritative,
      and a `Default effort` is only set where the harness already sends one (the Gemini models).
    - `ReasoningEffort` has no `minimal` level, which models.dev lists for the Muse models. Do not
-     silently drop it or widen the type. Flag every model affected, and either leave `minimal` out
-     (stating that you did) or, if the user approves, extend the type and every place that
-     enumerates efforts. Check this before adding any model that lists `minimal`.
+     silently drop it or widen the type. Flag every model affected and stop for the user's decision
+     before implementing it: either leave `minimal` out or extend the type and every place that
+     enumerates efforts. Do not omit `minimal` and continue on your own. Check this before adding
+     any model that lists `minimal`; models without it follow the rules below.
    - `anthropic`, `openai`, `xai`: use the sibling model's shape (same family, previous version) and
      confirm against models.dev. Efforts here are our own contract, so treat EFFORT DRIFT as
      advisory and ask before changing an existing model.

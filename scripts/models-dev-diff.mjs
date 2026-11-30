@@ -37,12 +37,18 @@ const NON_CHAT_TYPES = new Set([
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+function requireOperand(argv, index, flag) {
+  if (index >= argv.length || argv[index].startsWith("--"))
+    throw new Error(`${flag} requires a value`);
+  return argv[index];
+}
+
 function parseArgs(argv) {
   const args = { json: false, source: null, days: DEFAULT_RECENT_WINDOW_DAYS };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--json") args.json = true;
-    else if (argv[i] === "--source") args.source = argv[++i];
-    else if (argv[i] === "--days") args.days = Number(argv[++i]);
+    else if (argv[i] === "--source") args.source = requireOperand(argv, ++i, "--source");
+    else if (argv[i] === "--days") args.days = Number(requireOperand(argv, ++i, "--days"));
     else throw new Error(`Unknown argument: ${argv[i]}`);
   }
   if (!Number.isFinite(args.days) || args.days <= 0) throw new Error("--days must be positive");
@@ -136,10 +142,10 @@ function analyze(catalog, modelsDev, days) {
     const newestByFamily = new Map();
     for (const model of group.models) {
       const found = upstream.models[model.id.slice(providerId.length + 1)];
-      if (found?.family && found.release_date) {
+      const releasedAt = Date.parse(found?.release_date ?? "");
+      if (found?.family && Number.isFinite(releasedAt)) {
         const prior = newestByFamily.get(found.family);
-        if (!prior || found.release_date > prior)
-          newestByFamily.set(found.family, found.release_date);
+        if (prior === undefined || releasedAt > prior) newestByFamily.set(found.family, releasedAt);
       }
     }
 
@@ -172,9 +178,10 @@ function analyze(catalog, modelsDev, days) {
       else if (!isEligible(model)) entry.skippedUpstream.ineligible++;
       else {
         const released = model.release_date ?? "";
-        const recent = Date.parse(released) >= cutoff;
+        const releasedAt = Date.parse(released);
+        const recent = releasedAt >= cutoff;
         const newestInFamily = model.family ? newestByFamily.get(model.family) : undefined;
-        const newerThanFamily = newestInFamily !== undefined && released > newestInFamily;
+        const newerThanFamily = newestInFamily !== undefined && releasedAt > newestInFamily;
         if (!recent && !newerThanFamily) {
           entry.skippedUpstream.old++;
           continue;
