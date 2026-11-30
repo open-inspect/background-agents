@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Compare the in-repo MODEL_CATALOG with the models.dev catalog and print what is
- * missing, retired, or drifted. Read-only: it never edits the repository.
+ * missing, deprecated, superseded as the default, or drifted. Read-only: it never edits the repository.
  *
  *   node scripts/models-dev-diff.mjs [--json] [--source <api.json>] [--days <n>]
  *
@@ -108,6 +108,28 @@ function isEligible(model) {
   );
 }
 
+function isCurrentRelease(upstreamId, model) {
+  return !ALIAS_SUFFIX.test(upstreamId) && !TIER_SUFFIX.test(upstreamId) && isEligible(model);
+}
+
+/** Newest same-family model that is current upstream and strictly newer than `since`. */
+function newestInFamily(upstream, providerId, family, since, implemented) {
+  const sinceAt = Date.parse(since ?? "");
+  let best = null;
+  for (const [upstreamId, model] of Object.entries(upstream.models)) {
+    const releasedAt = Date.parse(model.release_date ?? "");
+    if (model.family !== family || !Number.isFinite(releasedAt)) continue;
+    if (!isCurrentRelease(upstreamId, model) || !(releasedAt > sinceAt)) continue;
+    if (!best || releasedAt > best.releasedAt) {
+      const id = `${providerId}/${upstreamId}`;
+      best = { id, released: model.release_date, releasedAt, implemented: implemented.has(id) };
+    }
+  }
+  if (!best) return null;
+  const { releasedAt: _releasedAt, ...result } = best;
+  return result;
+}
+
 function sameEfforts(a, b) {
   return JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 }
@@ -139,6 +161,20 @@ function analyze(catalog, modelsDev, days) {
     report.providers.push(entry);
     if (!upstream) continue;
 
+    const defaultModel = group.models.find((model) => model.default);
+    const defaultUpstream = defaultModel?.id.slice(providerId.length + 1);
+    const defaultFound = defaultUpstream ? upstream.models[defaultUpstream] : undefined;
+    if (defaultModel && defaultFound?.family) {
+      const newer = newestInFamily(
+        upstream,
+        providerId,
+        defaultFound.family,
+        defaultFound.release_date,
+        implemented
+      );
+      if (newer) report.defaultNewer = { id: defaultModel.id, family: defaultFound.family, newer };
+    }
+
     const newestByFamily = new Map();
     for (const model of group.models) {
       const found = upstream.models[model.id.slice(providerId.length + 1)];
@@ -156,7 +192,15 @@ function analyze(catalog, modelsDev, days) {
         entry.missingUpstream.push(model.id);
         continue;
       }
-      if (found.status === "deprecated") entry.deprecatedUpstream.push(model.id);
+      if (found.status === "deprecated") {
+        entry.deprecatedUpstream.push({
+          id: model.id,
+          family: found.family ?? null,
+          suggestedReplacement: found.family
+            ? newestInFamily(upstream, providerId, found.family, found.release_date, implemented)
+            : null,
+        });
+      }
       const have = model.reasoning?.efforts ?? null;
       const want = efforts(found);
       if (!sameEfforts(have, want)) {
@@ -248,13 +292,26 @@ function render(report, meta) {
     }
     for (const id of p.missingUpstream)
       lines.push(`- MISSING UPSTREAM \`${id}\` (retired or renamed?)`);
-    for (const id of p.deprecatedUpstream) lines.push(`- DEPRECATED UPSTREAM \`${id}\``);
+    for (const d of p.deprecatedUpstream) {
+      const replacement = d.suggestedReplacement
+        ? `; suggested replacement \`${d.suggestedReplacement.id}\`${d.suggestedReplacement.implemented ? "" : " (not in the catalog)"}`
+        : "; no same-family replacement found";
+      lines.push(`- DEPRECATED UPSTREAM \`${d.id}\`${replacement}`);
+    }
     for (const d of p.effortDrift) {
       lines.push(
         `- EFFORT DRIFT \`${d.id}\` catalog [${d.catalog?.join(", ") ?? "-"}] vs models.dev [${d.modelsDev?.join(", ") ?? "-"}]${d.authoritative ? " (authoritative)" : " (advisory)"}`
       );
     }
     lines.push("");
+  }
+  if (report.defaultNewer) {
+    const { id, family, newer } = report.defaultNewer;
+    lines.push(
+      `## Default model`,
+      `- DEFAULT NEWER \`${id}\` (family ${family}) has newer \`${newer.id}\` released ${newer.released}${newer.implemented ? "" : " (not yet in the catalog)"}`,
+      ""
+    );
   }
   lines.push("## Providers on models.dev we do not implement (informational)", "");
   for (const u of report.untrackedProviders.slice(0, 15)) {

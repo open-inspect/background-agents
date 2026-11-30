@@ -6,8 +6,9 @@ repeatedly: it reads first, proposes, and only edits what the report supports.
 ---
 
 You are keeping Open-Inspect's model catalog current with [models.dev](https://models.dev). Find
-models that should be added, models that were retired, and metadata that drifted, then implement the
-additions.
+models that should be added, models that are deprecated and should be removed, a default model that
+has been superseded, and metadata that drifted, then implement the additions, removals, and default
+bump.
 
 ## 1. Gather facts (do not read models.dev by hand)
 
@@ -43,7 +44,12 @@ is `<provider>/<models.dev model id>`. The report's sections mean:
 - **NEW**: in models.dev, not in the catalog, recent or newer than the shipped member of its family.
   Dated pins, `-latest` aliases, `-free`/`-contributor` tiers, deprecated, non-text, and
   non-tool-calling models are already filtered out.
-- **MISSING UPSTREAM / DEPRECATED UPSTREAM**: shipped, but models.dev dropped or deprecated it.
+- **DEPRECATED UPSTREAM**: shipped, but models.dev marks it deprecated. These are removed (rule 6).
+  The report suggests the newest same-family model as the replacement and says when that model is
+  not in the catalog yet.
+- **MISSING UPSTREAM**: shipped, but models.dev no longer lists it. This is only a hint that it was
+  retired or renamed; see rule 6 before removing.
+- **DEFAULT NEWER**: the `default: true` model has a newer model in the same family (rule 7).
 - **EFFORT DRIFT**: the catalog's reasoning efforts differ from models.dev's `effort` option.
 - **Providers we do not implement**: informational only.
 
@@ -78,16 +84,28 @@ before editing anything.
 5. **Codex** (`openai/*` only): add a `codex` block only when the pinned native Codex release in
    `packages/sandbox-images/toolchain.json` accepts the model. If you cannot establish that, do not
    add it and say so. Model the block on the same-family sibling (`default`, `additionalEfforts`).
-6. **Never remove a shipped model automatically.** Removal strands saved preferences, automations,
-   and integrations. List retired or deprecated models in the PR description with a proposed
-   replacement. Only add a replacement mapping in `retiredModelReplacement` in `models.ts` if the
-   user approves.
-7. **New providers**: do not implement them. They need credentials, auth, and routing work. Report
+6. **Remove deprecated models.** Every `DEPRECATED UPSTREAM` model is removed from the catalog.
+   - Removal must not strand saved preferences, automations, or integrations, so add a mapping for
+     each removed model in `retiredModelReplacement` in `models.ts`, pointing at the report's
+     suggested same-family replacement. The replacement must be in the catalog: if it is "not in the
+     catalog", add it under the rules above first. If it fails those rules, or the report found no
+     same-family replacement, add no mapping and say so; the model then falls back to the default.
+   - Keep the existing mappings. If a model they point at is itself removed, repoint them at its
+     replacement so no mapping ever targets a model that is not in the catalog.
+   - Do not remove a model on `MISSING UPSTREAM` alone: models.dev lags and omits models that are
+     still served. For `opencode` and `opencode-go`, remove it only when it is also absent from the
+     live Zen or Go list above (it is broken today). For other providers, do not remove it; list it
+     in the report for a human decision.
+   - Never remove the `default: true` model. Move the default first (rule 7).
+7. **Bump a superseded default.** When the report prints `DEFAULT NEWER`, move `default: true` to
+   the newer same-family model, adding it first under the rules above if it is not in the catalog.
+   Only move it to a generally available release, never a preview. Keep the previous default in the
+   catalog unless rule 6 removes it. The default must stay in a group with `enabledByDefault: true`.
+8. **New providers**: do not implement them. They need credentials, auth, and routing work. Report
    them only if a missing model family is clearly first-party.
-8. **`enabledByDefault`** stays as the group already defines it. Do not change it. Do not change the
-   `default: true` model.
+9. **`enabledByDefault`** stays as the group already defines it. Do not change it.
 
-If there is nothing to add, stop and say so. Do not edit files to touch up drift.
+If there is nothing to add, remove, or bump, stop and say so. Do not edit files to touch up drift.
 
 ## 3. Implement (one atomic change per run)
 
@@ -115,9 +133,37 @@ CI.
    for example "**GPT-6.2 Astra and Sol.** Adds `openai/gpt-6.2-astra` and `openai/gpt-6.2-sol` to
    the model picker...". Group models released together.
 
+### Removing a model
+
+For every removed model, undo each of the steps above:
+
+1. `models.ts`: delete the entry and add or repoint its `retiredModelReplacement` mapping (rule 6).
+2. `models.test.ts`: drop the ID from the provider's list constant and add a case to the retired
+   selection test showing the mapping, next to the existing `gpt-5.3-codex` case.
+3. `harnesses.test.ts`, `opencode-gateway-efforts.json`, `AVAILABLE_MODELS.md`, and
+   `choosing-a-model.mdx` (including the Codex effort table): delete the model's row or entry.
+4. Search the repository for the removed ID, for example `git grep -n 'claude-sonnet-4-5'`. Fix any
+   non-test reference that would now point at a model that is not in the catalog (docs examples such
+   as the `!model` flag in `docs/integrations/` and `packages/docs/content/docs/integrations/`).
+   Test fixtures that only use the ID as an opaque string may stay; anything that validates it
+   against the catalog must move to a model that is still in it. Leave the frozen
+   `reasoning-models.json` and migration SQL alone.
+5. `CHANGELOG.md`: say which models were removed and what they map to.
+
+### Bumping the default
+
+1. Move `default: true` in `models.ts`. `DEFAULT_MODEL` and the exactly-one-default check follow.
+2. Update every place that names the default: the "deployment default model" sentence in
+   `packages/docs/content/docs/models/choosing-a-model.mdx`, and any hard-coded fallback in runtime
+   code. Find them with `git grep -n '<old default id>'` and `git grep -n 'DEFAULT_MODEL'`; for
+   example the `request.model || "..."` fallback in `packages/control-plane/src/sandbox/client.ts`.
+   Do not edit database migration SQL.
+3. In the PR description, call out that this changes the model for every session, automation, and
+   integration that has no explicit model.
+
 Follow `AGENTS.md`: build `@open-inspect/shared` before dependents, use a conventional commit
-(`feat: add <model> model support`), keep the subject under 72 characters, and put the detail in the
-PR body.
+(`feat: add <model> model support`, or `feat: remove deprecated models and bump default model`),
+keep the subject under 72 characters, and put the detail in the PR body.
 
 ## 4. Verify
 
@@ -128,7 +174,7 @@ npm run test:integration -w @open-inspect/control-plane   # only if preferences/
 cd packages/sandbox-runtime && pytest tests/ -q           # fixture and price tests
 npm run lint:fix && npm run format
 npm run typecheck
-npm run models:diff                                       # the added models must no longer appear as NEW
+npm run models:diff                                       # no NEW, DEPRECATED UPSTREAM, or DEFAULT NEWER left
 ```
 
 ## 5. Report
@@ -137,7 +183,9 @@ Finish with:
 
 - The models.dev retrieval date and `Source SHA-256`.
 - A table of every NEW model with the decision (added / skipped) and the reason.
-- Retired or deprecated models and proposed replacements, not yet applied.
+- Models removed, each with the replacement mapping added (or why there is none).
+- The default model before and after, or confirmation that it was already current.
+- `MISSING UPSTREAM` models you did not remove, and why.
 - Effort drift needing a human decision.
 - Shipped models missing from the live Zen or Go list (these fail at runtime).
 - Anything you could not verify (especially Codex support).
