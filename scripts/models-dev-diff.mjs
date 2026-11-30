@@ -24,6 +24,8 @@ const TIER_SUFFIX = /(-free|-contributor(-free)?)$/u;
 // Only these gateways forward the models.dev effort list to the model; for every other
 // provider the catalog's efforts are our own contract, so drift there is advisory.
 const EFFORT_PASSTHROUGH_PROVIDERS = new Set(["opencode", "opencode-go"]);
+// models.dev marks pre-release models "alpha" or "beta".
+const PREVIEW_STATUSES = new Set(["alpha", "beta"]);
 const NON_CHAT_TYPES = new Set([
   "image",
   "video",
@@ -108,18 +110,27 @@ function isEligible(model) {
   );
 }
 
-function isCurrentRelease(upstreamId, model) {
-  return !ALIAS_SUFFIX.test(upstreamId) && !TIER_SUFFIX.test(upstreamId) && isEligible(model);
+function isStableRelease(upstreamId, model) {
+  return (
+    !ALIAS_SUFFIX.test(upstreamId) &&
+    !TIER_SUFFIX.test(upstreamId) &&
+    !PREVIEW_STATUSES.has(model.status) &&
+    isEligible(model)
+  );
 }
 
-/** Newest same-family model that is current upstream and strictly newer than `since`. */
+/**
+ * Newest stable same-family model. Previews are excluded because a default or a retirement
+ * mapping must never point at one. Pass `since` to require a strictly newer release (a default
+ * upgrade); omit it to accept any sibling (a replacement for a deprecated model).
+ */
 function newestInFamily(upstream, providerId, family, since, implemented) {
-  const sinceAt = Date.parse(since ?? "");
+  const sinceAt = since === undefined ? -Infinity : Date.parse(since);
   let best = null;
   for (const [upstreamId, model] of Object.entries(upstream.models)) {
     const releasedAt = Date.parse(model.release_date ?? "");
     if (model.family !== family || !Number.isFinite(releasedAt)) continue;
-    if (!isCurrentRelease(upstreamId, model) || !(releasedAt > sinceAt)) continue;
+    if (!isStableRelease(upstreamId, model) || !(releasedAt > sinceAt)) continue;
     if (!best || releasedAt > best.releasedAt) {
       const id = `${providerId}/${upstreamId}`;
       best = { id, released: model.release_date, releasedAt, implemented: implemented.has(id) };
@@ -197,7 +208,7 @@ function analyze(catalog, modelsDev, days) {
           id: model.id,
           family: found.family ?? null,
           suggestedReplacement: found.family
-            ? newestInFamily(upstream, providerId, found.family, found.release_date, implemented)
+            ? newestInFamily(upstream, providerId, found.family, undefined, implemented)
             : null,
         });
       }

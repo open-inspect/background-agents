@@ -30,12 +30,16 @@ For `opencode` and `opencode-go`, models.dev can lag the gateways, so confirm av
 the live model lists. They are the source of truth for what a key can actually call:
 
 ```bash
-curl -s https://opencode.ai/zen/v1/models | jq -r '.data[].id'          # Zen -> opencode/<id>
-curl -s https://opencode.ai/inference/go/v1/models | jq -r '.data[] | select(.type=="chat") | .id'  # Go -> opencode-go/<id>
+set -o pipefail   # a failed fetch must fail the pipeline, and an empty list must fail jq -e
+curl -fsS https://opencode.ai/zen/v1/models | jq -er '.data[].id'          # Zen -> opencode/<id>
+curl -fsS https://opencode.ai/inference/go/v1/models | jq -er '.data[] | select(.type=="chat") | .id'  # Go -> opencode-go/<id>
 ```
 
-A shipped model absent from its live list is broken today, not merely deprecated. Treat a candidate
-absent from the live list as not yet available and skip it.
+A list counts as evidence only if the fetch succeeded and returned at least one model. If a fetch
+fails or comes back empty, treat that list as unavailable: do not remove, skip, or report any model
+as missing on its evidence, and list the gap under "could not verify" in the report. When a list is
+valid, a shipped model absent from it is broken today, not merely deprecated, and a candidate absent
+from it is not yet available, so skip it.
 
 The implemented providers are derived from the catalog's ID prefixes (`anthropic`, `openai`, `xai`,
 `opencode`, `opencode-go`, `kimi-code-plan-global`, `zai-coding-plan`, `deepseek` today). A model ID
@@ -91,11 +95,13 @@ before editing anything.
      catalog", add it under the rules above first. If it fails those rules, or the report found no
      same-family replacement, add no mapping and say so; the model then falls back to the default.
    - Keep the existing mappings. If a model they point at is itself removed, repoint them at its
-     replacement so no mapping ever targets a model that is not in the catalog.
+     replacement. If it has no replacement, repoint them at the current `default: true` model. Never
+     leave a mapping that targets a model that is not in the catalog.
    - Do not remove a model on `MISSING UPSTREAM` alone: models.dev lags and omits models that are
      still served. For `opencode` and `opencode-go`, remove it only when it is also absent from the
-     live Zen or Go list above (it is broken today). For other providers, do not remove it; list it
-     in the report for a human decision.
+     live Zen or Go list above (it is broken today), and only when that list was fetched
+     successfully and is not empty. If the fetch failed or was empty, keep the model and report the
+     gap. For other providers, do not remove it; list it in the report for a human decision.
    - Never remove the `default: true` model. Move the default first (rule 7).
 7. **Bump a superseded default.** When the report prints `DEFAULT NEWER`, move `default: true` to
    the newer same-family model, adding it first under the rules above if it is not in the catalog.
@@ -174,8 +180,12 @@ npm run test:integration -w @open-inspect/control-plane   # only if preferences/
 cd packages/sandbox-runtime && pytest tests/ -q           # fixture and price tests
 npm run lint:fix && npm run format
 npm run typecheck
-npm run models:diff                                       # no NEW, DEPRECATED UPSTREAM, or DEFAULT NEWER left
+npm run models:diff                                       # no DEPRECATED UPSTREAM or DEFAULT NEWER left
 ```
+
+Every NEW entry still listed must be one you skipped on purpose with a decision recorded in the
+report (a skipped model stays absent from the catalog, so it keeps appearing). No NEW entry may
+remain that you added or have no decision for.
 
 ## 5. Report
 
@@ -187,5 +197,6 @@ Finish with:
 - The default model before and after, or confirmation that it was already current.
 - `MISSING UPSTREAM` models you did not remove, and why.
 - Effort drift needing a human decision.
-- Shipped models missing from the live Zen or Go list (these fail at runtime).
+- Shipped models missing from a valid live Zen or Go list (these fail at runtime), and any list that
+  could not be fetched or was empty.
 - Anything you could not verify (especially Codex support).
