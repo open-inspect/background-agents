@@ -257,7 +257,7 @@ Region you choose.
 
 1. Choose any AWS Region where the Claude model is available in Amazon Bedrock. Open the model's
    card in the Amazon Bedrock console and copy its inference profile ID, such as
-   `us.anthropic.claude-haiku-4-5-20251001-v1:0`.
+   `us.anthropic.claude-haiku-5-5` or `global.anthropic.claude-haiku-5-5`.
 2. Enable the model for the AWS account once. With an identity that has `aws-marketplace:Subscribe`,
    `aws-marketplace:Unsubscribe`, and `aws-marketplace:ViewSubscriptions`, open the model in the
    Amazon Bedrock console model catalog and submit Anthropic's first-time use form. Until AWS
@@ -274,7 +274,7 @@ Region you choose.
    inference profile ID:
 
    ```bash
-   CLASSIFICATION_MODEL=bedrock/us-east-1/us.anthropic.claude-haiku-4-5-20251001-v1:0
+   CLASSIFICATION_MODEL=bedrock/us-east-1/us.anthropic.claude-haiku-5-5
    CLASSIFICATION_BEDROCK_API_KEY=<long-term Amazon Bedrock API key>
    ```
 

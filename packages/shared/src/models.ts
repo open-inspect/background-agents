@@ -741,7 +741,7 @@ export function normalizeModelId(modelId: string): string {
 
 /**
  * Check if a model name is valid.
- * Accepts both prefixed ("anthropic/claude-haiku-4-5") and bare ("claude-haiku-4-5") formats.
+ * Accepts both prefixed ("anthropic/claude-haiku-5-5") and bare ("claude-haiku-5-5") formats.
  */
 export function isValidModel(model: string): model is ValidModel {
   return VALID_MODELS.includes(normalizeModelId(model) as ValidModel);
@@ -885,8 +885,8 @@ export function isValidReasoningEffort(model: string, effort: string): boolean {
  * Normalizes bare Claude model names first, then splits on "/".
  *
  * @example
- * extractProviderAndModel("anthropic/claude-haiku-4-5") // { provider: "anthropic", model: "claude-haiku-4-5" }
- * extractProviderAndModel("claude-haiku-4-5") // { provider: "anthropic", model: "claude-haiku-4-5" }
+ * extractProviderAndModel("anthropic/claude-haiku-5-5") // { provider: "anthropic", model: "claude-haiku-5-5" }
+ * extractProviderAndModel("claude-haiku-5-5") // { provider: "anthropic", model: "claude-haiku-5-5" }
  * extractProviderAndModel("openai/gpt-6-sol") // { provider: "openai", model: "gpt-6-sol" }
  */
 export function extractProviderAndModel(modelId: string): { provider: string; model: string } {
