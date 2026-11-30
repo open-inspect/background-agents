@@ -132,7 +132,8 @@ class OpencodeHarness:
         message_cost_usd: float | None = None
         try:
             async for event in self.stream_events(prompt):
-                if event.get("type") == "error":
+                # A failed subagent is the parent's tool result, not the turn's outcome.
+                if event.get("type") == "error" and not event.get("isSubtask"):
                     error_message = str(event.get("error") or "Unknown error")
                 if event.get("type") == "step_finish" and "messageCostUsd" in event:
                     message_cost_usd = event["messageCostUsd"]
