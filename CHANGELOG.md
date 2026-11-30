@@ -2,6 +2,74 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## November 30, 2026
+
+**Run the web app on your AWS instance.** Setting `web` in the AWS Terraform environment runs the
+web app as an opt-in container beside the control plane, so the deployment needs neither Vercel nor
+Cloudflare. See [The web app on the instance](docs/AWS_BRING_UP.md#the-web-app-on-the-instance).
+
+**Retired OpenCode models removed.** Removes models the OpenCode gateways no longer serve:
+`opencode/qwen3.7-max`, `opencode-go/grok-4.6`, `opencode-go/glm-5.1`, `opencode-go/kimi-k2.6`,
+`opencode-go/deepseek-v4-flash`, `opencode-go/deepseek-v4-flash-vision-exp`,
+`opencode-go/qwen3.7-max`, and `opencode-go/qwen3.6-plus`. Saved selections move to
+`opencode/qwen3.8-max`, `opencode-go/grok-4.7`, `opencode-go/glm-5.3`, `opencode-go/kimi-k3`,
+`opencode-go/deepseek-v4.1-flash` (for both DeepSeek V4 Flash models), `opencode-go/qwen3.8-max`,
+and `opencode-go/qwen3.7-plus` respectively.
+
+## November 29, 2026
+
+**The OpenCode harness runs OpenCode 2.** Models, integrations, and subscriptions work as before,
+but tools in a repository's `.opencode/tool` are no longer loaded, repository plugins must use the
+OpenCode 2 format, and Code Mode, the `question` tool, and worktree tools are off. See
+[OpenCode 2](packages/docs/content/docs/models/agent-harnesses.mdx#opencode-2).
+
+**Claude Haiku 5.5 and Claude Fable 5.2.** Adds `anthropic/claude-haiku-5-5` and
+`anthropic/claude-fable-5-2` to the model picker, both with the full low to max effort range. Both
+run on the OpenCode and Claude Agent harnesses.
+
+**New models on OpenCode Zen and OpenCode Go.** Zen gains Gemini 4 Neon and Hydrogen, Kimi K3.1 Pro,
+GLM 5.3 and 5.3 Flash, Qwen3.8 Max and Flash, DeepSeek V4.1 Flash, MiniMax M3, Mistral Large 4, and
+the Meta Muse Ember, Wonder, and Spark 1.3 models. Go gains Qwen4 Max, Hy4, LongCat 2.5, Kimi K3.1
+Pro, MiniMax M3.1 Flash, MiMo V2.6 Pro and Flash, Claude Haiku 5.5, GPT-6 Luna, and Grok 4.7. The
+Muse models offer low and above, because Open-Inspect has no `minimal` effort. Models from these
+groups are off until you enable them in **Settings › Models**. See
+[Available models](docs/AVAILABLE_MODELS.md).
+
+**GLM 5.3 Flash, GLM 5.4, and DeepSeek V4.1 Flash on their own plans.** Adds
+`zai-coding-plan/glm-5.3-flash`, `zai-coding-plan/glm-5.4`, and `deepseek/deepseek-flash`.
+
+**Deprecated models removed, and the default moves to Claude Sonnet 5.5.** Removes the models
+models.dev marks deprecated: `anthropic/claude-sonnet-4-5` and `anthropic/claude-opus-4-5`;
+`opencode/kimi-k2.5`, `opencode/kimi-k2.6`, `opencode/glm-5`, `opencode/glm-5.1`, and
+`opencode/glm-5.2`; `opencode-go/glm-5.2`, `opencode-go/longcat-2.0`, `opencode-go/mimo-v2.5`,
+`opencode-go/mimo-v2.5-pro`, and `opencode-go/minimax-m2.7`; `zai-coding-plan/glm-5.2`; and
+`deepseek/deepseek-v4-flash`. Saved selections move to the newest model in the same family (for
+example Sonnet 4.5 to Sonnet 5.5, Kimi K2.x to Kimi K3, GLM 5.x to GLM 5.3); `opencode-go/mimo-v2.5`
+has no replacement and falls back to the default. The deployment default model, and the Linear bot's
+default, are now `anthropic/claude-sonnet-5-5` (was Sonnet 4.6). The Slack and GitHub bots and the
+classifier default to `claude-haiku-5-5` (was Haiku 4.5), and Linear's `model:sonnet`, `model:opus`,
+and `model:haiku` labels point at the 5.5 models. This changes the model for every session,
+automation, and integration that has no explicit model.
+
+## November 26, 2026
+
+**The MCP server is hosted by the control plane.** Point your MCP client at `/mcp` with a personal
+access token instead of running the local server. See the
+[control plane README](packages/control-plane/README.md#hosted-mcp-server).
+
+**Sentry alert automations accept issue alert rule notifications.** See
+[Automations](docs/AUTOMATIONS.md).
+
+## November 25, 2026
+
+**Concurrent runs and time budget for automations.** A recurring schedule can allow up to 10 runs at
+once, and any automation can set its own time budget. See
+[Concurrent Runs](docs/AUTOMATIONS.md#concurrent-runs) and
+[Execution timeout](packages/docs/content/docs/automations/index.mdx#execution-timeout).
+
+**GitHub reviews cancel the previous review.** Starting a new review on a PR cancels that PR's
+in-flight review session. See [GitHub integration](docs/integrations/GITHUB.md).
+
 ## November 24, 2026
 
 **Slack routing rules can start sessions with no repository.** A keyword rule under **Settings ›
