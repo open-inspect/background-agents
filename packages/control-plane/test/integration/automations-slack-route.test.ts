@@ -96,7 +96,7 @@ describe("POST /automations — slack_event validation (integration)", () => {
         .run();
     }
 
-    function postTeamAutomation(): Promise<Response> {
+    function postTeamAutomation(overrides: Record<string, unknown> = {}): Promise<Response> {
       return serviceFetch("https://test.local/automations", {
         method: "POST",
         as,
@@ -109,6 +109,7 @@ describe("POST /automations — slack_event validation (integration)", () => {
           triggerConfig: {
             conditions: [{ type: "slack_channel", operator: "any_of", value: ["C1"] }],
           },
+          ...overrides,
         }),
       });
     }
@@ -129,6 +130,15 @@ describe("POST /automations — slack_event validation (integration)", () => {
       expect(automation.ownerTeamId).toBe(TEAM);
       const candidates = await new SlackChannelStore(env.DB).getSlackAutomationsForChannel("C1");
       expect(candidates.map((row) => row.id)).toEqual([automation.id]);
+    });
+
+    it("defaults a missing eventType to message.posted, as older clients send", async () => {
+      await bindChannel(TEAM);
+      const response = await postTeamAutomation({ eventType: undefined });
+      expect(response.status).toBe(201);
+      const { automation } = await response.json<{ automation: { id: string } }>();
+      const row = await new AutomationStore(env.DB).getById(automation.id);
+      expect(row?.event_type).toBe("message.posted");
     });
 
     it.each([
@@ -159,18 +169,6 @@ describe("POST /automations — slack_event validation (integration)", () => {
     );
     // text_match is optional; the channel-only config passes validation and only
     // later fails at repo resolution in the test env.
-    expect(res.status).not.toBe(400);
-  });
-
-  it("accepts a slack_event without an eventType, as clients before reaction triggers send", async () => {
-    const res = await postAutomation(
-      createBody({
-        eventType: undefined,
-        triggerConfig: {
-          conditions: [{ type: "slack_channel", operator: "any_of", value: ["C1"] }],
-        },
-      })
-    );
     expect(res.status).not.toBe(400);
   });
 

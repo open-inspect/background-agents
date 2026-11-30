@@ -183,13 +183,15 @@ export function normalizeSlackReaction(
     permalink: channelMeta?.permalink,
     threadTs,
     ts: message.ts,
-    actorUserId: input.user,
+    // The event schema takes exactly one actor: a bot by its bot id, else the person.
+    actorUserId: input.botId ? undefined : input.user,
     botId: input.botId,
     text,
     reaction,
     contextBlock: buildSlackContextBlock({
       channelLabel: slackChannelLabel(channel, channelMeta?.channelName),
       actorUserId: input.user,
+      botId: input.botId,
       permalink: channelMeta?.permalink,
       text,
       reaction,

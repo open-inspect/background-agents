@@ -192,6 +192,13 @@ describe("normalizeSlackReaction", () => {
     );
   });
 
+  it("names a bot reactor by its bot id alone, as the event schema requires", () => {
+    const event = normalizeSlackReaction({ ...reactionInput, botId: "B777" });
+    expect(slackAutomationEventSchema.safeParse(event).success).toBe(true);
+    expect(event).toMatchObject({ botId: "B777", actorUserId: undefined });
+    expect(event!.contextBlock).toContain("bot B777 reacted with :ticket:");
+  });
+
   it("returns null for a message without text", () => {
     expect(
       normalizeSlackReaction({ ...reactionInput, message: { ts: "1.1", text: "  " } })
