@@ -314,6 +314,15 @@ class OpenCodeServer:
             name = server.get("name", "")
             if not name:
                 continue
+            if name == OI_MCP_SERVER_NAME:
+                self.record_boot_warning(
+                    scope="mcp",
+                    message=(
+                        f"MCP server {name!r} is skipped: the name is reserved for the "
+                        "Open-Inspect session tools; rename it in Settings > MCP Servers"
+                    ),
+                )
+                continue
             if server.get("type") == "remote":
                 entry: dict[str, Any] = {"type": "remote", "url": server.get("url", "")}
                 marker = managed_marker(server)

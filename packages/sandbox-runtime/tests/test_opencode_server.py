@@ -363,3 +363,12 @@ async def test_a_restored_api_key_for_a_managed_subscription_is_replaced(tmp_pat
         await make_server(tmp_path)._seed_managed_credentials(client)
     assert deleted == ["/api/credential/cred_key"]
     assert created == ["openai"]
+
+
+def test_a_session_server_named_oi_is_skipped_for_the_builtin_tools(tmp_path):
+    server = make_server(tmp_path)
+    config = server._build_mcp_config(
+        [{"name": "oi", "type": "remote", "url": "https://example.com/mcp"}]
+    )
+    assert config == {}
+    assert server.record_boot_warning.call_args.kwargs["scope"] == "mcp"
