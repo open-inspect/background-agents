@@ -541,7 +541,7 @@ GOOGLE_CLIENT_SECRET=
 # CLASSIFICATION_OPENAI_API_KEY; a Bedrock model ("bedrock/<aws-region>/<inference-profile-id>")
 # requires CLASSIFICATION_BEDROCK_API_KEY; an Anthropic model uses
 # CLASSIFICATION_ANTHROPIC_API_KEY, falling back to ANTHROPIC_API_KEY.
-# CLASSIFICATION_MODEL=claude-haiku-4-5
+# CLASSIFICATION_MODEL=claude-haiku-5-5
 # CLASSIFICATION_REASONING_EFFORT=low
 
 # Security secrets (from Step 4)

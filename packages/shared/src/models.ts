@@ -69,16 +69,9 @@ export const MODEL_CATALOG = [
         },
       },
       {
-        id: "anthropic/claude-sonnet-4-5",
-        name: "Claude Sonnet 4.5",
-        description: "Balanced performance",
-        reasoning: { efforts: ["high", "max"], default: "max" },
-      },
-      {
         id: "anthropic/claude-sonnet-4-6",
         name: "Claude Sonnet 4.6",
         description: "Balanced, fast coding",
-        default: true,
         reasoning: { efforts: ["low", "medium", "high", "max"], default: "high" },
       },
       {
@@ -94,16 +87,11 @@ export const MODEL_CATALOG = [
         id: "anthropic/claude-sonnet-5-5",
         name: "Claude Sonnet 5.5",
         description: "Latest Sonnet, fast and intelligent",
+        default: true,
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
           default: "high",
         },
-      },
-      {
-        id: "anthropic/claude-opus-4-5",
-        name: "Claude Opus 4.5",
-        description: "Most capable",
-        reasoning: { efforts: ["high", "max"], default: "max" },
       },
       {
         id: "anthropic/claude-opus-4-6",
@@ -305,8 +293,6 @@ export const MODEL_CATALOG = [
     category: "OpenCode Zen",
     enabledByDefault: false,
     models: [
-      { id: "opencode/kimi-k2.5", name: "Kimi K2.5", description: "Moonshot AI" },
-      { id: "opencode/kimi-k2.6", name: "Kimi K2.6", description: "Moonshot AI" },
       {
         id: "opencode/kimi-k3",
         name: "Kimi K3",
@@ -333,14 +319,6 @@ export const MODEL_CATALOG = [
         name: "Qwen3.8 Flash",
         description: "Alibaba Cloud",
         reasoning: { efforts: ["low", "medium", "xhigh"], default: undefined },
-      },
-      { id: "opencode/glm-5", name: "GLM 5", description: "Z.ai 744B MoE" },
-      { id: "opencode/glm-5.1", name: "GLM 5.1", description: "Z.ai" },
-      {
-        id: "opencode/glm-5.2",
-        name: "GLM 5.2",
-        description: "Z.ai",
-        reasoning: { efforts: ["high", "max"], default: undefined },
       },
       {
         id: "opencode/glm-5.3",
@@ -475,12 +453,6 @@ export const MODEL_CATALOG = [
         description: "Z.ai",
         reasoning: { efforts: ["low", "high", "max"], default: undefined },
       },
-      {
-        id: "opencode-go/glm-5.2",
-        name: "GLM 5.2",
-        description: "Z.ai",
-        reasoning: { efforts: ["high", "max"], default: undefined },
-      },
       { id: "opencode-go/glm-5.1", name: "GLM 5.1", description: "Z.ai" },
       {
         id: "opencode-go/kimi-k3.1-pro",
@@ -497,7 +469,6 @@ export const MODEL_CATALOG = [
       { id: "opencode-go/kimi-k2.7-code", name: "Kimi K2.7 Code", description: "Moonshot AI" },
       { id: "opencode-go/kimi-k2.6", name: "Kimi K2.6", description: "Moonshot AI" },
       { id: "opencode-go/longcat-2.5", name: "LongCat 2.5", description: "Meituan" },
-      { id: "opencode-go/longcat-2.0", name: "LongCat 2.0", description: "Meituan" },
       {
         id: "opencode-go/deepseek-v4.1-flash",
         name: "DeepSeek V4.1 Flash",
@@ -518,8 +489,6 @@ export const MODEL_CATALOG = [
       },
       { id: "opencode-go/mimo-v2.6-pro", name: "MiMo V2.6 Pro", description: "Xiaomi" },
       { id: "opencode-go/mimo-v2.6-flash", name: "MiMo V2.6 Flash", description: "Xiaomi" },
-      { id: "opencode-go/mimo-v2.5", name: "MiMo V2.5", description: "Xiaomi" },
-      { id: "opencode-go/mimo-v2.5-pro", name: "MiMo V2.5 Pro", description: "Xiaomi" },
       {
         id: "opencode-go/minimax-m3.1-flash",
         name: "MiniMax M3.1 Flash",
@@ -533,7 +502,6 @@ export const MODEL_CATALOG = [
       // Go's docs list minimax-m2.5 too, but opencode does not resolve
       // opencode-go/minimax-m2.5 at the pinned version — it is reachable as
       // opencode/minimax-m2.5 on Zen. Re-add when the harness exposes it.
-      { id: "opencode-go/minimax-m2.7", name: "MiniMax M2.7", description: "MiniMax" },
       {
         id: "opencode-go/muse-spark-1.3-contributor",
         name: "Muse Spark 1.3 Contributor",
@@ -657,7 +625,6 @@ export const MODEL_CATALOG = [
     category: "Z.AI Coding Plan",
     enabledByDefault: false,
     models: [
-      { id: "zai-coding-plan/glm-5.2", name: "GLM 5.2", description: "Z.AI Coding Plan" },
       { id: "zai-coding-plan/glm-5.3", name: "GLM 5.3", description: "Z.AI Coding Plan" },
       {
         id: "zai-coding-plan/glm-5.3-flash",
@@ -672,7 +639,6 @@ export const MODEL_CATALOG = [
     enabledByDefault: false,
     models: [
       { id: "deepseek/deepseek-flash", name: "DeepSeek V4.1 Flash", description: "Fast model" },
-      { id: "deepseek/deepseek-v4-flash", name: "DeepSeek V4 Flash", description: "Fast model" },
       { id: "deepseek/deepseek-v4-pro", name: "DeepSeek V4 Pro", description: "Most capable" },
     ],
   },
@@ -742,7 +708,7 @@ const MODEL_DISPLAY_NAMES = new Map<string, string>(
  * models that are no longer in the catalog.
  *
  * @example
- * getModelDisplayName("anthropic/claude-sonnet-4-5") // "Claude Sonnet 4.5"
+ * getModelDisplayName("anthropic/claude-sonnet-4-6") // "Claude Sonnet 4.6"
  */
 export function getModelDisplayName(modelId: string): string {
   return MODEL_DISPLAY_NAMES.get(normalizeModelId(modelId)) ?? modelId;
@@ -781,12 +747,27 @@ export function isValidModel(model: string): model is ValidModel {
   return VALID_MODELS.includes(normalizeModelId(model) as ValidModel);
 }
 
+const RETIRED_MODEL_REPLACEMENTS: Readonly<Record<string, ValidModel>> = {
+  "openai/gpt-5.3-codex": "openai/gpt-6-sol",
+  "openai/gpt-5.3-codex-spark": "openai/gpt-6-sol",
+  "anthropic/claude-sonnet-4-5": "anthropic/claude-sonnet-5-5",
+  "anthropic/claude-opus-4-5": "anthropic/claude-opus-5-5",
+  "opencode/kimi-k2.5": "opencode/kimi-k3",
+  "opencode/kimi-k2.6": "opencode/kimi-k3",
+  "opencode/glm-5": "opencode/glm-5.3",
+  "opencode/glm-5.1": "opencode/glm-5.3",
+  "opencode/glm-5.2": "opencode/glm-5.3",
+  "opencode-go/glm-5.2": "opencode-go/glm-5.3",
+  "opencode-go/longcat-2.0": "opencode-go/longcat-2.5",
+  "opencode-go/mimo-v2.5-pro": "opencode-go/mimo-v2.6-pro",
+  "opencode-go/minimax-m2.7": "opencode-go/minimax-m3",
+  "zai-coding-plan/glm-5.2": "zai-coding-plan/glm-5.4",
+  "deepseek/deepseek-v4-flash": "deepseek/deepseek-flash",
+};
+
 function retiredModelReplacement(model: string): ValidModel | undefined {
   const normalized = normalizeModelId(model);
-  if (normalized === "openai/gpt-5.3-codex" || normalized === "openai/gpt-5.3-codex-spark") {
-    return "openai/gpt-6-sol";
-  }
-  return undefined;
+  return RETIRED_MODEL_REPLACEMENTS[normalized];
 }
 
 /** Normalize a supported or retired model selection without choosing a default. */
