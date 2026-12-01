@@ -344,6 +344,11 @@ cancelled (best effort). A launch whose run stops running before its session exi
 that session one best-effort cancel instead of its first prompt (`isRunActiveForSession`), logging
 `scheduler.launch_stopped_run_ended`. Other trigger types reject it.
 
+A `github_event` automation on `pull_request.opened`, `.synchronize` or `.ready_for_review` may set
+`commitStatusContext`. Its firings record the event's head SHA in the invocation's
+`trigger_metadata`, and each run posts a commit status there through the GitHub App: `pending` once
+it starts, `success` or `failure` from the run-complete callback or the recovery sweep.
+
 #### Webhook triggers
 
 Webhook automations are called with their API key (`Authorization: Bearer <key>`) instead of a user
