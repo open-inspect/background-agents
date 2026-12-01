@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { computeHmacHex, verifyCallbackSignature } from "@open-inspect/shared/auth";
 import type { AutomationRunRow } from "../db/automation-store";

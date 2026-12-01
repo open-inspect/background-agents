@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import type { ExecutionContext as HonoExecutionContext } from "hono";
 import type { ControlPlaneFetcher } from "@open-inspect/shared/service-auth";
 import { vi } from "vitest";

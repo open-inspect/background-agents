@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { buildServiceAuthHeaders, type ServiceName } from "@open-inspect/shared/service-auth";
 import { createExecutionContext, env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

@@ -7,7 +7,7 @@
  * supply the principal.
  */
 
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TeamMembershipStore } from "../db/team-memberships";
 import { TeamRepositoryGrantStore } from "../db/team-repository-grants";

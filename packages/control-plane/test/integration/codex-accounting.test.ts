@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, expect, it } from "vitest";
 import type { SessionSnapshot } from "@open-inspect/shared/types/server-messages";
 import { initNamedSession, queryDO, seedMessage, waitForSandboxStatus } from "./helpers";

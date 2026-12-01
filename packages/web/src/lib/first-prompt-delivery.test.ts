@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { firstPromptDelivery, type FirstPromptDelivery } from "./first-prompt-delivery";
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 
 const prompt: Parameters<FirstPromptDelivery["send"]>[1] = {
   content: "Fix the bug",

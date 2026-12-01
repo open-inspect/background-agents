@@ -7,8 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import * as matchers from "@testing-library/jest-dom/matchers";
 import { MetadataSection as MetadataSectionComponent } from "./metadata-section";
 import { toast } from "sonner";
-import { TEST_MODELS } from "@open-inspect/shared";
-import { getModelDisplayName } from "@open-inspect/shared/models";
+import { getModelDisplayName, TEST_MODELS } from "@open-inspect/shared/models";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 

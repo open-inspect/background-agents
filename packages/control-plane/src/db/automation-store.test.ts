@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, expect, it } from "vitest";
 import { AutomationStore, type AutomationRow } from "./automation-store";
 import { MAX_D1_QUERY_PARAMETERS } from "./query-limits";

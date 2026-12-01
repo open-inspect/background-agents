@@ -7,7 +7,7 @@
  * supply the principal.
  */
 
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as AuthenticateModule from "../auth/authenticate";
 import { HttpError, resolveRepoOrError } from "./shared";

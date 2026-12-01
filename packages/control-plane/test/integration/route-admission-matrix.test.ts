@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 /**
  * Drives every catalog route through the deployed Worker with each credential
  * class it can meet, so each endpoint has one Request/Response observation of

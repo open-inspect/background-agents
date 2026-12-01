@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AutomationListItem, ListAutomationsResponse } from "@open-inspect/shared";
 import { SwrFetchError } from "@/lib/swr-fetch-error";
 import { useAutomation, useAutomations } from "./use-automations";
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 
 let authSession: { data: { user: { id: string } } | null; status: string } = {
   data: { user: { id: "user-1" } },

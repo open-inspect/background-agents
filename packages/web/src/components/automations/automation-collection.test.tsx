@@ -8,7 +8,7 @@ import type { AutomationListItem } from "@open-inspect/shared";
 import { TeamAutomations } from "@/components/teams/team-automations";
 import { AutomationCollection } from "./automation-collection";
 import { browserApiFetch } from "@/lib/browser-api-fetch";
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 
 expect.extend(matchers);
 afterEach(cleanup);

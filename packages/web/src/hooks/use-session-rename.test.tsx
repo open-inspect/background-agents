@@ -10,7 +10,7 @@ import type { SessionListSummary } from "@open-inspect/shared/types/sessions";
 import { buildSessionsPageKey, type SessionListResponse } from "@/lib/session-list";
 import { useSessionRename } from "./use-session-rename";
 import { toast } from "sonner";
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 

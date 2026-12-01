@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { processSlackCompletion, shouldDeclineReply } from "./delivery";
 import { extractAgentResponse } from "./extractor";

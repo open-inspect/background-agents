@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, it, expect, vi } from "vitest";
 import type { ExecutionContext as HonoExecutionContext } from "hono";
 import type { Env } from "../src/types";

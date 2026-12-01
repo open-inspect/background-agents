@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { FirstPromptDelivery } from "@/lib/first-prompt-delivery";
 import { DEFAULT_ATTACHMENT_ONLY_MESSAGE } from "./use-session-attachments";
 import { useFirstPromptLaunch } from "./use-first-prompt-launch";
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 
 const input: Parameters<typeof useFirstPromptLaunch>[0] = {
   prompt: "  Fix the bug  ",

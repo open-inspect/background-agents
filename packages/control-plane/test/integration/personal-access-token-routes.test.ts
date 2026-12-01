@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 /**
  * The routes that accept personal access tokens, through the deployed Worker against real D1 and
  * the session Durable Object: each reads or writes as the token's owner, within the token's grant,

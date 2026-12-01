@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { env } from "cloudflare:test";
 import { createKvCacheStore } from "@open-inspect/shared/cache-store";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

@@ -6,7 +6,7 @@
  * round-trips via encryptToken), so these tests pin the observable throw and
  * return surface rather than the fakes.
  */
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, it, expect } from "vitest";
 import { UserEnvResolver } from "./user-env-resolver";
 import { resolveSessionRepoId } from "./repo-id-resolution";

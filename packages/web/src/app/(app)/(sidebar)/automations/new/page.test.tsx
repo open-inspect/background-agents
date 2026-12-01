@@ -6,8 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import * as matchers from "@testing-library/jest-dom/matchers";
 import type { ReactNode } from "react";
-import { TEST_MODELS } from "@open-inspect/shared";
-import { DEFAULT_MODEL } from "@open-inspect/shared/models";
+import { DEFAULT_MODEL, TEST_MODELS } from "@open-inspect/shared/models";
 import { MAX_AUTOMATION_NAME_LENGTH } from "@open-inspect/shared/types/automations";
 import NewAutomationPage from "./page";
 import { browserApiFetch } from "@/lib/browser-api-fetch";

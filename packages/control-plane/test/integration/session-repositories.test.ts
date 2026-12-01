@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 /**
  * Multi-repo session storage: DO member rows, D1 index hydration, and
  * route-level rejection of malformed repository lists.

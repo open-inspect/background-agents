@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { SELF, env } from "cloudflare:test";
 import { createCloudflareEnv, type WorkerBindings } from "../../src/cloudflare/platform";
 import { handleControlPlaneHttp } from "../../src/cloudflare/http-host";

@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, expect, it, vi } from "vitest";
 import type { Team } from "@open-inspect/shared/types/teams";
 import type { AutomationRow, AutomationRunRow } from "../db/automation-store";

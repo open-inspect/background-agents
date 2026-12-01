@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, it, expect, beforeEach } from "vitest";
 import { generateInternalToken } from "@open-inspect/shared/auth";
 import { SELF, env } from "cloudflare:test";

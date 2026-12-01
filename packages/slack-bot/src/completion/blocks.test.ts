@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, expect, it } from "vitest";
 import { MARKDOWN_BLOCK_MAX_CHARS } from "@open-inspect/shared/slack";
 import { buildCompletionBlocks } from "./blocks";

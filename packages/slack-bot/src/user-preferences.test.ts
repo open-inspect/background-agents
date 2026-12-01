@@ -1,5 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
-import { DEFAULT_MODEL, getDefaultReasoningEffort } from "@open-inspect/shared/models";
+import { DEFAULT_MODEL, getDefaultReasoningEffort, TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, expect, it, vi } from "vitest";
 import type { Env } from "./types";
 import {

@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, expect, it, vi } from "vitest";
 import type { ChildSessionDetail } from "@open-inspect/shared/types/session-api";
 import { ChildSummaryHandler } from "./child-summary.handler";

@@ -26,7 +26,7 @@ import { useAutomationActions } from "@/hooks/use-automation-actions";
 import { browserApiFetch } from "./browser-api-fetch";
 import { invalidateAutomationCache } from "./automation-cache";
 import { SwrFetchError } from "./swr-fetch-error";
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 
 expect.extend(matchers);
 afterEach(cleanup);

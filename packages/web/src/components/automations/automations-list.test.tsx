@@ -8,7 +8,7 @@ import * as matchers from "@testing-library/jest-dom/matchers";
 import type { ComponentProps } from "react";
 import type { AutomationListItem } from "@open-inspect/shared/types/automations";
 import { AutomationsList } from "./automations-list";
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 
 expect.extend(matchers);
 afterEach(() => {

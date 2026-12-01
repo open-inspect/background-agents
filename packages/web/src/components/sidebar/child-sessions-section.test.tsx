@@ -8,7 +8,7 @@ import * as matchers from "@testing-library/jest-dom/matchers";
 import { SWRConfig } from "swr";
 import { ChildSessionsSection } from "./child-sessions-section";
 import type { ChildSessionSummary } from "@open-inspect/shared/types/sessions";
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 
 expect.extend(matchers);
 

@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, it, expect } from "vitest";
 import { resolveSessionRepoId } from "./repo-id-resolution";
 import { SessionCoreRepository } from "./session-core-repository";

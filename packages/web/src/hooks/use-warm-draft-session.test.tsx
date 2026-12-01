@@ -11,7 +11,7 @@ import {
   warmDraftSessionIdentity,
   type WarmDraftSessionRequest,
 } from "./use-warm-draft-session";
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 
 vi.mock("@/lib/browser-api-fetch", () => ({ browserApiFetch: vi.fn() }));
 vi.mock("@/lib/warm-session", () => ({ retireWarmDraftSession: vi.fn() }));

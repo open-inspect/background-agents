@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import type * as SlackModule from "@open-inspect/shared/slack";
 import { makeExecutionContext as makeCtx } from "./test-helpers";

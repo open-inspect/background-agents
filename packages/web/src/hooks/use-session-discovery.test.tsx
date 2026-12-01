@@ -10,7 +10,7 @@ import {
   type SessionDiscoveryQuery,
 } from "@/lib/session-discovery";
 import { useSessionDiscovery } from "./use-session-discovery";
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 
 vi.mock("@/lib/auth-session", () => ({
   useAuthSession: () => ({

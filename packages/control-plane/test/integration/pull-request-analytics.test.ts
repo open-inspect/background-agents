@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 /**
  * GET /analytics/pull-requests — the PR value-stream analytics endpoint
  * (docs/pr-analytics-design.md). Everything here is scoped to PRs, never

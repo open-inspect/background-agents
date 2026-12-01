@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { handleListSessionInbox, handleListSessions, handlePatchReadState } from "./session-index";
 import { MAX_SESSION_LIST_FILTER_IDS } from "@open-inspect/shared/session-list-query";

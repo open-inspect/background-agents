@@ -5,7 +5,7 @@
  * tunnel URL generation, and error handling for create/resume/stop flows.
  */
 
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { computeHmacHex } from "@open-inspect/shared/auth";
 import { DEFAULT_TERMINAL_PORT } from "@open-inspect/shared/types/integrations";

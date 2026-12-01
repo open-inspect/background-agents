@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import type { SessionDO } from "../../src/cloudflare/durable-object";
 import {
   DEFAULT_LIFECYCLE_CONFIG,

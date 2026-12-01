@@ -11,7 +11,7 @@ import {
 } from "@open-inspect/shared/types/automations";
 import AutomationDetailPage from "./page";
 import { browserApiFetch } from "@/lib/browser-api-fetch";
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 
 expect.extend(matchers);
 

@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { env } from "cloudflare:test";
 import type { SessionViewer } from "@open-inspect/shared";
 import type { SessionEntry } from "../../src/db/session-index";

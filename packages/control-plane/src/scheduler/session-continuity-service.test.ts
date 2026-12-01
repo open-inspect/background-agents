@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, expect, it, vi } from "vitest";
 import type { EffectiveAuthorization } from "@open-inspect/shared/rbac";
 import type { AutomationRow, ContinuableRunRow, HeldPromptRow } from "../db/automation-store";

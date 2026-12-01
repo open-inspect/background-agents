@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { env } from "cloudflare:test";
 import { runInSessionDO } from "./session-do-access";
 import { beforeEach, describe, it, expect, vi } from "vitest";

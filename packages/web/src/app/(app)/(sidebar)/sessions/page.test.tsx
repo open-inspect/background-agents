@@ -9,7 +9,7 @@ import type * as ActiveTeam from "@/hooks/use-active-team";
 import { ActiveTeamProvider } from "@/hooks/use-active-team";
 import { DEFAULT_SESSION_DISCOVERY_QUERY } from "@/lib/session-discovery";
 import SessionsPage from "./page";
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 
 expect.extend(matchers);
 

@@ -1,4 +1,5 @@
-import { TEST_MODELS, checkSessionAccess, type SessionViewer } from "@open-inspect/shared";
+import { checkSessionAccess, type SessionViewer } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { applyD1Migrations, env } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AnalyticsStore } from "../../src/db/analytics-store";

@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { handleAgentSessionEvent, STOP_TIMEOUT_MS } from "./webhook-handler";
 import {

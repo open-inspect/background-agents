@@ -1,4 +1,4 @@
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex, verifyServiceSignature } from "@open-inspect/shared/service-auth";
 import type { Env } from "../types";

@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as matchers from "@testing-library/jest-dom/matchers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TEST_MODELS } from "@open-inspect/shared";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import EditAutomationPage from "./page";
 import type { AutomationCapabilities } from "@open-inspect/shared/types/automations";
 import type { AutomationFormValues } from "@/components/automations/automation-form";
