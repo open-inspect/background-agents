@@ -803,7 +803,7 @@ class TestCostBaseline:
 
     @pytest.mark.asyncio
     async def test_two_turns_then_restart_then_a_third(self, tmp_path: Path) -> None:
-        h = Harness(tmp_path, turns=[[_result(0.10)], [_result(0.35)], [_result(0.05)]])
+        h = Harness(tmp_path, turns=[[_result(0.10)], [_result(0.35)], [_result(0.40)]])
         await h.harness.open()
         await h.harness.create_session()
         _, first = await _run(h.harness, HarnessPrompt(message_id="m1", text="a"))
@@ -812,7 +812,7 @@ class TestCostBaseline:
         assert second.message_cost_usd == pytest.approx(0.25)
         assert len(h.clients) == 1
 
-        # A transport drop forces a reconnect: the new child restarts its total.
+        # A transport drop forces a reconnect: the resumed child restores its total.
         h.harness._needs_reconnect = True
         _, third = await _run(h.harness, HarnessPrompt(message_id="m3", text="c"))
         assert third.message_cost_usd == pytest.approx(0.05)
@@ -874,7 +874,7 @@ class TestCostBaseline:
         assert first.message_cost_usd == pytest.approx(0.10)
         assert second.message_cost_usd == 0.0
         assert third.message_cost_usd == 0.0
-        assert any("previous turn" in e.get("message", "") for e in events)
+        assert any("before this turn is unknown" in e.get("message", "") for e in events)
         _, fourth = await _run(h.harness, HarnessPrompt(message_id="m4", text="d"))
         assert fourth.success is False  # no scripted turn left; baseline is re-anchored at 0.40
 
@@ -976,10 +976,11 @@ class TestTokenUsage:
         assert _finish_tokens(events) == {"input": 7, "output": 2, "cache": {"read": 0, "write": 0}}
 
     @pytest.mark.asyncio
-    async def test_reconnect_restarts_the_count(self, tmp_path: Path) -> None:
+    async def test_reconnect_keeps_counting_from_the_restored_total(self, tmp_path: Path) -> None:
+        # The resumed child restores its running totals from the transcript.
         turns = [
             [_result(0.1, model_usage=_model_usage(main=(100, 10, 0, 0)))],
-            [_result(0.05, model_usage=_model_usage(main=(8, 3, 0, 0)))],
+            [_result(0.15, model_usage=_model_usage(main=(108, 13, 0, 0)))],
         ]
         h = Harness(tmp_path, turns=turns)
         await h.harness.open()
@@ -989,6 +990,40 @@ class TestTokenUsage:
         events, _ = await _run(h.harness, HarnessPrompt(message_id="m2", text="b"))
         assert len(h.clients) == 2
         assert _finish_tokens(events) == {"input": 8, "output": 3, "cache": {"read": 0, "write": 0}}
+
+    @pytest.mark.asyncio
+    async def test_restored_session_counts_from_its_first_result(self, tmp_path: Path) -> None:
+        # After a sandbox restart the child restores totals this process never saw.
+        turns = [
+            [
+                _result(
+                    0.9,
+                    usage={"input_tokens": 2},
+                    model_usage=_model_usage(main=(500, 50, 0, 0)),
+                )
+            ],
+            [
+                _result(
+                    1.0,
+                    usage={"input_tokens": 1},
+                    model_usage=_model_usage(main=(510, 53, 0, 0)),
+                )
+            ],
+        ]
+        h = Harness(tmp_path, turns=turns, transcript_exists=lambda sid, _d, _c: sid == "old")
+        await h.harness.open()
+        assert await h.harness.resume_session("old") is True
+        events, first = await _run(h.harness, HarnessPrompt(message_id="m1", text="a"))
+        assert first.message_cost_usd == 0.0
+        assert any("before this turn is unknown" in e.get("message", "") for e in events)
+        assert _finish_tokens(events) == {"input": 2}
+        events, second = await _run(h.harness, HarnessPrompt(message_id="m2", text="b"))
+        assert second.message_cost_usd == pytest.approx(0.1)
+        assert _finish_tokens(events) == {
+            "input": 10,
+            "output": 3,
+            "cache": {"read": 0, "write": 0},
+        }
 
     @pytest.mark.asyncio
     async def test_falls_back_to_usage_until_there_is_a_running_total(self, tmp_path: Path) -> None:

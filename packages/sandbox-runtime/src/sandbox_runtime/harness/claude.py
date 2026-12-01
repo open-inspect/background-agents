@@ -293,6 +293,9 @@ class ClaudeHarness:
         self._trajectory.reset_session(persisted_id)
         self._translator.reset_tracking()
         self._resume_on_connect = True
+        # The restored running totals are unknown until the child's first result.
+        self._translator.cost_baseline = None
+        self._translator.usage_baseline = None
         self._trajectory.diagnostic(
             "claude.session.ensure", agent_session_id=persisted_id, action="loaded"
         )
@@ -413,9 +416,12 @@ class ClaudeHarness:
         self._connected_model = model
         self._connected_effort = reasoning_effort
         self._needs_reconnect = False
-        # A fresh child starts its running total at zero (§5.3 baseline rule).
-        self._translator.cost_baseline = 0.0
-        self._translator.usage_baseline = ClaudeUsage()
+        # §5.3 baseline rule: a new conversation's running totals start at zero.
+        # A resumed child restores the transcript's totals, so the baselines
+        # carry over from the last result, or stay unknown after resume_session.
+        if not self._resume_on_connect:
+            self._translator.cost_baseline = 0.0
+            self._translator.usage_baseline = ClaudeUsage()
         self._trajectory.diagnostic(
             "claude.connected",
             model=model,

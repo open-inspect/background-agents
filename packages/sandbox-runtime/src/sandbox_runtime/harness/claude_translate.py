@@ -516,8 +516,8 @@ class ClaudeTranslator:
                             "type": "warning",
                             "scope": "provider",
                             "message": (
-                                "The Claude agent reported no cost for the previous turn, so this "
-                                "turn's cost cannot be separated from it; it is recorded as 0."
+                                "The Claude agent's running cost before this turn is unknown, so "
+                                "this turn's cost cannot be separated from it; it is recorded as 0."
                             ),
                         },
                     )
