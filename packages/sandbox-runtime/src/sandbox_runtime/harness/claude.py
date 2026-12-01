@@ -54,7 +54,7 @@ from .claude_mcp import (
     mcp_server_options,
     write_mcp_config,
 )
-from .claude_translate import ClaudeTranslator, ClaudeTurnState
+from .claude_translate import ClaudeTranslator, ClaudeTurnState, ClaudeUsage
 from .tools import OI_TOOL_SERVER_NAME, ControlPlaneToolClient, ToolServerConfig
 
 if TYPE_CHECKING:
@@ -415,6 +415,7 @@ class ClaudeHarness:
         self._needs_reconnect = False
         # A fresh child starts its running total at zero (§5.3 baseline rule).
         self._translator.cost_baseline = 0.0
+        self._translator.usage_baseline = ClaudeUsage()
         self._trajectory.diagnostic(
             "claude.connected",
             model=model,
@@ -495,7 +496,9 @@ class ClaudeHarness:
 
         self._interrupted = False
         state = ClaudeTurnState(
-            message_id=prompt.message_id, cost_baseline=self._translator.cost_baseline
+            message_id=prompt.message_id,
+            cost_baseline=self._translator.cost_baseline,
+            usage_baseline=self._translator.usage_baseline,
         )
         try:
             async with asyncio.timeout_at(deadline):

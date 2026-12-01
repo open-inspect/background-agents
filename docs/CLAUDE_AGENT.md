@@ -275,6 +275,9 @@ fix instead.
   at turn end minus the total at turn start, reset when the agent process restarts). Under a
   subscription it is informational, but the session spend limit still applies to it as configured.
   Unlimited is a blank limit in Settings (`null` in the API); `0` is rejected as a value.
+- **Tokens.** Turn token counts come from the SDK's per-model running totals (`modelUsage`), counted
+  the same way as cost, so they include Agent subagents and compaction. A result without them falls
+  back to its `usage`, which covers the main agent loop only.
 - **Skills.** Managed skills and the bundled skills are staged under the per-sandbox
   `CLAUDE_CONFIG_DIR` (`~/.openinspect/claude/skills`); repository `.claude/` settings, hooks and
   agents load through `setting_sources=["user","project"]`, the same trust boundary as the
