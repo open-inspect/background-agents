@@ -50,11 +50,11 @@ describe("route policy table", () => {
   });
 
   it("publishes the complete canonical route catalog", () => {
-    expect(routes).toHaveLength(265);
+    expect(routes).toHaveLength(270);
 
     const paths = routes.map((route) => route.path);
-    expect(new Set(paths).size).toBe(202);
-    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(265);
+    expect(new Set(paths).size).toBe(207);
+    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(270);
     expect(routeFor("POST", "/sessions/session-1/sandbox-bootstrap")).toMatchObject({
       authentication: { kind: "handler-authenticated" },
       supportedScmProviders: "all",
@@ -77,6 +77,47 @@ describe("route policy table", () => {
         cacheControl: "no-store",
       });
       expect(routeFor(method, "/mcp")).not.toHaveProperty("personalAccessTokens");
+    }
+  });
+
+  it("serves OAuth sign-in for MCP clients without accepting a token anywhere in it", () => {
+    // The resource metadata is public: clients read it before they hold any credential.
+    expect(routeFor("GET", "/.well-known/oauth-protected-resource/mcp")).toMatchObject({
+      authentication: { kind: "public" },
+      authorization: { kind: "none" },
+      supportedScmProviders: "all",
+    });
+    // The web app publishes the issuer metadata and forwards the token endpoint; nothing else
+    // may call them.
+    for (const [method, path] of [
+      ["GET", "/internal/oauth/authorization-server-metadata"],
+      ["POST", "/internal/oauth/token"],
+    ] as const) {
+      expect(routeFor(method, path)).toMatchObject({
+        authentication: { kind: "web-service" },
+        authorization: { kind: "none" },
+        cacheControl: "no-store",
+      });
+    }
+    // Consent is a signed-in, active user acting for themselves in the browser.
+    for (const path of ["/oauth/authorize/check", "/oauth/authorize/approve"]) {
+      expect(routeFor("POST", path)).toMatchObject({
+        authentication: { kind: "user" },
+        authorization: { kind: "active-self" },
+        cacheControl: "private, no-store",
+      });
+    }
+    // No token takes part in issuing another.
+    for (const [method, path] of [
+      ["GET", "/.well-known/oauth-protected-resource/mcp"],
+      ["GET", "/internal/oauth/authorization-server-metadata"],
+      ["POST", "/internal/oauth/token"],
+      ["POST", "/oauth/authorize/check"],
+      ["POST", "/oauth/authorize/approve"],
+    ] as const) {
+      expect(routeFor(method, path), `${method} ${path}`).not.toHaveProperty(
+        "personalAccessTokens"
+      );
     }
   });
 
@@ -201,10 +242,17 @@ describe("route policy table", () => {
   it("declares every path in the literal-or-parameter grammar", () => {
     // Hono gives `*`, `?`, `{...}` and `.` routing meaning, and raw parameters
     // are read back from the pathname by position, so a path outside this
-    // grammar could be selected by Hono and yield the wrong parameters.
+    // grammar could be selected by Hono and yield the wrong parameters. A
+    // leading literal `.well-known` is the one exception, and only the hosted
+    // MCP server's resource metadata uses it.
     for (const route of routes) {
-      expect(route.path, `${route.method} ${route.path}`).toMatch(/^(\/([A-Za-z0-9_-]+|:\w+))+$/);
+      expect(route.path, `${route.method} ${route.path}`).toMatch(
+        /^(\/\.well-known)?(\/([A-Za-z0-9_-]+|:\w+))+$/
+      );
     }
+    expect(
+      routes.filter((route) => route.path.startsWith("/.well-known/")).map((route) => route.path)
+    ).toEqual(["/.well-known/oauth-protected-resource/mcp"]);
   });
 
   it.each([
@@ -876,6 +924,7 @@ describe("route principal policy", () => {
   it.each([
     { kind: "user" },
     { kind: "user-or-service" },
+    { kind: "user-or-service-with-sandbox-fallback", getSessionId: () => "session-1" },
     { kind: "web-service" },
     { kind: "service" },
   ] as const)(
@@ -890,14 +939,15 @@ describe("route principal policy", () => {
     }
   );
 
-  it.each([{ kind: "user" }, { kind: "user-or-service" }] as const)(
-    "admits a personal access token on a %o route that accepts one",
-    (authentication) => {
-      expect(
-        enforceRoutePrincipal({ authentication, personalAccessTokens: "accept" }, token)
-      ).toBeNull();
-    }
-  );
+  it.each([
+    { kind: "user" },
+    { kind: "user-or-service" },
+    { kind: "user-or-service-with-sandbox-fallback", getSessionId: () => "session-1" },
+  ] as const)("admits a personal access token on a %o route that accepts one", (authentication) => {
+    expect(
+      enforceRoutePrincipal({ authentication, personalAccessTokens: "accept" }, token)
+    ).toBeNull();
+  });
 
   it("never admits a browser user or service through the token opt-in alone", () => {
     expect(
@@ -926,6 +976,8 @@ describe("personal access token reach", () => {
         "GET /automations/:id/runs/:runId",
         "GET /sessions",
         "GET /sessions/:id",
+        "GET /sessions/:id/children",
+        "GET /sessions/:id/children/:childId",
         "GET /sessions/:id/diff",
         "GET /sessions/:id/diff/:revisionId/files/:fileId",
         "GET /sessions/:id/events",
@@ -934,8 +986,12 @@ describe("personal access token reach", () => {
         "GET /skills/:id",
         "POST /automations",
         "POST /automations/:id/trigger",
+        "PATCH /sessions/:id/title",
         "POST /sessions",
+        "POST /sessions/:id/archive",
         "POST /sessions/:id/prompt",
+        "POST /sessions/:id/stop",
+        "POST /sessions/:id/unarchive",
         "POST /skills/:id/reimport",
         "POST /skills/:id/reimport/preview",
         "POST /skills/import",
@@ -957,15 +1013,24 @@ describe("personal access token reach", () => {
       ["GET", "/sessions/session-1/tunnel-urls"],
       ["GET", "/sessions/session-1/sandbox-access"],
       ["GET", "/integration-settings/slack/watched-channels"],
-      ["POST", "/sessions/session-1/stop"],
-      ["POST", "/sessions/session-1/archive"],
       ["POST", "/sessions/session-1/pr"],
       ["POST", "/sessions/session-1/attachments"],
       ["POST", "/sessions/session-1/ws-token"],
       ["POST", "/sessions/session-1/children"],
       ["POST", "/sessions/session-1/children/child-1/prompt"],
+      ["POST", "/sessions/session-1/children/child-1/cancel"],
       ["GET", "/sessions/session-1/participants"],
+      // Neighbours of the lifecycle routes that tokens reach: deleting, bulk archiving, and
+      // changing the cost limit, visibility, or collaborators stay closed.
+      ["DELETE", "/sessions/session-1"],
+      ["POST", "/sessions/batch-archive"],
+      ["PATCH", "/sessions/session-1/budget"],
+      ["PUT", "/sessions/session-1/visibility"],
+      ["PUT", "/sessions/session-1/collaborators/user-1"],
+      ["DELETE", "/sessions/session-1/collaborators/user-1"],
     ] as const) {
+      // A path that matched no route would pass vacuously.
+      expect(routeFor(method, path), `${method} ${path}`).toBeDefined();
       expect(routeFor(method, path)?.personalAccessTokens, `${method} ${path}`).toBeUndefined();
     }
   });
