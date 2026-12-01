@@ -37,13 +37,24 @@ import {
   skillSchema,
 } from "@open-inspect/shared/types/skills";
 import { promptContentSchema } from "@open-inspect/shared/types/prompts";
-import type {
-  CreateSessionRequest,
-  SendPromptRequest,
+import {
+  DEFAULT_CHILD_TRAJECTORY_EVENT_LIMIT,
+  type CreateSessionRequest,
+  type SendPromptRequest,
 } from "@open-inspect/shared/types/session-api";
 import { sessionVisibilitySchema } from "@open-inspect/shared/types/teams";
+import type { PermissionId } from "@open-inspect/shared/rbac";
+import type { PersonalAccessTokenGrantablePermission } from "@open-inspect/shared/types/personal-access-tokens";
 import { z } from "zod";
+import { MAX_SESSION_TITLE_LENGTH } from "../session/title";
 import { ControlPlaneError, type ControlPlaneClient } from "./client";
+import {
+  automationTargetsSchema,
+  listed,
+  NO_FURTHER_NEEDS,
+  targetUse,
+  type ToolNeeds,
+} from "./permissions";
 
 /**
  * Page caps, matching what the control-plane handlers themselves enforce.
@@ -69,8 +80,22 @@ export interface ToolDefinition {
   name: string;
   title: string;
   description: string;
+  /** The permissions every call needs. */
+  scopes: readonly PersonalAccessTokenGrantablePermission[];
   /** The grant a token needs for this tool, as the tool description states it. */
   requires: string;
+  /**
+   * What a call with these arguments needs, looked up through `client` with the caller's own
+   * token, whose grant is `grant`: what a client signed in with OAuth is asked to step up to when
+   * its token lacks it. Null for arguments the tool refuses, which would fail whatever the token
+   * held. Where `requires` offers alternatives the call cannot decide (whose automation it is),
+   * this names the narrower one, and the route the tool calls names the other if it is needed.
+   */
+  needs(
+    client: ControlPlaneClient,
+    args: unknown,
+    grant: readonly PermissionId[]
+  ): Promise<ToolNeeds | null>;
   /** Drives the MCP `readOnlyHint`, a hint a client may use to decide what to prompt for. */
   readOnly: boolean;
   /**
@@ -87,9 +112,20 @@ export interface ToolDefinition {
 /** A tool as it is written: its handler receives exactly what its schema produces. */
 interface ToolSpec<Shape extends z.ZodRawShape> extends Omit<
   ToolDefinition,
-  "inputSchema" | "run"
+  "inputSchema" | "run" | "requires" | "needs"
 > {
   inputSchema: Shape;
+  /** What else a call may need that the tool cannot know in advance, in words. */
+  alternatives?: string;
+  /**
+   * Further permissions a call needs for its targets: those its arguments name, or those the
+   * control plane must look up.
+   */
+  targetNeeds?(
+    client: ControlPlaneClient,
+    args: z.output<z.ZodObject<Shape>>,
+    grant: readonly PermissionId[]
+  ): ToolNeeds | Promise<ToolNeeds>;
   run(client: ControlPlaneClient, args: z.output<z.ZodObject<Shape>>): Promise<unknown>;
 }
 
@@ -97,10 +133,24 @@ interface ToolSpec<Shape extends z.ZodRawShape> extends Omit<
  * The one place a tool's argument type is erased for the registry. Parsing here rather than
  * trusting the caller keeps the handler's type true for every caller: the SDK validates first,
  * but a test or a future caller that does not still cannot hand the handler something else.
+ * `needs` parses once, and finds nothing needed of arguments that do not parse.
  */
 function defineTool<const Shape extends z.ZodRawShape>(spec: ToolSpec<Shape>): ToolDefinition {
   const schema = z.object(spec.inputSchema);
-  return { ...spec, run: async (client, args) => spec.run(client, schema.parse(args)) };
+  const { alternatives, targetNeeds, ...rest } = spec;
+  return {
+    ...rest,
+    requires: alternatives ? `${listed(spec.scopes)}, plus ${alternatives}` : listed(spec.scopes),
+    needs: async (client, args, grant) => {
+      const parsed = schema.safeParse(args);
+      if (!parsed.success) return null;
+      const further = targetNeeds
+        ? await targetNeeds(client, parsed.data, grant)
+        : NO_FURTHER_NEEDS;
+      return { needed: [...spec.scopes, ...further.needed], lookUp: further.lookUp };
+    },
+    run: async (client, args) => spec.run(client, schema.parse(args)),
+  };
 }
 
 const sessionId = z
@@ -236,7 +286,7 @@ const importRef = z
 export const TOOLS: ToolDefinition[] = [
   defineTool({
     name: "list_sessions",
-    requires: "sessions.read",
+    scopes: ["sessions.read"],
     title: "List sessions",
     readOnly: true,
     description:
@@ -259,7 +309,7 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "get_session",
-    requires: "sessions.read",
+    scopes: ["sessions.read"],
     title: "Read a session's state",
     readOnly: true,
     description:
@@ -280,7 +330,7 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "get_session_events",
-    requires: "sessions.read",
+    scopes: ["sessions.read"],
     title: "Read a session timeline",
     readOnly: true,
     description:
@@ -299,7 +349,7 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "get_session_messages",
-    requires: "sessions.read",
+    scopes: ["sessions.read"],
     title: "Read session messages",
     readOnly: true,
     description:
@@ -318,7 +368,7 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "get_session_diff",
-    requires: "sessions.read",
+    scopes: ["sessions.read"],
     title: "List a session's changed files",
     readOnly: true,
     description:
@@ -331,7 +381,7 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "get_session_diff_file",
-    requires: "sessions.read",
+    scopes: ["sessions.read"],
     title: "Read one file's patch",
     readOnly: true,
     description:
@@ -357,9 +407,15 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "create_session",
-    requires:
-      "sessions.create, sessions.read, and sessions.collaborate, plus repositories.use or " +
-      "environments.use for its target",
+    scopes: ["sessions.create", "sessions.read", "sessions.collaborate"],
+    alternatives: "repositories.use or environments.use for its target",
+    targetNeeds: (_client, args) => ({
+      needed: targetUse({
+        repository: args.repo_owner !== undefined,
+        environment: args.environment_id !== undefined,
+      }),
+      lookUp: [],
+    }),
     title: "Start a session",
     readOnly: false,
     description:
@@ -458,7 +514,7 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "send_prompt",
-    requires: "sessions.read and sessions.collaborate",
+    scopes: ["sessions.read", "sessions.collaborate"],
     title: "Send a prompt to a session",
     readOnly: false,
     description:
@@ -486,9 +542,156 @@ export const TOOLS: ToolDefinition[] = [
         reasoningEffort: args.reasoning_effort,
       }),
   }),
+  // Session lifecycle. Each write changes the session's state in place, where every later reader
+  // sees it, so each is marked destructive, though archiving and renaming can be undone.
+  defineTool({
+    name: "stop_session",
+    scopes: ["sessions.read", "sessions.lifecycle"],
+    title: "Stop a session's current prompt",
+    readOnly: false,
+    destructive: true,
+    description:
+      "Stop the prompt a session is processing, as the web UI's stop button does: the agent is " +
+      "interrupted where it stands and that prompt ends unsuccessfully. Prompts queued behind it " +
+      "still run, and the session stays open for more. Returns status stopping, whether or not " +
+      "anything was running; check with get_session that it is no longer processing.",
+    inputSchema: { session_id: sessionId },
+    run: (client, args) => client.post(`/sessions/${encodeURIComponent(args.session_id)}/stop`, {}),
+  }),
+  defineTool({
+    name: "archive_session",
+    scopes: ["sessions.read", "sessions.lifecycle"],
+    title: "Archive a session",
+    readOnly: false,
+    destructive: true,
+    description:
+      "Archive a session, moving it out of the active list and shutting down its sandbox with " +
+      "its state preserved. Refused with 409 while a prompt is processing or queued, and for a " +
+      "cancelled session. stop_session ends only the current prompt and the queue then runs, so " +
+      "wait until get_session shows nothing processing or queued before archiving. Returns the " +
+      "outcome: archived, or already_archived. Undo with unarchive_session.",
+    inputSchema: { session_id: sessionId },
+    run: (client, args) =>
+      client.post(`/sessions/${encodeURIComponent(args.session_id)}/archive`, {}),
+  }),
+  defineTool({
+    name: "unarchive_session",
+    scopes: ["sessions.read", "sessions.lifecycle"],
+    title: "Restore an archived session",
+    readOnly: false,
+    destructive: true,
+    description:
+      "Restore an archived session to the status its messages imply, such as completed, or " +
+      "failed when its last prompt was stopped, so it can be prompted again. Starts no work by " +
+      "itself. Refused with 409 when the session is not archived. Returns the restored status.",
+    inputSchema: { session_id: sessionId },
+    run: (client, args) =>
+      client.post(`/sessions/${encodeURIComponent(args.session_id)}/unarchive`, {}),
+  }),
+  defineTool({
+    name: "rename_session",
+    scopes: ["sessions.read", "sessions.lifecycle"],
+    title: "Rename a session",
+    readOnly: false,
+    destructive: true,
+    description:
+      "Replace a session's display title, as everyone who can see the session will read it. " +
+      "Returns the stored title.",
+    inputSchema: {
+      session_id: sessionId,
+      title: z
+        .string()
+        // Trimmed and capped as the control plane stores it, so a bad title fails here.
+        .trim()
+        .min(1)
+        .max(MAX_SESSION_TITLE_LENGTH)
+        .describe("The new title"),
+    },
+    run: (client, args) =>
+      client.patch(`/sessions/${encodeURIComponent(args.session_id)}/title`, {
+        title: args.title,
+      }),
+  }),
+  // Child sessions: the sessions an agent spawned from a parent session to work in parallel.
+  defineTool({
+    name: "list_session_children",
+    scopes: ["sessions.read"],
+    title: "List a session's child sessions",
+    readOnly: true,
+    description:
+      "List the child sessions an agent spawned from a session, with each child's status, " +
+      "title, and repository. Lists direct children only, and only those the token's owner can " +
+      "see. Read one with get_session_child, or its timeline with get_session_events.",
+    inputSchema: { session_id: sessionId },
+    run: (client, args) => client.get(`/sessions/${encodeURIComponent(args.session_id)}/children`),
+  }),
+  defineTool({
+    name: "get_session_child",
+    scopes: ["sessions.read"],
+    title: "Read a child session's progress",
+    readOnly: true,
+    description:
+      "Read one child session of a parent: its status, whether a prompt is unfinished, its " +
+      "artifacts, and its last few events. Optionally include the child's final response, and " +
+      "a page of its event trajectory: its most recent events, in the order they happened. Pass " +
+      "the response's trajectory.cursor back for the events before them.",
+    inputSchema: {
+      session_id: sessionId.describe("The parent session's id"),
+      child_id: z
+        .string()
+        .min(1)
+        .describe("The child session's id, children[].id from list_session_children"),
+      include_result: z
+        .boolean()
+        .optional()
+        .describe("Include the child's final response, once it has finished a prompt"),
+      include_trajectory: z
+        .boolean()
+        .optional()
+        .describe("Include one page of the child's event trajectory"),
+      trajectory_limit: z
+        .number()
+        .int()
+        .min(1)
+        // Capped as get_session_events pages are, below what the route serves: a page of events
+        // is all context the model has to hold.
+        .max(MAX_EVENT_LIMIT)
+        .optional()
+        .describe(
+          `Events per trajectory page, defaulting to ${DEFAULT_CHILD_TRAJECTORY_EVENT_LIMIT}. ` +
+            "Implies include_trajectory."
+        ),
+      trajectory_cursor: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("trajectory.cursor from the previous page. Implies include_trajectory."),
+    },
+    run: (client, args) => {
+      // The route ignores a page size or cursor unless the trajectory is included, which would
+      // answer a request for the next page with no page at all.
+      const trajectory =
+        args.include_trajectory ||
+        args.trajectory_limit !== undefined ||
+        args.trajectory_cursor !== undefined;
+      const include = [
+        ...(args.include_result ? ["result"] : []),
+        ...(trajectory ? ["trajectory"] : []),
+      ];
+      return client.get(
+        `/sessions/${encodeURIComponent(args.session_id)}` +
+          `/children/${encodeURIComponent(args.child_id)}`,
+        {
+          include: include.length > 0 ? include.join(",") : undefined,
+          trajectoryLimit: args.trajectory_limit,
+          trajectoryCursor: args.trajectory_cursor,
+        }
+      );
+    },
+  }),
   defineTool({
     name: "list_automations",
-    requires: "automations.read",
+    scopes: ["automations.read"],
     title: "List automations",
     readOnly: true,
     description:
@@ -535,7 +738,7 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "list_automation_invocations",
-    requires: "automations.read",
+    scopes: ["automations.read"],
     title: "List automation invocations",
     readOnly: true,
     description:
@@ -554,7 +757,7 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "get_automation_run",
-    requires: "automations.read",
+    scopes: ["automations.read"],
     title: "Read one automation run",
     readOnly: true,
     description:
@@ -579,8 +782,15 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "create_automation",
-    requires:
-      "automations.create and sessions.create, plus repositories.use or environments.use for its targets",
+    scopes: ["automations.create", "sessions.create"],
+    alternatives: "repositories.use or environments.use for its targets",
+    targetNeeds: (_client, args) => ({
+      needed: targetUse({
+        repository: (args.repositories?.length ?? 0) > 0,
+        environment: (args.environment_ids?.length ?? 0) > 0,
+      }),
+      lookUp: [],
+    }),
     title: "Create an automation",
     readOnly: false,
     description:
@@ -732,9 +942,35 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "trigger_automation",
-    requires:
-      "automations.trigger.own for automations you run, or automations.trigger.any, plus " +
-      "sessions.create, and repositories.use or environments.use for its targets",
+    scopes: ["automations.trigger.own", "sessions.create"],
+    targetNeeds: async (client, args, grant) => {
+      // Holding both use permissions, whatever the targets are, there is nothing to find out.
+      if (grant.includes("repositories.use") && grant.includes("environments.use")) {
+        return NO_FURTHER_NEEDS;
+      }
+      // Without automations.read the automation cannot be read, so ask for that; once granted,
+      // the next call reads it and asks for the use permission its targets need.
+      if (!grant.includes("automations.read")) {
+        return { needed: [], lookUp: ["automations.read"] };
+      }
+      try {
+        const found = automationTargetsSchema.safeParse(
+          await client.get(`/automations/${encodeURIComponent(args.automation_id)}`)
+        );
+        if (!found.success) return NO_FURTHER_NEEDS;
+        const needed = targetUse({
+          repository: found.data.automation.repositories.length > 0,
+          environment: found.data.automation.environmentIds.length > 0,
+        });
+        return { needed, lookUp: [] };
+      } catch {
+        // Not readable to this owner, or gone: the trigger route says so.
+        return NO_FURTHER_NEEDS;
+      }
+    },
+    alternatives:
+      "automations.trigger.any in place of automations.trigger.own for an automation you do not " +
+      "run, and repositories.use or environments.use for its targets",
     title: "Run an automation now",
     readOnly: false,
     description:
@@ -752,7 +988,7 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "list_skills",
-    requires: "skills.read",
+    scopes: ["skills.read"],
     title: "List managed skills",
     readOnly: true,
     description:
@@ -771,7 +1007,7 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "import_skill_from_git",
-    requires: "skills.read and skills.manage",
+    scopes: ["skills.read", "skills.manage"],
     title: "Create a skill from a repository",
     readOnly: false,
     description:
@@ -841,7 +1077,7 @@ export const TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     name: "update_skill_from_git",
-    requires: "skills.read and skills.manage",
+    scopes: ["skills.read", "skills.manage"],
     title: "Update a skill from its repository",
     readOnly: false,
     // Not additive: this moves the skill's current revision, and that is what
