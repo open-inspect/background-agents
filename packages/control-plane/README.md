@@ -405,12 +405,48 @@ is revoked too. One issued after it is not: only suspension stops a member issui
 keeps issuing through every pass, it answers `409 revoke_all_incomplete` with the count revoked;
 suspend the member and revoke again.
 
-The policy (`enabled`, `maxLifetimeDays`, `allowedPermissions`) is checked at authentication, so it
-applies to existing tokens at once: disabled refuses every token with `401`, a lower lifetime cap
-ends tokens older than it, and a permission ceiling narrows every grant. A ceiling that allows a
-permission must also allow its prerequisites (`skills.manage` needs `skills.read`), or the update is
-refused with `400 permission_prerequisite_missing`. A policy change writes
+The policy (`enabled`, `mcpEnabled`, `oauthEnabled`, `oauthClientIds`, `maxLifetimeDays`,
+`allowedPermissions`) is checked at authentication, so it applies to existing tokens at once:
+disabled refuses every token with `401`, OAuth sign-in turned off refuses every token issued through
+it, as does taking its client off `oauthClientIds`, a lower lifetime cap ends tokens older than it,
+and a permission ceiling narrows every grant. `oauthClientIds` lists the client ID metadata document
+URLs that may sign in (null: Claude's apps); like `mcpEnabled` and `oauthEnabled`, a write that
+omits it keeps the stored value. Sign-in is on while `oauthEnabled` or `mcpEnabled` is, since MCP
+clients sign in with it. A ceiling that allows a permission must also allow its prerequisites
+(`skills.manage` needs `skills.read`), or the update is refused with
+`400 permission_prerequisite_missing`. A policy change writes
 `workspace.personal_access_token_policy_updated` in the same transaction as the change.
+
+### OAuth sign-in
+
+The web app's origin is the issuer. It serves `/.well-known/oauth-authorization-server`, the consent
+page at `/oauth/authorize`, and `/oauth/token`, each backed by a route here:
+
+| Endpoint                                        | Method | Auth                 | Description                                                 |
+| ----------------------------------------------- | ------ | -------------------- | ----------------------------------------------------------- |
+| `/.well-known/oauth-protected-resource/mcp`     | GET    | public               | RFC 9728 metadata for `/mcp`; `404` while sign-in is off    |
+| `/internal/oauth/authorization-server-metadata` | GET    | `web` service        | RFC 8414 metadata the web app publishes; `404` while off    |
+| `/internal/oauth/token`                         | POST   | `web` service        | Exchange a code for a token (the web app forwards the form) |
+| `/oauth/authorize/check`                        | POST   | browser, active self | What the consent page shows for an authorization request    |
+| `/oauth/authorize/approve`                      | POST   | browser, active self | Record the member's approval as a code → `{ redirectUrl }`  |
+
+Sign-in is available only with both `WEB_APP_URL` (the issuer) and `WORKER_URL` (the MCP server is
+`<WORKER_URL>/mcp`), and while the policy has tokens on and either OAuth sign-in or MCP clients on;
+the protected resource metadata is served only while MCP clients are on. Clients are identified by
+client ID metadata documents from the policy's `oauthClientIds`; only listed documents are fetched,
+without redirects, capped at 5 KiB and 5 seconds. Codes use PKCE S256 and are held as hashes in
+`oauth_authorization_codes` for five minutes, single-use, with a replay revoking what the code
+issued. The access token is a personal access token whose row records `oauth_client_id`; there is no
+refresh token and no revocation endpoint. `resource` is checked but not bound to the token, which
+works on every route that accepts tokens. A step-up challenge from `/mcp` marks the challenged token
+(`oauth_step_up_requested_at`); the client's next sign-in within `STEP_UP_REPLACEMENT_WINDOW_MS`
+whose approved grant writes replaces that token if it is the only one of the client's challenged in
+the window (none if several were), and approval is refused with `409 oauth_replacement_changed` if
+it no longer matches what the page showed. Issuing also deletes the client's expired tokens, only if
+the new token is inserted, and they do not count against the cap. Every issuance rule is checked at
+approve (the same rules and codes as `POST /personal-access-tokens`); the exchange answers RFC 6749
+errors (`invalid_grant`, `invalid_target`, `unsupported_grant_type`, `invalid_request`). See
+[OAuth sign-in for MCP clients](../../docs/AUTH.md#oauth-sign-in-for-mcp-clients).
 
 ### Audit Events
 
@@ -594,8 +630,8 @@ Personal access tokens:
   Deleting the owner deletes their tokens.
 - `personal_access_token_permissions`: a token's grant, one row per RBAC permission.
 - `workspace_personal_access_token_policy`: the single API policy row (`enabled`, `mcp_enabled`,
-  `max_lifetime_days`, `allowed_permissions_json`, `revision`); a `NULL` limit means the system's
-  own.
+  `oauth_enabled`, `oauth_client_ids_json`, `max_lifetime_days`, `allowed_permissions_json`,
+  `revision`); a `NULL` limit means the system's own.
 
 ## Browser Authentication
 
@@ -791,6 +827,9 @@ pins this list, so adding to it is a visible change:
 
 - reading sessions: `GET /sessions` and `/sessions/:id{,/events,/messages,/diff}`
 - creating a session (`POST /sessions`) and prompting one (`POST /sessions/:id/prompt`)
+- a session's lifecycle: `POST /sessions/:id/{stop,archive,unarchive}` and
+  `PATCH /sessions/:id/title`
+- reading child sessions: `GET /sessions/:id/children` and `/sessions/:id/children/:childId`
 - reading automations: `GET /automations` and `/automations/:id{,/invocations,/runs/:runId}`
 - reading skills: `GET /skills` and `/skills/:id`
 - creating an automation (`POST /automations`) and triggering one (`POST /automations/:id/trigger`)
@@ -805,10 +844,13 @@ request is one message: JSON-RPC batches and `subscriptions/listen` are refused.
 handler-authenticated and grants nothing itself. It answers `404` while the API policy's
 `mcp_enabled` is off, refuses a browser `Origin` whose hostname is not that of `WEB_APP_URL` or
 `WORKER_URL`, and requires a live personal access token (a `401` with a `Bearer` challenge
-otherwise, and also when a service signature is present). Each tool call is then a request to this
-same app, made in-process with the same bearer token, so the route it reaches admits, narrows, and
-audits it exactly as a direct API call. Tool arguments are never logged. The local stdio server in
-`packages/mcp-server` registers the same tools and is deprecated.
+otherwise, and also when a service signature is present). While [OAuth sign-in](#oauth-sign-in) is
+available the challenge carries `resource_metadata` and the read-only `scope`, and a tool call by a
+token issued through sign-in that lacks a permission the tool needs, which its owner could grant,
+answers `403` with `error="insufficient_scope"` and the full scope set instead of running. Each tool
+call is then a request to this same app, made in-process with the same bearer token, so the route it
+reaches admits, narrows, and audits it exactly as a direct API call. Tool arguments are never
+logged. The local stdio server in `packages/mcp-server` registers the same tools and is deprecated.
 
 Five rules reach past route admission:
 
@@ -820,14 +862,15 @@ Five rules reach past route admission:
 - **A token's `skills.manage` needs `skills.read`.** Every token route that manages skills answers
   with skill or repository content, so issuing refuses `skills.manage` without `skills.read`
   (`permission_prerequisite_missing`), and narrowing drops a `skills.manage` whose `skills.read` did
-  not survive (`PERSONAL_ACCESS_TOKEN_GRANT_PREREQUISITES` in shared). `sessions.collaborate` needs
-  `sessions.read` the same way: collaborating is admitted only past a session's read check, so
-  without it a token could prompt some sessions and not others.
+  not survive (`PERSONAL_ACCESS_TOKEN_GRANT_PREREQUISITES` in shared). `sessions.collaborate` and
+  `sessions.lifecycle` need `sessions.read` the same way: both are admitted only past a session's
+  read check, so without it a token could act on workspace sessions but not on team-owned or private
+  ones, nor on any session under enforced teams.
 - **A token never reads sandbox URLs.** `GET /sessions/:id` strips the editor, terminal, and tunnel
   URLs from a token's snapshot whatever it was granted, as it does for a reader without
   `sessions.sandbox_access`. `sandbox-access` and `tunnel-urls` refuse tokens, and the snapshot must
-  not reopen them. Its `capabilities` likewise report only reading and collaborating for a token,
-  since the lifecycle, sandbox, deletion, and sharing routes refuse tokens. This bounds what a token
+  not reopen them. Its `capabilities` likewise report only reading, collaborating, and lifecycle for
+  a token, since the sandbox, deletion, and sharing routes refuse tokens. This bounds what a token
   reads, not what a prompt can have the agent do in the sandbox.
 - **A token reaches its owner's personal memory only through its grant.** The memory policy judges
   personal memory on the owner's own authorization, which it loads itself, so a token-created
@@ -845,9 +888,16 @@ checks. Some things differ from the browser:
   `providerSelections`, since an explicit selection is resolved before that setting.
 - GitHub credentials are resolved from the stored user record, as for any non-browser principal.
 
-Editing, pausing, or deleting automations, bulk skill import, every other session mutation (stop,
-archive, pull request creation, attachments, children, visibility, and collaborators), the session
-websocket, secrets, and settings refuse tokens.
+Editing, pausing, or deleting automations, bulk skill import, every other session mutation
+(deletion, bulk archive, the cost limit, pull request creation, attachments, spawning, cancelling,
+or prompting children, visibility, and collaborators), the session websocket, secrets, and settings
+refuse tokens.
+
+The child routes also admit the parent session's sandbox token, which skips the permission checks. A
+bearer shaped like a personal access token (`oi_pat_…`) is always authenticated as one, before the
+sandbox fallback is considered, and a rejected one is refused there rather than retried as a sandbox
+token. A token is therefore never admitted as a sandbox, even if its value were a sandbox's
+credential.
 
 The owner's workspace role still decides visibility within a granted permission. For example, an
 administrator's token that holds `sessions.read` sees the sessions the administrator sees.
