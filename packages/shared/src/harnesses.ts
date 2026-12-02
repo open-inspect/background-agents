@@ -17,9 +17,14 @@ import {
   extractProviderAndModel,
   getReasoningConfig,
   getCodexReasoningConfig,
+  getModelProviderId,
   getValidModelOrDefault,
+  isProviderInConnected,
+  isValidModel,
+  type ConnectedProviders,
   normalizeModelId,
 } from "./models";
+import { getModelProvider } from "./model-providers";
 import type {
   ModelProviderSelections,
   ProviderAuthMode,
@@ -136,10 +141,28 @@ export function selectHarnessProviderSelections(
 /** Whether the harness can run a model (by its catalog provider prefix). */
 export function harnessSupportsModel(harness: HarnessId, model: string): boolean {
   if (harness === "codex") return getCodexReasoningConfig(model) !== undefined;
+  // The noop test provider runs on every harness (codex via the noop/codex marker above).
+  if (getModelProviderId(model) === "noop") return true;
   const families = getHarnessCapabilities(harness).modelFamilies;
   if (families === "any") return true;
   const { provider } = extractProviderAndModel(model);
   return families.includes(provider);
+}
+
+/**
+ * Whether a model can be picked: a catalog model the harness can run whose
+ * provider is connected.
+ */
+export function isModelSelectable(
+  model: string,
+  harness: HarnessId,
+  connectedProviders: ConnectedProviders
+): boolean {
+  return (
+    isValidModel(model) &&
+    harnessSupportsModel(harness, model) &&
+    isProviderInConnected(getModelProviderId(model), connectedProviders)
+  );
 }
 
 /**
@@ -212,7 +235,7 @@ export function reconcileProviderSelectionsForHarness(
 }
 
 export interface HarnessCompatibilityError {
-  readonly code: "model" | "provider_auth" | "reasoning_effort";
+  readonly code: "model" | "provider_auth" | "reasoning_effort" | "provider_not_connected";
   readonly message: string;
 }
 
@@ -228,7 +251,9 @@ export function checkHarnessCompatibility(
   harness: HarnessId,
   model: string,
   providerAuthModes?: Readonly<Partial<Record<string, SessionProviderAuthMode>>>,
-  reasoningEffort?: string | null
+  reasoningEffort?: string | null,
+  /** When given, the model's provider must be connected. Omitted: not checked. */
+  connectedProviders?: ConnectedProviders
 ): HarnessCompatibilityError | null {
   const label = getHarnessLabel(harness);
   if (!harnessSupportsModel(harness, model)) {
@@ -236,6 +261,16 @@ export function checkHarnessCompatibility(
       code: "model",
       message: `Model "${model}" cannot run on the ${label} harness.`,
     };
+  }
+  if (connectedProviders) {
+    const providerId = getModelProviderId(model);
+    if (providerId && !isProviderInConnected(providerId, connectedProviders)) {
+      const name = getModelProvider(providerId)?.displayName ?? providerId;
+      return {
+        code: "provider_not_connected",
+        message: `Model "${model}" needs ${name} to be connected; connect it under Model Providers in Settings.`,
+      };
+    }
   }
   if (reasoningEffort != null && !isValidHarnessReasoningEffort(harness, model, reasoningEffort)) {
     return {

@@ -8,6 +8,7 @@ import * as matchers from "@testing-library/jest-dom/matchers";
 import type { ComponentProps } from "react";
 import type { AutomationListItem } from "@open-inspect/shared/types/automations";
 import { AutomationsList } from "./automations-list";
+import { TEST_MODELS } from "@open-inspect/shared/models";
 
 expect.extend(matchers);
 afterEach(() => {
@@ -41,7 +42,7 @@ function makeAutomation(overrides: Partial<AutomationListItem> = {}): Automation
     scheduleCron: "0 9 * * *",
     scheduleOnceAt: null,
     scheduleTz: "UTC",
-    model: "openai/gpt-5.4",
+    model: TEST_MODELS.default,
     reasoningEffort: null,
     enabled: true,
     nextRunAt: null,
@@ -49,6 +50,8 @@ function makeAutomation(overrides: Partial<AutomationListItem> = {}): Automation
     maxRetries: 0,
     sandboxTimeoutMs: null,
     maxConcurrentRuns: 1,
+    cancelInProgress: false,
+    commitStatusContext: null,
     createdBy: "user-1",
     userId: CURRENT_USER_ID,
     ownerTeamId: null,
