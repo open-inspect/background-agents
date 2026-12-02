@@ -57,6 +57,13 @@ import type {
   ProviderAuthSelection,
   SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
+import type { ModelProviderConnectionStatus } from "@open-inspect/shared/model-providers";
+import { useModelProviders } from "@/hooks/use-model-providers";
+import {
+  apiKeyStatusFor,
+  harnessesWithCredentials,
+  usableCredentialCount,
+} from "@/lib/provider-credentials";
 import { ProviderAuthControls } from "@/components/provider-auth-controls";
 import { useProviderAccounts } from "@/hooks/use-provider-accounts";
 import { useWarmDraftSession, type WarmDraftSessionRequest } from "@/hooks/use-warm-draft-session";
@@ -169,7 +176,13 @@ export default function Home() {
   const providerAccounts = useProviderAccounts();
   const sessionAttachments = useSessionAttachments();
   const models = useEnabledModels();
-  const preferences = useLaunchPreferences({ models, providerAccounts });
+  const { providers: modelProviders } = useModelProviders();
+  // Credentials are unknown (nothing is hidden) until both the statuses and accounts have loaded.
+  const credentialsKnown = !providerAccounts.loading;
+  const availableHarnesses = credentialsKnown
+    ? harnessesWithCredentials(modelProviders, providerAccounts.accounts)
+    : undefined;
+  const preferences = useLaunchPreferences({ models, providerAccounts, availableHarnesses });
   const { selectedModel, reasoningEffort, harness, providerSelections } = preferences;
   const targetRequestFields = buildRequestFields();
   const currentSkillPreviewTarget = session ? skillPreviewTarget(targetRequestFields) : null;
@@ -264,6 +277,7 @@ export default function Home() {
     sessionAttachments.isUploading ||
     !launchContextReady ||
     models.loading ||
+    preferences.noHarnessAvailable ||
     !isLaunchable;
 
   return (
@@ -298,6 +312,9 @@ export default function Home() {
       setReasoningEffort={preferences.handleReasoningEffortChange}
       harness={harness}
       setHarness={preferences.handleHarnessChange}
+      availableHarnesses={availableHarnesses}
+      noHarnessAvailable={preferences.noHarnessAvailable}
+      modelProviders={modelProviders}
       prompt={prompt}
       handlePromptChange={(value) => {
         setPrompt(value);
@@ -353,6 +370,9 @@ function HomeContent({
   setReasoningEffort,
   harness,
   setHarness,
+  availableHarnesses,
+  noHarnessAvailable,
+  modelProviders,
   prompt,
   handlePromptChange,
   attachments,
@@ -389,6 +409,9 @@ function HomeContent({
   setReasoningEffort: (value: ReasoningEffort | undefined) => void;
   harness: HarnessId;
   setHarness: (value: HarnessId) => void;
+  availableHarnesses?: readonly HarnessId[];
+  noHarnessAvailable: boolean;
+  modelProviders: ModelProviderConnectionStatus[];
   prompt: string;
   handlePromptChange: (value: string) => void;
   attachments: {
@@ -440,6 +463,12 @@ function HomeContent({
   } = useAttachmentDropZone({ locked: attachmentsLocked, onAdd: attachments.onAdd });
   const { repos, loadingRepos } = picker;
   const selectedProvider = getSubscriptionProviderForModel(selectedModel);
+  // One usable connection leaves nothing to choose, so the control is hidden.
+  const credentialCount = selectedProvider
+    ? usableCredentialCount(harness, selectedProvider, modelProviders, providerAccounts.accounts)
+    : undefined;
+  const showProviderAuth =
+    !!selectedProvider && (credentialCount === undefined || credentialCount > 1);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
@@ -578,6 +607,7 @@ function HomeContent({
                       onReasoningEffortChange={setReasoningEffort}
                       harness={harness}
                       onHarnessChange={setHarness}
+                      availableHarnesses={availableHarnesses}
                       disabled={creating}
                     />
 
@@ -590,9 +620,10 @@ function HomeContent({
                       disabled={creating}
                     />
 
-                    {selectedProvider && (
+                    {selectedProvider && showProviderAuth && (
                       <ProviderAuthControls
                         harness={harness}
+                        apiKey={apiKeyStatusFor(modelProviders, selectedProvider)}
                         variant="menu"
                         provider={selectedProvider}
                         accounts={providerAccounts.accounts}
@@ -620,6 +651,19 @@ function HomeContent({
                 disabled={creating || access.loading || access.failed}
                 visibilityDisabled={!access.ready}
               />
+
+              {noHarnessAvailable && (
+                <p className="mt-3 text-sm text-muted-foreground text-center">
+                  No agent can run yet: connect a subscription or API key in{" "}
+                  <Link
+                    href="/settings?tab=model-providers"
+                    className="text-accent hover:underline"
+                  >
+                    Settings › Model Providers
+                  </Link>
+                  .
+                </p>
+              )}
 
               {/* Secrets disclosure per session target (design §7.4) */}
               {targetKind === "environment" && (

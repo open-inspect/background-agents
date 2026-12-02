@@ -8,10 +8,16 @@ import type {
 } from "@open-inspect/shared/types/provider-accounts";
 import { SUBSCRIPTION_PROVIDER_DISPLAY_METADATA } from "@open-inspect/shared/types/provider-accounts";
 import {
+  HARNESS_IDS,
   getHarnessLabel,
   harnessSupportsProviderAuth,
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
+import {
+  formatSecretFingerprint,
+  getModelProvider,
+  type ModelProviderConnectionStatus,
+} from "@open-inspect/shared/model-providers";
 import { Label } from "@/components/ui/label";
 import { SubscriptionProviderIcon } from "@/components/subscription-provider-icon";
 import {
@@ -34,13 +40,31 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-const POLICY = "policy";
+const POLICY = "policy"; // Only when the default connection cannot be identified.
+const DEFAULT_MARKER = "Default";
 const API_KEY = "api_key";
 const ACCOUNT_PREFIX = "account:";
-const DEFAULT_POLICY_LABEL = "Use default";
+const DEFAULT_API_KEY_NAME = "API key";
 const DEFAULT_UNATTENDED = false;
 const DEFAULT_VARIANT = "select";
 const DEFAULT_DISABLED = false;
+
+/**
+ * How the provider's API key connection is named: its display name (or "API key") plus its
+ * fingerprint. `undefined` status means the status is not known (yet), which reads as connected.
+ */
+export function apiKeyOptionLabel(
+  provider: SubscriptionProviderId,
+  status: ModelProviderConnectionStatus["apiKey"] | undefined
+): string {
+  if (status === undefined) return DEFAULT_API_KEY_NAME;
+  if (!status?.configured) return `${DEFAULT_API_KEY_NAME} (not connected)`;
+  const fingerprint = getModelProvider(provider)
+    ?.apiKey?.fields.map((field) => formatSecretFingerprint(status.fields?.[field.name]))
+    .find(Boolean);
+  const name = status.displayName || DEFAULT_API_KEY_NAME;
+  return fingerprint ? `${name} (${fingerprint})` : name;
+}
 
 export function ProviderAuthControls({
   provider,
@@ -48,65 +72,110 @@ export function ProviderAuthControls({
   defaultValue,
   value,
   onChange,
-  policyLabel = DEFAULT_POLICY_LABEL,
   unattended = DEFAULT_UNATTENDED,
   variant = DEFAULT_VARIANT,
   disabled = DEFAULT_DISABLED,
   harness,
+  apiKey,
 }: {
   provider: SubscriptionProviderId;
   accounts: ModelProviderAccount[];
   defaultValue?: ModelProviderAccountDefault;
+  /** An explicit selection; undefined follows the provider's default connection. */
   value?: ProviderAuthSelection;
   onChange: (value: ProviderAuthSelection | undefined) => void;
-  policyLabel?: string;
+  /** The selection is for unattended runs, which may default to the API key. */
   unattended?: boolean;
   variant?: "select" | "menu";
   disabled?: boolean;
-  /** Harness the selection is for; a harness that cannot select an account for this provider offers none. */
+  /** Harness the selection is for; a harness that cannot select an account for this provider lists them disabled. */
   harness?: HarnessId;
+  /** The provider's API key status from GET /model-providers; omit while it is unknown. */
+  apiKey?: ModelProviderConnectionStatus["apiKey"];
 }) {
   const accountsSelectable =
     harness === undefined || harnessSupportsProviderAuth(harness, provider, "provider_account");
-  const available = accountsSelectable
-    ? accounts.filter(
-        (account) =>
-          account.provider === provider && account.status === "active" && !account.archivedAt
-      )
-    : [];
-  const selected = value
+  const connected = accounts.filter(
+    (account) => account.provider === provider && account.status === "active" && !account.archivedAt
+  );
+  const needsLabel = HARNESS_IDS.filter((id) =>
+    harnessSupportsProviderAuth(id, provider, "provider_account")
+  )
+    .map(getHarnessLabel)
+    .join(" or ");
+  const accountOptionValue = (account: ModelProviderAccount) => `${ACCOUNT_PREFIX}${account.id}`;
+  const accountLabel = (account: ModelProviderAccount) =>
+    accountsSelectable
+      ? account.displayName
+      : `${account.displayName} (${needsLabel ? `needs ${needsLabel}` : "not supported"})`;
+  const apiKeyLabel = apiKeyOptionLabel(provider, apiKey);
+  const apiKeyUnavailable = apiKey !== undefined && !apiKey?.configured;
+
+  // The connection used when nothing is pinned: the default account, else the API key.
+  const defaultIsApiKey =
+    !accountsSelectable ||
+    !defaultValue ||
+    (unattended && defaultValue.unattendedMode === "api_key");
+  const defaultAccount = defaultIsApiKey
+    ? undefined
+    : connected.find((account) => account.id === defaultValue?.providerAccountId);
+  const defaultOption = defaultIsApiKey
+    ? API_KEY
+    : defaultAccount
+      ? accountOptionValue(defaultAccount)
+      : undefined;
+
+  const explicitOption = value
     ? value.mode === "api_key"
       ? API_KEY
       : `${ACCOUNT_PREFIX}${value.accountId}`
-    : POLICY;
-  const defaultAccount = available.find(
-    (account) => account.id === defaultValue?.providerAccountId
-  );
-  const effectiveDefaultLabel =
-    !accountsSelectable || (unattended && defaultValue?.unattendedMode === "api_key")
-      ? "No account"
-      : defaultValue
-        ? (defaultAccount?.displayName ?? "Unavailable account")
-        : undefined;
-  const explicitAccount =
-    value?.mode === "provider_account"
-      ? available.find((account) => account.id === value.accountId)
+    : undefined;
+  const selected = explicitOption ?? defaultOption ?? POLICY;
+  const missingAccountId =
+    value?.mode === "provider_account" &&
+    !connected.some((account) => account.id === value.accountId)
+      ? value.accountId
       : undefined;
-  const triggerSelectionLabel = value
-    ? value.mode === "api_key"
-      ? "No account"
-      : (explicitAccount?.displayName ?? "Unavailable account")
-    : (effectiveDefaultLabel ?? "Use default");
-  const policyDescription = effectiveDefaultLabel
-    ? `${policyLabel}: ${effectiveDefaultLabel}`
-    : policyLabel;
+  const withDefault = (option: string, label: string) =>
+    option === defaultOption ? `${label} · ${DEFAULT_MARKER}` : label;
+  const optionLabel = (option: string): string => {
+    if (option === POLICY) return `Unavailable account · ${DEFAULT_MARKER}`;
+    if (option === API_KEY) return withDefault(option, apiKeyLabel);
+    const account = connected.find((item) => accountOptionValue(item) === option);
+    return withDefault(option, account ? accountLabel(account) : "Unavailable account");
+  };
+  const triggerSelectionLabel = optionLabel(selected);
+  const onlyApiKeyNote =
+    !accountsSelectable && connected.length > 0
+      ? `Connected accounts need ${needsLabel || "another harness"}; only the API key can be used here.`
+      : undefined;
   const providerName = SUBSCRIPTION_PROVIDER_DISPLAY_METADATA[provider].displayName;
   const handleChange = (next: string) => {
     if (disabled) return;
-    if (next === POLICY) onChange(undefined);
+    // Choosing the default connection follows the default instead of pinning it.
+    if (next === POLICY || next === defaultOption) onChange(undefined);
     else if (next === API_KEY) onChange({ mode: "api_key" });
     else onChange({ mode: "provider_account", accountId: next.slice(ACCOUNT_PREFIX.length) });
   };
+  const options: { value: string; label: string; title?: string; disabled: boolean }[] = [
+    ...(selected === POLICY ? [{ value: POLICY, label: optionLabel(POLICY), disabled: true }] : []),
+    ...(missingAccountId
+      ? [
+          {
+            value: `${ACCOUNT_PREFIX}${missingAccountId}`,
+            label: "Unavailable account",
+            disabled: true,
+          },
+        ]
+      : []),
+    ...connected.map((account) => ({
+      value: accountOptionValue(account),
+      label: optionLabel(accountOptionValue(account)),
+      title: account.externalAccountId ?? undefined,
+      disabled: !accountsSelectable,
+    })),
+    { value: API_KEY, label: optionLabel(API_KEY), disabled: apiKeyUnavailable },
+  ];
 
   if (variant === "menu") {
     return (
@@ -138,22 +207,20 @@ export function ProviderAuthControls({
               className="w-36 max-w-[calc(100vw-2rem)] sm:w-72"
             >
               <DropdownMenuRadioGroup value={selected} onValueChange={handleChange}>
-                <DropdownMenuRadioItem value={POLICY} disabled={disabled}>
-                  <span className="truncate">{policyDescription}</span>
-                </DropdownMenuRadioItem>
-                {available.map((account) => (
+                {options.map((option) => (
                   <DropdownMenuRadioItem
-                    key={account.id}
-                    value={`${ACCOUNT_PREFIX}${account.id}`}
-                    disabled={disabled}
+                    key={option.value}
+                    value={option.value}
+                    disabled={disabled || option.disabled}
+                    title={option.title}
                   >
-                    <span className="truncate">{account.displayName}</span>
+                    <span className="truncate">{option.label}</span>
                   </DropdownMenuRadioItem>
                 ))}
-                <DropdownMenuRadioItem value={API_KEY} disabled={disabled}>
-                  No account
-                </DropdownMenuRadioItem>
               </DropdownMenuRadioGroup>
+              {onlyApiKeyNote && (
+                <p className="px-2 py-1.5 text-xs text-muted-foreground">{onlyApiKeyNote}</p>
+              )}
             </DropdownMenuSubContent>
           </DropdownMenuSub>
         </DropdownMenuContent>
@@ -175,25 +242,22 @@ export function ProviderAuthControls({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value={POLICY}>{policyDescription}</SelectItem>
-          {value?.mode === "provider_account" && !explicitAccount && (
-            <SelectItem value={`${ACCOUNT_PREFIX}${value.accountId}`}>
-              Unavailable account
-            </SelectItem>
-          )}
-          {available.map((account) => (
-            <SelectItem key={account.id} value={`${ACCOUNT_PREFIX}${account.id}`}>
-              {account.displayName}
-              {account.externalAccountId ? ` (${account.externalAccountId})` : ""}
+          {options.map((option) => (
+            <SelectItem
+              key={option.value}
+              value={option.value}
+              disabled={option.disabled}
+              title={option.title}
+            >
+              {option.label}
             </SelectItem>
           ))}
-          <SelectItem value={API_KEY}>No account</SelectItem>
         </SelectContent>
       </Select>
       <p className="text-xs text-muted-foreground">
         {accountsSelectable
           ? "Provider-account mode overrides this provider's API key for the session."
-          : `${getHarnessLabel(harness!)} runs ${providerName} on its API key; connected accounts are not offered.`}
+          : `${getHarnessLabel(harness!)} runs ${providerName} on its API key; connected accounts need ${needsLabel || "another harness"}.`}
       </p>
     </div>
   );

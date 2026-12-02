@@ -38,6 +38,7 @@ import {
   ProviderApiKeyNotFoundError,
   deleteProviderApiKey,
   mergeProviderApiKey,
+  renameProviderApiKey,
   overlayApiKeyFields,
   readProviderApiKey,
   upsertProviderApiKey,
@@ -768,18 +769,39 @@ for (const mode of ["replace", "merge"] as const) {
     dispatch(c, async (request, env, params, ctx) => {
       const definition = apiKeyProvider(env, params.provider);
       if (definition instanceof Response) return definition;
+      const fieldsSchema = apiKeyFieldsSchema(definition, mode);
+      // PUT replaces the credential only (it keeps a custom name); PATCH may also rename.
+      const displayName = modelProviderAccountDisplayNameSchema.optional();
       const body = await parseBody(
         request,
-        z.strictObject({ fields: apiKeyFieldsSchema(definition, mode) }),
+        z
+          .strictObject({
+            fields: fieldsSchema.optional(),
+            displayName: mode === "merge" ? displayName : z.never().optional(),
+          })
+          .refine((value) =>
+            mode === "replace"
+              ? value.fields !== undefined
+              : value.fields !== undefined || value.displayName !== undefined
+          ),
         "Invalid API key fields"
       );
       if (body instanceof Response) return body;
       const actor = { userId: ctx.principal.userId };
       return apiKeyOperation(ctx, async () => {
         if (mode === "replace") {
-          await upsertProviderApiKey(ctx.db, env, definition.id, body.fields, actor);
+          await upsertProviderApiKey(ctx.db, env, definition.id, body.fields!, actor);
+        } else if (body.fields) {
+          await mergeProviderApiKey(
+            ctx.db,
+            env,
+            definition.id,
+            body.fields,
+            actor,
+            body.displayName
+          );
         } else {
-          await mergeProviderApiKey(ctx.db, env, definition.id, body.fields, actor);
+          await renameProviderApiKey(ctx.db, env, definition.id, body.displayName!, actor);
         }
         return providerStatusResponse(env, ctx, definition);
       });

@@ -90,7 +90,7 @@ async function apiKeyFieldStatuses(
   db: SqlDatabase,
   env: Pick<Env, "PROVIDER_ACCOUNTS_ENCRYPTION_KEY" | "ENABLE_NOOP_PROVIDER">,
   provider: ModelProviderDefinition
-): Promise<Record<string, ApiKeyFieldStatus> | undefined> {
+): Promise<{ fields: Record<string, ApiKeyFieldStatus>; displayName: string } | undefined> {
   let stored: Awaited<ReturnType<typeof readProviderApiKey>>;
   try {
     stored = await readProviderApiKey(db, env, provider.id);
@@ -113,7 +113,7 @@ async function apiKeyFieldStatuses(
       fields[field.name] = { kind: "value", value };
     }
   }
-  return fields;
+  return { fields, displayName: stored.displayName };
 }
 
 /** Status for GET /model-providers: configured API keys also report their fields (secrets masked). */
@@ -126,8 +126,13 @@ export async function getModelProviderConnectionStatusesWithFields(
     statuses.map(async (status) => {
       const provider = getModelProvider(status.id);
       if (!status.apiKey?.configured || !provider) return status;
-      const fields = await apiKeyFieldStatuses(db, env, provider);
-      return fields ? { ...status, apiKey: { configured: true, fields } } : status;
+      const stored = await apiKeyFieldStatuses(db, env, provider);
+      return stored
+        ? {
+            ...status,
+            apiKey: { configured: true, displayName: stored.displayName, fields: stored.fields },
+          }
+        : status;
     })
   );
 }

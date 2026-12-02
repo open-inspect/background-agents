@@ -162,6 +162,24 @@ export function getHarnessesForProvider(provider: ModelProviderId): HarnessId[] 
 }
 
 /**
+ * Harnesses (in HARNESS_IDS order) that can run the provider's models and select the given
+ * connection type for it: "provider_account" for a subscription, "api_key" for an API key.
+ * A provider no harness lists in `providerAuth` (deepseek, ...) has no subscription method and
+ * runs on its API key under every harness that can run it.
+ */
+export function getHarnessesForProviderAuth(
+  provider: ModelProviderId,
+  mode: ProviderAuthMode
+): HarnessId[] {
+  const runners = getHarnessesForProvider(provider);
+  const listed = HARNESS_IDS.some(
+    (harness) => getHarnessCapabilities(harness).providerAuth[provider] !== undefined
+  );
+  if (!listed) return mode === "api_key" ? runners : [];
+  return runners.filter((harness) => harnessSupportsProviderAuth(harness, provider, mode));
+}
+
+/**
  * Whether a model can be picked: a catalog model the harness can run whose
  * provider is connected.
  */

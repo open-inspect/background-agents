@@ -103,6 +103,7 @@ let modelProvidersResult: ModelProviderConnectionStatus[];
 const refreshStatuses = vi.fn();
 const removeApiKey = vi.fn();
 const verifyApiKey = vi.fn();
+const renameApiKey = vi.fn();
 
 vi.mock("@/hooks/use-model-providers", () => ({
   useModelProviders: () => ({
@@ -115,6 +116,7 @@ vi.mock("@/hooks/use-model-providers", () => ({
   verifyProviderApiKey: (...args: unknown[]) => verifyApiKey(...args),
   connectProviderApiKey: vi.fn(),
   updateProviderApiKey: vi.fn(),
+  renameProviderApiKey: (...args: unknown[]) => renameApiKey(...args),
 }));
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -869,13 +871,15 @@ describe("ProviderAccountsSettings", () => {
         "noopener noreferrer"
       );
       expect(openai.getByText("Connected")).toBeInTheDocument();
-      expect(openai.getByText("Works with OpenCode, Codex")).toBeInTheDocument();
+      expect(openai.getByText("API key works with OpenCode, Codex")).toBeInTheDocument();
+      expect(openai.getByText("Subscription works with OpenCode, Codex")).toBeInTheDocument();
 
       const deepseek = within(screen.getByRole("region", { name: "DeepSeek" }));
       expect(deepseek.queryByRole("button", { name: /subscription$/ })).not.toBeInTheDocument();
       expect(deepseek.getByRole("button", { name: "Add DeepSeek API key" })).toBeInTheDocument();
       expect(deepseek.getByText("Not connected")).toBeInTheDocument();
-      expect(deepseek.getByText("Works with OpenCode")).toBeInTheDocument();
+      expect(deepseek.getByText("API key works with OpenCode")).toBeInTheDocument();
+      expect(deepseek.queryByText(/^Subscription works with/)).not.toBeInTheDocument();
     });
 
     it("shows the provider-style fingerprint when the server sends a hint", () => {
@@ -901,6 +905,31 @@ describe("ProviderAccountsSettings", () => {
       expect(screen.getByTestId("api-key-status-anthropic")).toHaveTextContent(
         "API key · sk-ant-svc-1YB...uQAA"
       );
+    });
+
+    it("renames the API key inline and shows its custom name", async () => {
+      renameApiKey.mockResolvedValue(undefined);
+      modelProvidersResult = [
+        {
+          id: "deepseek",
+          subscription: null,
+          apiKey: {
+            configured: true,
+            displayName: "Team key",
+            fields: { DEEPSEEK_API_KEY: { kind: "secret", set: true, last4: "1234" } },
+          },
+        },
+      ];
+      render(<ProviderAccountsSettings />);
+
+      expect(screen.getByTestId("api-key-status-deepseek")).toHaveTextContent(
+        "Team key · ••••1234"
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Rename Team key" }));
+      const input = screen.getByLabelText("Name for Team key");
+      fireEvent.change(input, { target: { value: " Prod key " } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(renameApiKey).toHaveBeenCalledWith("deepseek", "Prod key"));
     });
 
     it("shows the configured status with the last four characters and key actions", async () => {

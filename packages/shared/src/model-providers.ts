@@ -196,7 +196,12 @@ export interface ModelProviderConnectionStatus {
   id: ModelProviderId;
   subscription: { connected: boolean; accounts: number } | null; // null when the provider has no subscription method
   /** null when the provider has no apiKey method; `fields` only when configured. */
-  apiKey: { configured: boolean; fields?: Record<string, ApiKeyFieldStatus> } | null;
+  apiKey: {
+    configured: boolean;
+    /** Display name of the connection (defaults to "API key"); only when configured. */
+    displayName?: string;
+    fields?: Record<string, ApiKeyFieldStatus>;
+  } | null;
 }
 
 const apiKeyFieldValueSchema = z.union([z.string(), z.record(z.string(), z.string())]);
@@ -220,6 +225,7 @@ export const modelProviderConnectionStatusSchema = z.object({
   apiKey: z
     .object({
       configured: z.boolean(),
+      displayName: z.string().optional(),
       fields: z.record(z.string(), apiKeyFieldStatusSchema).optional(),
     })
     .nullable(),

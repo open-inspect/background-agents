@@ -102,6 +102,16 @@ export async function updateProviderApiKey(provider: ModelProviderId, fields: Ap
   ).provider;
 }
 
+/** Renames the API key connection without touching its credential. */
+export async function renameProviderApiKey(provider: ModelProviderId, displayName: string) {
+  return (
+    await requestJson(apiKeyPath(provider), providerResponseSchema, {
+      method: "PATCH",
+      body: { displayName },
+    })
+  ).provider;
+}
+
 export async function removeProviderApiKey(provider: ModelProviderId): Promise<void> {
   const response = await request(apiKeyPath(provider), { method: "DELETE" });
   if (response.status !== 204) throw new Error("Invalid model provider response");

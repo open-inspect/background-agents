@@ -29,6 +29,7 @@ import {
 } from "@/hooks/use-provider-accounts";
 import {
   removeProviderApiKey,
+  renameProviderApiKey,
   useModelProviders,
   verifyProviderApiKey,
 } from "@/hooks/use-model-providers";
@@ -42,7 +43,7 @@ import {
   ProviderAuthorizationCodeDialog,
   type ProviderAuthorizationCodeTarget,
 } from "@/components/settings/provider-authorization-code-dialog";
-import { getHarnessesForProvider, getHarnessLabel } from "@open-inspect/shared/harnesses";
+import { getHarnessesForProviderAuth, getHarnessLabel } from "@open-inspect/shared/harnesses";
 import { formatRelativeTime } from "@/lib/time";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -202,30 +203,30 @@ function ExternalLink({ href, children }: { href: string; children: ReactNode })
 }
 
 function InlineAccountName({
-  account,
+  name,
   canManage,
   saving,
   onRename,
 }: {
-  account: ModelProviderAccount;
+  name: string;
   canManage: boolean;
   saving: boolean;
   onRename: (displayName: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(account.displayName);
+  const [draft, setDraft] = useState(name);
 
   function commit() {
     const next = draft.trim();
     setEditing(false);
-    if (next && next !== account.displayName) onRename(next);
+    if (next && next !== name) onRename(next);
   }
 
   if (editing) {
     return (
       <Input
         autoFocus
-        aria-label={`Name for ${account.displayName}`}
+        aria-label={`Name for ${name}`}
         className="h-7 w-48"
         maxLength={100}
         value={draft}
@@ -240,16 +241,16 @@ function InlineAccountName({
   }
   return (
     <>
-      <span className="font-medium text-foreground">{account.displayName}</span>
+      <span className="font-medium text-foreground">{name}</span>
       {canManage && (
         <Button
           size="icon"
           variant="subtle"
           className="size-6"
-          aria-label={`Rename ${account.displayName}`}
+          aria-label={`Rename ${name}`}
           disabled={saving}
           onClick={() => {
-            setDraft(account.displayName);
+            setDraft(name);
             setEditing(true);
           }}
         >
@@ -399,7 +400,7 @@ export function ProviderAccountsSettings() {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <InlineAccountName
-                  account={account}
+                  name={account.displayName}
                   canManage={canManage}
                   saving={saving}
                   onRename={(displayName) =>
@@ -597,7 +598,7 @@ export function ProviderAccountsSettings() {
     const fingerprint = definition.apiKey.fields
       .map((field) => formatSecretFingerprint(apiKey.fields?.[field.name]))
       .find(Boolean);
-    const summary = `API key${fingerprint ? ` · ${fingerprint}` : ""}`;
+    const keyName = apiKey.displayName || "API key";
     return (
       <div key="api-key" className="flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="flex min-w-0 items-center gap-3">
@@ -605,9 +606,20 @@ export function ProviderAccountsSettings() {
             <KeyIcon className="size-6 text-primary" />
           </div>
           <div className="min-w-0">
-            <p className="font-medium text-foreground" data-testid={`api-key-status-${status.id}`}>
-              {summary}
-            </p>
+            <div
+              className="flex flex-wrap items-center gap-x-2 gap-y-1"
+              data-testid={`api-key-status-${status.id}`}
+            >
+              <InlineAccountName
+                name={keyName}
+                canManage={canManage}
+                saving={saving}
+                onRename={(displayName) =>
+                  void run(() => renameProviderApiKey(status.id, displayName), "API key renamed")
+                }
+              />
+              {fingerprint && <span className="text-muted-foreground">{` · ${fingerprint}`}</span>}
+            </div>
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
               <span className="rounded bg-success-muted px-1.5 py-0.5 text-xs text-success">
                 Ready
@@ -690,7 +702,19 @@ export function ProviderAccountsSettings() {
         }`
       : name;
     const connected = isProviderConnected(status);
-    const harnesses = getHarnessesForProvider(status.id);
+    const harnessLines = [
+      status.subscription && {
+        label: "Subscription",
+        harnesses: getHarnessesForProviderAuth(status.id, "provider_account"),
+      },
+      status.apiKey && {
+        label: "API key",
+        harnesses: getHarnessesForProviderAuth(status.id, "api_key"),
+      },
+    ].filter((line) => !!line && line.harnesses.length > 0) as {
+      label: string;
+      harnesses: ReturnType<typeof getHarnessesForProviderAuth>;
+    }[];
     const providerAccounts = subscriptionProvider
       ? accounts.filter((account) => account.provider === status.id)
       : [];
@@ -711,11 +735,11 @@ export function ProviderAccountsSettings() {
         <div className="flex items-center justify-between gap-3 border-b border-border-muted p-4">
           <div className="min-w-0">
             <h3 className="font-medium text-foreground">{title}</h3>
-            {harnesses.length > 0 && (
-              <p className="text-xs text-muted-foreground">
-                Works with {harnesses.map(getHarnessLabel).join(", ")}
+            {harnessLines.map((line) => (
+              <p key={line.label} className="text-xs text-muted-foreground">
+                {line.label} works with {line.harnesses.map(getHarnessLabel).join(", ")}
               </p>
-            )}
+            ))}
           </div>
           <span
             className={`rounded px-1.5 py-0.5 text-xs ${

@@ -32,17 +32,20 @@ export class ProviderApiKeyConflictError extends Error {
 }
 
 const WRITE_ATTEMPTS = 2;
+export const DEFAULT_API_KEY_DISPLAY_NAME = "API key";
 
 interface StoredRow {
   id: string;
   encrypted_payload: string;
   credential_schema_version: number;
   credential_version: number;
+  display_name: string;
 }
 
 interface StoredApiKey {
   accountId: string;
   credentialVersion: number;
+  displayName: string;
   fields: Record<string, ApiKeyFieldValue>;
 }
 
@@ -54,7 +57,7 @@ async function readStored(
   const row = await db
     .prepare(
       `SELECT accounts.id, credentials.encrypted_payload, credentials.credential_schema_version,
-              credentials.credential_version
+              credentials.credential_version, accounts.display_name
        FROM model_provider_accounts AS accounts
        JOIN model_provider_account_credentials AS credentials
          ON credentials.provider_account_id = accounts.id
@@ -78,16 +81,21 @@ async function readStored(
       }
     )
   );
-  return { accountId: row.id, credentialVersion: row.credential_version, fields: payload.fields };
+  return {
+    accountId: row.id,
+    credentialVersion: row.credential_version,
+    displayName: row.display_name,
+    fields: payload.fields,
+  };
 }
 
 export async function readProviderApiKey(
   db: SqlDatabase,
   env: StoreEnv,
   provider: ModelProviderId
-): Promise<{ fields: Record<string, ApiKeyFieldValue> } | null> {
+): Promise<{ fields: Record<string, ApiKeyFieldValue>; displayName: string } | null> {
   const stored = await readStored(db, env, provider);
-  return stored ? { fields: stored.fields } : null;
+  return stored ? { fields: stored.fields, displayName: stored.displayName } : null;
 }
 
 /** Providers with an active API key, by name only: nothing is decrypted. */
@@ -118,7 +126,8 @@ async function write(
   env: StoreEnv,
   provider: ModelProviderId,
   actor: { userId: string | null },
-  compute: (stored: StoredApiKey | null) => Record<string, ApiKeyFieldValue>
+  compute: (stored: StoredApiKey | null) => Record<string, ApiKeyFieldValue>,
+  displayName?: string
 ): Promise<void> {
   const atomic = writer(db, env);
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
@@ -133,6 +142,7 @@ async function write(
         actorId: actor.userId,
         payload,
         now,
+        displayName,
       });
       if (replaced) return;
       continue;
@@ -141,7 +151,7 @@ async function write(
       await atomic.createApiKeyAccount({
         id: generateId(16),
         provider,
-        displayName: "API key",
+        displayName: displayName ?? DEFAULT_API_KEY_DISPLAY_NAME,
         actorId: actor.userId,
         payload,
         now,
@@ -192,7 +202,7 @@ export async function createProviderApiKeyIfAbsent(
     await writer(db, env).createApiKeyAccount({
       id: generateId(16),
       provider,
-      displayName: "API key",
+      displayName: DEFAULT_API_KEY_DISPLAY_NAME,
       actorId: actor.userId,
       payload: { kind: "api_key", fields: overlayApiKeyFields({}, fields) },
       now: Date.now(),
@@ -210,12 +220,35 @@ export async function mergeProviderApiKey(
   env: StoreEnv,
   provider: ModelProviderId,
   patch: Record<string, ApiKeyFieldValue>,
+  actor: { userId: string | null },
+  displayName?: string
+): Promise<void> {
+  await write(
+    db,
+    env,
+    provider,
+    actor,
+    (stored) => {
+      if (!stored) throw new ProviderApiKeyNotFoundError(provider);
+      return overlayApiKeyFields(stored.fields, patch);
+    },
+    displayName
+  );
+}
+
+/** Rename the connection without touching its credential. */
+export async function renameProviderApiKey(
+  db: SqlDatabase,
+  env: StoreEnv,
+  provider: ModelProviderId,
+  displayName: string,
   actor: { userId: string | null }
 ): Promise<void> {
-  await write(db, env, provider, actor, (stored) => {
-    if (!stored) throw new ProviderApiKeyNotFoundError(provider);
-    return overlayApiKeyFields(stored.fields, patch);
-  });
+  if (
+    !(await writer(db, env).renameApiKeyAccount(provider, displayName, actor.userId, Date.now()))
+  ) {
+    throw new ProviderApiKeyNotFoundError(provider);
+  }
 }
 
 export async function deleteProviderApiKey(

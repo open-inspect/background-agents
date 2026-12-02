@@ -176,6 +176,8 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
     actorId: string | null;
     payload: unknown;
     now: number;
+    /** Renames the connection in the same batch; omitted keeps the current name. */
+    displayName?: string;
   }): Promise<boolean> {
     const encryptedPayload = await this.encryptApiKeyPayload(
       input.payload,
@@ -205,12 +207,32 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
         .prepare(
           `UPDATE model_provider_accounts
            SET updated_by = ?, updated_at = ?, last_verified_at = ?,
+               display_name = COALESCE(?, display_name),
                lifecycle_version = lifecycle_version + 1
            WHERE changes() = 1 AND id = ? AND auth_kind = 'api_key'`
         )
-        .bind(input.actorId, input.now, input.now, input.accountId),
+        .bind(input.actorId, input.now, input.now, input.displayName ?? null, input.accountId),
     ]);
     return results[0].meta.changes === 1 && results[1].meta.changes === 1;
+  }
+
+  /** Rename the provider's active API-key connection; false when none exists. */
+  async renameApiKeyAccount(
+    provider: CatalogModelProviderId,
+    displayName: string,
+    actorId: string | null,
+    now: number
+  ): Promise<boolean> {
+    const result = await this.db
+      .prepare(
+        `UPDATE model_provider_accounts
+         SET display_name = ?, updated_by = ?, updated_at = ?,
+             lifecycle_version = lifecycle_version + 1
+         WHERE provider = ? AND auth_kind = 'api_key' AND archived_at IS NULL AND status = 'active'`
+      )
+      .bind(displayName, actorId, now, provider)
+      .run();
+    return result.meta.changes > 0;
   }
 
   /** Remove the provider's API-key connection and its ciphertext. */

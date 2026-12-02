@@ -58,7 +58,7 @@ describe("POST /admin/model-providers/migrate-secrets", () => {
     expect(await globalKeys()).toEqual(["KEEP_ME"]);
     expect(
       await readProviderApiKey(sqlDatabase(env.DB), createCloudflareEnv(env), "deepseek")
-    ).toEqual({ fields: { DEEPSEEK_API_KEY: "sk-secret-value" } });
+    ).toEqual({ fields: { DEEPSEEK_API_KEY: "sk-secret-value" }, displayName: "API key" });
 
     const again = await serviceFetch(URL_, { method: "POST" });
     expect(await again.json()).toMatchObject({ migrated: [], deleted: [], conflicts: [] });
@@ -106,6 +106,7 @@ describe("POST /admin/model-providers/migrate-secrets", () => {
     expect(await globalKeys()).toEqual(["DEEPSEEK_API_KEY"]);
     expect(await readProviderApiKey(db, cfEnv, "deepseek")).toEqual({
       fields: { DEEPSEEK_API_KEY: "sk-saved-later" },
+      displayName: "API key",
     });
   });
 

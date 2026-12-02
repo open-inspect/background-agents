@@ -32,6 +32,7 @@ describe("provider API key store", () => {
     await upsertProviderApiKey(db(), env, "noop", { NOOP_API_KEY: SECRET, project: "p1" }, actor);
     expect(await readProviderApiKey(db(), env, "noop")).toEqual({
       fields: { NOOP_API_KEY: SECRET, project: "p1" },
+      displayName: "API key",
     });
     const row = await env.DB.prepare(
       "SELECT encrypted_payload, credential_schema_version FROM model_provider_account_credentials"
@@ -45,6 +46,7 @@ describe("provider API key store", () => {
     await upsertProviderApiKey(db(), env, "noop", { NOOP_API_KEY: "other-secret" }, actor);
     expect(await readProviderApiKey(db(), env, "noop")).toEqual({
       fields: { NOOP_API_KEY: "other-secret" },
+      displayName: "API key",
     });
     const count = await env.DB.prepare(
       "SELECT COUNT(*) AS n FROM model_provider_accounts WHERE auth_kind = 'api_key'"
@@ -76,6 +78,7 @@ describe("provider API key store", () => {
     await mergeProviderApiKey(db(), env, "noop", { project: "p2", labels: { team: "a" } }, actor);
     expect(await readProviderApiKey(db(), env, "noop")).toEqual({
       fields: { NOOP_API_KEY: SECRET, project: "p2", labels: { team: "a" } },
+      displayName: "API key",
     });
   });
 
@@ -155,6 +158,53 @@ describe("provider API key routes", () => {
     expect((await api("/model-providers/deepseek/api-key", "PATCH", { fields: {} })).status).toBe(
       404
     );
+  });
+
+  it("PATCH renames the key, PUT keeps the name, GET returns it, secrets stay hidden", async () => {
+    const path = "/model-providers/deepseek/api-key";
+    await api(path, "PUT", { fields: { DEEPSEEK_API_KEY: SECRET } });
+    expect(
+      (
+        (await (await api("/model-providers", "GET")).json()) as {
+          providers: ModelProviderConnectionStatus[];
+        }
+      ).providers.find((p) => p.id === "deepseek")?.apiKey?.displayName
+    ).toBe("API key");
+
+    const renamed = await api(path, "PATCH", { displayName: "  Team key  " });
+    expect(renamed.status).toBe(200);
+    const text = await renamed.text();
+    expect(text).not.toContain(SECRET);
+    expect(JSON.parse(text).provider.apiKey.displayName).toBe("Team key");
+    expect((await readProviderApiKey(db(), env, "deepseek"))?.fields).toEqual({
+      DEEPSEEK_API_KEY: SECRET,
+    });
+
+    await api(path, "PUT", { fields: { DEEPSEEK_API_KEY: "other-secret-value" } });
+    expect((await readProviderApiKey(db(), env, "deepseek"))?.displayName).toBe("Team key");
+
+    const both = await api(path, "PATCH", {
+      displayName: "Renamed",
+      fields: { DEEPSEEK_API_KEY: "third-secret-value" },
+    });
+    expect(both.status).toBe(200);
+    expect(await readProviderApiKey(db(), env, "deepseek")).toEqual({
+      fields: { DEEPSEEK_API_KEY: "third-secret-value" },
+      displayName: "Renamed",
+    });
+  });
+
+  it("validates API key rename requests", async () => {
+    const path = "/model-providers/deepseek/api-key";
+    expect((await api(path, "PATCH", { displayName: "x" })).status).toBe(404);
+    await api(path, "PUT", { fields: { DEEPSEEK_API_KEY: SECRET } });
+    for (const body of [{}, { displayName: "   " }, { displayName: "a".repeat(101) }]) {
+      expect((await api(path, "PATCH", body)).status).toBe(400);
+    }
+    expect(
+      (await api(path, "PUT", { fields: { DEEPSEEK_API_KEY: SECRET }, displayName: "n" })).status
+    ).toBe(400);
+    expect((await readProviderApiKey(db(), env, "deepseek"))?.displayName).toBe("API key");
   });
 
   it("rejects invalid fields, unknown providers, hidden noop and providers without an API key", async () => {

@@ -82,6 +82,7 @@ describe("GET /model-providers", () => {
     const list = (JSON.parse(text) as { providers: ProviderStatus[] }).providers;
     expect(list.find((p) => p.id === "deepseek")?.apiKey).toEqual({
       configured: true,
+      displayName: "API key",
       fields: { DEEPSEEK_API_KEY: { kind: "secret", set: true, last4: "alue" } },
     });
     expect(list.find((p) => p.id === "openai")?.apiKey).toEqual({ configured: false });
