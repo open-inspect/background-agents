@@ -6,6 +6,7 @@
  * test/integration/automation-invocations.test.ts.
  */
 
+import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createTestBackgroundTasks } from "../background-tasks.test-support";
 import type { Env } from "../types";
@@ -210,6 +211,7 @@ function createMockStore() {
     updateRun: vi.fn().mockResolvedValue(true),
     claimRunSession: vi.fn().mockResolvedValue(true),
     setRunExecutionDeadline: vi.fn().mockResolvedValue(true),
+    isRunActiveForSession: vi.fn().mockResolvedValue(true),
     completeTimedOutRun: vi.fn().mockResolvedValue(false),
     getById: vi.fn().mockResolvedValue(null),
     getRunById: vi.fn().mockResolvedValue(null),
@@ -487,7 +489,7 @@ const sampleAutomation = {
   schedule_cron: "0 9 * * *",
   schedule_once_at: null,
   schedule_tz: "UTC",
-  model: "anthropic/claude-sonnet-4-6",
+  model: TEST_MODELS.default,
   reasoning_effort: null,
   enabled: 1,
   next_run_at: now - 60000,
