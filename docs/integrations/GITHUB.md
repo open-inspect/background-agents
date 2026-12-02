@@ -153,6 +153,24 @@ fetch. When the GitHub bot has a reviewer login, any token-fetch failure, includ
 missing or partial reviewer credentials, stops the review: the agent does not retry the POST with
 any other credential and instead reports the failure in its final response.
 
+Runs of a GitHub Event automation on a pull request event (`pull_request.*`) can use the same route,
+so a review automation can submit its review as the reviewer App. The route issues the token only
+while the run's session is processing a prompt the scheduler queued for that automation; a
+collaborator's follow-up prompt in the run's session cannot mint it. Scheduled automations and
+automations on other events get 403. The automation's instructions fetch the token themselves, as
+the GitHub bot's review prompt does:
+
+```bash
+session_id="$(printf '%s' "$SESSION_CONFIG" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_id"])')"
+review_token="$(curl -fsS -H "Authorization: Bearer $SANDBOX_AUTH_TOKEN" \
+  "$CONTROL_PLANE_URL/sessions/$session_id/review-token?repository=<owner>/<name>" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+GH_TOKEN="$review_token" gh api repos/<owner>/<name>/pulls/<number>/reviews --input review.json
+```
+
+Anyone who can create a pull request event automation can then have its runs approve PRs as the
+reviewer App, so weigh this with the first consequence below.
+
 Before enabling a reviewer App, consider two consequences:
 
 - **No human needs to be involved in an approval.** An automation run can open a PR as the main App

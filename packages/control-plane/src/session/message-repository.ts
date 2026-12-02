@@ -6,6 +6,7 @@ import {
   type MessageStatus,
 } from "@open-inspect/shared/types/sessions";
 import { MAX_UNFINISHED_PROMPTS } from "@open-inspect/shared/types/prompts";
+import { automationCallbackContextSchema } from "@open-inspect/shared/types/session-api";
 import { z } from "zod";
 import type { CreateEventData, EventRepository } from "./event-repository";
 import type { SessionAttachmentRepository } from "./session-attachment-repository";
@@ -623,6 +624,28 @@ export class MessageRepository {
     );
     const rows = parseStorageRows(result.toArray(), messageProcessingAuthorRowSchema);
     return rows[0] ?? null;
+  }
+
+  /**
+   * The automation whose run queued the processing prompt, read from its callback context. Only
+   * the scheduler attaches an automation callback context (a public prompt's context is dropped
+   * unless a callback bot sends it, and those send their own shapes), so a collaborator's
+   * follow-up prompt never names an automation. Null when nothing is processing or the prompt
+   * came from anywhere else.
+   */
+  getProcessingAutomationId(): string | null {
+    const row = this.sql
+      .exec(`SELECT callback_context FROM messages WHERE status = 'processing' LIMIT 1`)
+      .toArray()[0] as { callback_context: string | null } | undefined;
+    if (!row?.callback_context) return null;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(row.callback_context);
+    } catch {
+      return null;
+    }
+    const parsed = automationCallbackContextSchema.safeParse(raw);
+    return parsed.success ? parsed.data.automationId : null;
   }
 
   /**
