@@ -210,6 +210,12 @@ describe("POST /webhooks/sentry/:id", () => {
     await vi.waitFor(async () => {
       expect(await fetchRuns(automation.id)).toHaveLength(1);
     });
+    const invocation = await env.DB.prepare(
+      "SELECT trigger_key FROM automation_invocations WHERE automation_id = ?"
+    )
+      .bind(automation.id)
+      .first<{ trigger_key: string }>();
+    expect(invocation).toEqual({ trigger_key: "sentry_regression:24680:evt-regressed-1" });
   });
 
   it("accepts valid signature (does not return 401)", async () => {
