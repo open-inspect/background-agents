@@ -140,18 +140,19 @@ The agent fetches a short-lived installation token from
 `GET /sessions/:id/review-token?repository=<owner>/<name>` using its sandbox token immediately
 before submitting the review, naming the repository it is about to review. The route authenticates
 the caller against that session, issues the token only to sessions the GitHub bot created for a
-review request or auto-review (an `@mention` session, or any other session's sandbox, gets 403),
-issues it only while that session is processing the GitHub bot's own review prompt (a follow-up
-prompt from a collaborator, whether from the web, a personal access token, Slack or Linear, cannot
-mint it, and neither can a session with no prompt in progress), and scopes it to the repository
-under review, which must be a member of the session (otherwise 403) within the owner team's
-repository grants. The token is minted with only the `pull_requests: write` permission, and
-responses carry `Cache-Control: no-store`. Only the review POST of an auto-review or a review
-request uses this credential; `@mention` responses and every other GitHub call keep their existing
-credential. With no reviewer App configured, the endpoint returns 404 and the prompt omits the token
-fetch. When the GitHub bot has a reviewer login, any token-fetch failure, including that 404 from
-missing or partial reviewer credentials, stops the review: the agent does not retry the POST with
-any other credential and instead reports the failure in its final response.
+review request or auto-review, or to a pull request automation's run (described below; an `@mention`
+session, or any other session's sandbox, gets 403), issues it only while that session is processing
+the GitHub bot's own review prompt or the automation's own prompt (a follow-up prompt from a
+collaborator, whether from the web, a personal access token, Slack or Linear, cannot mint it, and
+neither can a session with no prompt in progress), and scopes it to the repository under review,
+which must be a member of the session (otherwise 403) within the owner team's repository grants. The
+token is minted with only the `pull_requests: write` permission, and responses carry
+`Cache-Control: no-store`. Only the review POST of an auto-review, a review request or a pull
+request automation's review uses this credential; `@mention` responses and every other GitHub call
+keep their existing credential. With no reviewer App configured, the endpoint returns 404 and the
+prompt omits the token fetch. When the GitHub bot has a reviewer login, any token-fetch failure,
+including that 404 from missing or partial reviewer credentials, stops the review: the agent does
+not retry the POST with any other credential and instead reports the failure in its final response.
 
 Runs of a GitHub Event automation on a pull request event (`pull_request.*`) can use the same route,
 so a review automation can submit its review as the reviewer App. The route issues the token only

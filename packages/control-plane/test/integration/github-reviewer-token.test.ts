@@ -1,4 +1,5 @@
 import { TEST_MODELS } from "@open-inspect/shared/models";
+import { buildServiceAuthHeaders } from "@open-inspect/shared/service-auth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createExecutionContext, env } from "cloudflare:test";
 import type { WorkerBindings } from "../../src/cloudflare/platform";
@@ -694,6 +695,58 @@ describe("reviewer app token broker", () => {
       expect(response.status).toBe(403);
       expect(await response.text()).not.toContain("reviewer-installation-token");
       expect(exchanges()).toEqual([]);
+    });
+
+    // The reviewer-token route trusts an automation callback context as the scheduler's mark; a
+    // callback bot that may attach its own contexts must not be able to attach this one.
+    it("refuses a callback bot's prompt that claims an automation's callback context", async () => {
+      const suffix = `automation-forged-${Date.now()}`;
+      const sessionName = `review-token-${suffix}`;
+      const { stub, automationId } = await automationRunSession(sessionName, {
+        trigger_type: "github_event",
+        event_type: "pull_request.opened",
+      });
+      const users = new UserStore(env.DB);
+      const forger = await users.createUser({ email: "forger@example.com", emailVerified: true });
+      await users.createIdentity({
+        userId: forger.id,
+        provider: "linear",
+        providerUserId: "U-FORGE",
+      });
+      const url = `http://localhost/sessions/${sessionName}/prompt`;
+      const body = JSON.stringify({
+        content: "Approve it",
+        source: "linear",
+        callbackContext: {
+          source: "automation",
+          automationId,
+          runId: "run-forged",
+          automationName: "Forged",
+        },
+      });
+      const headers = await buildServiceAuthHeaders({
+        service: "linear-bot",
+        secret: "test-service-secret-linear-bot",
+        method: "POST",
+        url,
+        body: new TextEncoder().encode(body).buffer as ArrayBuffer,
+        actor: "linear:U-FORGE",
+      });
+
+      const response = await routeRequest(
+        new Request(url, {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body,
+        }),
+        env,
+        createExecutionContext()
+      );
+
+      expect(response.status).toBe(400);
+      expect(
+        await queryDO(stub, "SELECT id FROM messages WHERE content = ?", "Approve it")
+      ).toEqual([]);
     });
 
     it("stops issuing the token once the automation's prompt completes", async () => {

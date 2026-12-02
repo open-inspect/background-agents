@@ -110,6 +110,11 @@ export async function handleSessionPrompt(
     if (!callbackContextResult.success) {
       return error("Invalid callbackContext", 400);
     }
+    // Only the scheduler attaches an automation context, on its internal enqueue path: it marks
+    // a prompt as an automation run's own, which the reviewer-token route trusts.
+    if (callbackContextResult.data.source === "automation") {
+      return error("Automation callback contexts are attached only by the scheduler", 400);
+    }
     callbackContext = callbackContextResult.data;
   }
 
