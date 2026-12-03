@@ -1,3 +1,4 @@
+import type { ModelProviderConnectionStatus } from "@open-inspect/shared/model-providers";
 import {
   modelProviderSelectionsSchema,
   SUBSCRIPTION_PROVIDER_IDS,
@@ -77,9 +78,44 @@ export function parseStoredProviderSelections(
   }
 }
 
+/**
+ * Whether an API key pin still points at a usable key. Unknown (no statuses, or a viewer who may
+ * not read the key list) counts as usable. A pin without `accountId` follows the default key.
+ */
+function apiKeyPinUsable(
+  provider: SubscriptionProviderId,
+  accountId: string | undefined,
+  providers: readonly ModelProviderConnectionStatus[]
+): boolean {
+  const keys = providers.find((status) => status.id === provider)?.apiKey?.keys;
+  if (providers.length === 0 || !keys) return true;
+  const readable = keys.filter((key) => !key.unreadable);
+  return accountId ? readable.some((key) => key.id === accountId) : readable.length > 0;
+}
+
+/** Whether a stored pin can still be used; the account list and key statuses decide. */
+export function providerSelectionUsable(
+  provider: SubscriptionProviderId,
+  selection: ProviderAuthSelection,
+  accounts: ModelProviderAccount[],
+  providers: readonly ModelProviderConnectionStatus[] = []
+): boolean {
+  if (selection.mode === "api_key") {
+    return apiKeyPinUsable(provider, selection.accountId, providers);
+  }
+  return accounts.some(
+    (account) =>
+      account.id === selection.accountId &&
+      account.provider === provider &&
+      account.status === "active" &&
+      !account.archivedAt
+  );
+}
+
 export function reconcileProviderSelections(
   selections: ModelProviderSelections,
-  accounts: ModelProviderAccount[]
+  accounts: ModelProviderAccount[],
+  providers: readonly ModelProviderConnectionStatus[] = []
 ): ModelProviderSelections {
   let changed = false;
   const next: ModelProviderSelections = {};
@@ -88,17 +124,9 @@ export function reconcileProviderSelections(
     const selection = selections[provider];
     if (!selection) continue;
 
-    const available =
-      selection.mode === "api_key" ||
-      accounts.some(
-        (account) =>
-          account.id === selection.accountId &&
-          account.provider === provider &&
-          account.status === "active" &&
-          !account.archivedAt
-      );
-    if (available) next[provider] = selection;
-    else changed = true;
+    if (providerSelectionUsable(provider, selection, accounts, providers)) {
+      next[provider] = selection;
+    } else changed = true;
   }
 
   return changed ? next : selections;

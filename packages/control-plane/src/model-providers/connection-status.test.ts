@@ -103,4 +103,20 @@ describe("secretHint", () => {
     expect(secretHint("sk-short-1234567890")).toBeUndefined();
     expect(secretHint("a".repeat(40))).toBeUndefined();
   });
+
+  it("supports the known provider prefixes", () => {
+    expect(secretHint(`sk-ant-api03-AbC${"x".repeat(60)}9z9z`)).toBe("sk-ant-api03-AbC...9z9z");
+    expect(secretHint(`sk-AbC${"x".repeat(40)}9z9z`)).toBe("sk-AbC...9z9z");
+    expect(secretHint(`xai-AbC${"x".repeat(40)}9z9z`)).toBe("xai-AbC...9z9z");
+  });
+
+  it("does not treat a separator inside random characters as a prefix", () => {
+    expect(secretHint("abcdefghijklmno_pqrstuvw")).toBeUndefined();
+    expect(secretHint(`abcdefghijklmno_${"x".repeat(40)}`)).toBeUndefined();
+    expect(secretHint(`AbCdEf-${"x".repeat(40)}`)).toBeUndefined();
+  });
+
+  it("gives no hint when too few characters would stay hidden", () => {
+    expect(secretHint(`sk-${"x".repeat(21)}`)).toBeUndefined();
+  });
 });

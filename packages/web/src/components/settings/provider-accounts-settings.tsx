@@ -607,6 +607,34 @@ export function ProviderAccountsSettings() {
         .find(Boolean);
       // Accessible names stay short with one key; with several, the key name tells them apart.
       const label = keys.length === 1 ? `${name} API key` : `${name} API key "${key.displayName}"`;
+      if (key.unreadable) {
+        return (
+          <div key={key.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex size-10 shrink-0 items-center justify-center">
+                <KeyIcon className="size-6 text-muted-foreground" />
+              </div>
+              <div className="min-w-0">
+                <div data-testid={`api-key-status-${status.id}-${key.id}`}>{key.displayName}</div>
+                <p className="mt-1 text-xs text-warning">
+                  This key can&apos;t be read. Remove it and add it again.
+                </p>
+              </div>
+            </div>
+            {canManage && (
+              <Button
+                size="xs"
+                variant="destructive"
+                disabled={saving}
+                aria-label={`Remove ${label}`}
+                onClick={() => setRemoveApiKey({ provider: status.id, key })}
+              >
+                Remove
+              </Button>
+            )}
+          </div>
+        );
+      }
       return (
         <div key={key.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
           <div className="flex min-w-0 items-center gap-3">
@@ -1004,6 +1032,7 @@ export function ProviderAccountsSettings() {
             onClose={() => setApiKeyDialog(null)}
             onSaved={() => {
               setApiKeyDialog(null);
+              void refresh();
               void refreshStatuses();
             }}
           />

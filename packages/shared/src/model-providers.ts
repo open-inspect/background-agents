@@ -209,6 +209,8 @@ export interface ModelProviderApiKeyStatus {
   /** The provider's default API key. */
   isDefault: boolean;
   fields: Record<string, ApiKeyFieldStatus>;
+  /** The stored key could not be decrypted; it can only be deleted. */
+  unreadable?: boolean;
 }
 
 const apiKeyFieldValueSchema = z.union([z.string(), z.record(z.string(), z.string())]);
@@ -227,6 +229,7 @@ const modelProviderApiKeyStatusSchema = z.object({
   displayName: z.string().min(1),
   isDefault: z.boolean(),
   fields: z.record(z.string(), apiKeyFieldStatusSchema),
+  unreadable: z.boolean().optional(),
 });
 
 export const modelProviderIdSchema = z.enum(

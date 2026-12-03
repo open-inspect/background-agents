@@ -1,5 +1,6 @@
 "use client";
 
+import type { ModelProviderConnectionStatus } from "@open-inspect/shared/model-providers";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_HARNESS,
@@ -71,6 +72,8 @@ export interface LaunchPreferencesInput {
     accounts: ModelProviderAccount[];
     loading: boolean;
   };
+  /** GET /model-providers statuses; empty while unknown. Pins to deleted API keys are dropped. */
+  modelProviders?: readonly ModelProviderConnectionStatus[];
   /**
    * Harnesses a connected credential can serve; undefined while that is unknown. A selected
    * harness outside it falls back to the first one (the stored choice is left untouched).
@@ -79,7 +82,7 @@ export interface LaunchPreferencesInput {
 }
 
 export function useLaunchPreferences(
-  { models, providerAccounts, availableHarnesses }: LaunchPreferencesInput,
+  { models, providerAccounts, modelProviders, availableHarnesses }: LaunchPreferencesInput,
   storage: LaunchPreferenceStorage = browserStorage
 ) {
   const { enabledModels, enabledModelOptions, loading: loadingEnabledModels } = models;
@@ -146,7 +149,7 @@ export function useLaunchPreferences(
     harness,
     providerAccounts.loading
       ? providerSelections
-      : reconcileProviderSelections(providerSelections, providerAccounts.accounts)
+      : reconcileProviderSelections(providerSelections, providerAccounts.accounts, modelProviders)
   );
 
   useEffect(() => {

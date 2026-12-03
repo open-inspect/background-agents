@@ -106,12 +106,7 @@ export async function readDefaultApiKeyId(
   return (await new ProviderDefaultStore(db).get(provider))?.defaultApiKeyAccountId ?? null;
 }
 
-/** All active keys of a provider with decrypted fields, oldest first; each is flagged `isDefault`. */
-export async function listProviderApiKeys(
-  db: SqlDatabase,
-  env: StoreEnv,
-  provider: ModelProviderId
-): Promise<Array<StoredApiKey & { isDefault: boolean }>> {
+async function selectKeyRows(db: SqlDatabase, provider: ModelProviderId) {
   const [rows, defaultId] = await Promise.all([
     db
       .prepare(SELECT_KEYS + ORDER_OLDEST_FIRST)
@@ -119,11 +114,48 @@ export async function listProviderApiKeys(
       .all<StoredRow>(),
     readDefaultApiKeyId(db, provider),
   ]);
+  return { rows: rows.results, defaultId };
+}
+
+/** All active keys of a provider with decrypted fields, oldest first; each is flagged `isDefault`. */
+export async function listProviderApiKeys(
+  db: SqlDatabase,
+  env: StoreEnv,
+  provider: ModelProviderId
+): Promise<Array<StoredApiKey & { isDefault: boolean }>> {
+  const { rows, defaultId } = await selectKeyRows(db, provider);
   const keys: Array<StoredApiKey & { isDefault: boolean }> = [];
-  for (const row of rows.results) {
+  for (const row of rows) {
     keys.push({ ...(await decryptRow(env, provider, row)), isDefault: row.id === defaultId });
   }
   return keys;
+}
+
+/**
+ * Like listProviderApiKeys, but a key that cannot be decrypted becomes an `unreadable` entry
+ * instead of failing the whole list, so it can still be shown and deleted.
+ */
+export async function listProviderApiKeysTolerant(
+  db: SqlDatabase,
+  env: StoreEnv,
+  provider: ModelProviderId
+): Promise<
+  Array<
+    | (StoredApiKey & { isDefault: boolean; unreadable?: false })
+    | { accountId: string; displayName: string; isDefault: boolean; unreadable: true }
+  >
+> {
+  const { rows, defaultId } = await selectKeyRows(db, provider);
+  return Promise.all(
+    rows.map(async (row) => {
+      const isDefault = row.id === defaultId;
+      try {
+        return { ...(await decryptRow(env, provider, row)), isDefault };
+      } catch {
+        return { accountId: row.id, displayName: row.display_name, isDefault, unreadable: true };
+      }
+    })
+  );
 }
 
 /**

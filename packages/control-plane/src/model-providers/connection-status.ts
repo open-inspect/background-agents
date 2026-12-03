@@ -10,7 +10,10 @@ import {
   type ModelProviderId,
 } from "@open-inspect/shared/model-providers";
 import { isNoopProviderEnabled } from "@open-inspect/shared/models";
-import { listConfiguredApiKeyProviders, listProviderApiKeys } from "../db/provider-api-keys";
+import {
+  listConfiguredApiKeyProviders,
+  listProviderApiKeysTolerant,
+} from "../db/provider-api-keys";
 import type { SqlDatabase } from "../db/sql-database";
 import type { Env } from "../types";
 
@@ -70,22 +73,29 @@ export async function getConnectedProviderIds(
 const MIN_SECRET_LENGTH_FOR_LAST4 = 12;
 /** Secrets shorter than this get no prefix fingerprint, only the last 4 characters. */
 const MIN_SECRET_LENGTH_FOR_HINT = 24;
-/** The structural prefix ("sk-ant-svc-") must end within this many leading characters. */
+/** The structural prefix ("sk-ant-svc-") is at most this many characters. */
 const MAX_HINT_PREFIX_LENGTH = 16;
 /** Characters shown after the structural prefix, as provider consoles do ("sk-ant-svc-1YB"). */
 const HINT_RANDOM_PREFIX_CHARS = 3;
+/** Characters of the last-N suffix shown in a hint. */
+const HINT_SUFFIX_CHARS = 4;
+/** A hint must leave at least this many characters hidden. */
+const MIN_HINT_HIDDEN_CHARS = 16;
+/** Known key prefixes: short lowercase alphanumeric segments, each ending in "-" or "_". */
+const STRUCTURAL_PREFIX = /^(?:[a-z0-9]{1,6}[-_]){1,4}/;
 
 /**
  * A provider-console-style fingerprint, e.g. "sk-ant-svc-1YB...uQAA": the key's structural prefix
- * (up to its last "-" or "_" within the first characters), a few characters, and the last 4.
- * Keys without such a prefix, or too short to spare the characters, get no hint.
+ * (short lowercase segments each ending in "-" or "_"), a few characters, and the last 4.
+ * Keys without such a prefix, or too long a prefix, or that would reveal too much, get no hint.
  */
 export function secretHint(value: string): string | undefined {
   if (value.length < MIN_SECRET_LENGTH_FOR_HINT) return undefined;
-  const head = value.slice(0, MAX_HINT_PREFIX_LENGTH);
-  const prefixEnd = Math.max(head.lastIndexOf("-"), head.lastIndexOf("_")) + 1;
-  if (prefixEnd === 0) return undefined;
-  return `${value.slice(0, prefixEnd + HINT_RANDOM_PREFIX_CHARS)}...${value.slice(-4)}`;
+  const prefix = STRUCTURAL_PREFIX.exec(value)?.[0];
+  if (!prefix || prefix.length > MAX_HINT_PREFIX_LENGTH) return undefined;
+  const revealed = prefix.length + HINT_RANDOM_PREFIX_CHARS + HINT_SUFFIX_CHARS;
+  if (value.length - revealed < MIN_HINT_HIDDEN_CHARS) return undefined;
+  return `${value.slice(0, prefix.length + HINT_RANDOM_PREFIX_CHARS)}...${value.slice(-HINT_SUFFIX_CHARS)}`;
 }
 
 function fieldStatuses(
@@ -115,18 +125,23 @@ async function apiKeyStatuses(
   env: Pick<Env, "PROVIDER_ACCOUNTS_ENCRYPTION_KEY" | "ENABLE_NOOP_PROVIDER">,
   provider: ModelProviderDefinition
 ): Promise<ModelProviderApiKeyStatus[] | undefined> {
-  let keys: Awaited<ReturnType<typeof listProviderApiKeys>>;
-  try {
-    keys = await listProviderApiKeys(db, env, provider.id);
-  } catch {
-    return undefined; // undecryptable: still configured, but nothing to show
-  }
-  return keys.map((key) => ({
-    id: key.accountId,
-    displayName: key.displayName,
-    isDefault: key.isDefault,
-    fields: fieldStatuses(provider, key.fields),
-  }));
+  const keys = await listProviderApiKeysTolerant(db, env, provider.id);
+  return keys.map((key) =>
+    key.unreadable
+      ? {
+          id: key.accountId,
+          displayName: key.displayName,
+          isDefault: key.isDefault,
+          fields: {},
+          unreadable: true,
+        }
+      : {
+          id: key.accountId,
+          displayName: key.displayName,
+          isDefault: key.isDefault,
+          fields: fieldStatuses(provider, key.fields),
+        }
+  );
 }
 
 /** Status for GET /model-providers: configured API keys also report their fields (secrets masked). */

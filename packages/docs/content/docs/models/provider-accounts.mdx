@@ -37,7 +37,7 @@ Connections are installation-wide: every admitted user can select them, and they
 ## Prerequisites
 
 - The `provider_accounts.manage` permission (Owner or Administrator).
-- A subscription that is entitled to the models you plan to enable. Entitlement is decided by the provider, not by OpenInspect.
+- For subscription connections, a subscription that is entitled to the models you plan to enable. Entitlement is decided by the provider, not by OpenInspect.
 - For Grok models, the **xAI / SuperGrok** group enabled under Settings › Models. See [Choosing a model](/models/choosing-a-model).
 
 ## Add API keys
@@ -135,7 +135,7 @@ A session picks its credential in this order:
 1. The authentication selected for the session or automation: a named account, or a specific key. "API key" without a key means the default API key.
 2. The default connection, when the session's harness can use it. A key can be used by every harness that runs the provider.
 3. The default API key.
-4. For OpenAI and xAI on harnesses that keep the legacy scoped OAuth path (OpenCode), a provider with no default and no key uses the legacy OAuth path.
+4. For OpenAI and xAI on harnesses that keep the legacy scoped OAuth path (OpenCode), a provider with no default and no key uses the legacy OAuth path. This applies only to sessions without an explicit account or key selection, including unpinned unattended sessions.
 
 Removing a key that is the default API key promotes the oldest remaining key. If the default connection was that key, the default connection moves to it too; with no key left, the default connection falls back to none (or stays on a subscription account).
 

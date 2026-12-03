@@ -16,6 +16,9 @@ import { serviceFetch, sqlDatabase } from "./helpers";
 const SECRET = "sk-integration-secret-value";
 const actor = { userId: null };
 
+/** Keys created in the same millisecond tie on created_at, so ordered tests separate creations. */
+const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
+
 function db() {
   return sqlDatabase(env.DB);
 }
@@ -70,7 +73,9 @@ describe("provider API key store", () => {
 
   it("holds several keys per provider with generated, unique names", async () => {
     const a = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "a" }, actor);
+    await tick();
     const b = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "b" }, actor);
+    await tick();
     const c = await createProviderApiKey(
       db(),
       env,
@@ -106,6 +111,7 @@ describe("provider API key store", () => {
 
   it("reads the default key when no id is given and falls back to the oldest", async () => {
     const a = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "a" }, actor);
+    await tick();
     const b = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "b" }, actor);
     expect((await readProviderApiKey(db(), env, "deepseek"))?.id).toBe(a);
     await new ProviderDefaultStore(db()).setDefaultApiKey("deepseek", b, null);
@@ -200,9 +206,9 @@ describe("provider API key store", () => {
 
   it("promotes the oldest remaining key when the default key is deleted", async () => {
     const a = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "a" }, actor);
-    await new Promise((resolve) => setTimeout(resolve, 2));
+    await tick();
     const b = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "b" }, actor);
-    await new Promise((resolve) => setTimeout(resolve, 2));
+    await tick();
     const c = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "c" }, actor);
     await new ProviderDefaultStore(db()).setDefaultApiKey("deepseek", c, null);
     expect(await defaultRow("deepseek")).toEqual({ connection: c, key: c });
@@ -223,6 +229,47 @@ describe("provider API key store", () => {
     expect(await defaultRow("openai")).toEqual({ connection: "c".repeat(32), key: b });
     expect(await deleteProviderApiKey(db(), env, "openai", b)).toBe(true);
     expect(await defaultRow("openai")).toEqual({ connection: "c".repeat(32), key: null });
+  });
+
+  it("does not touch defaults when a subscription id is deleted as an API key", async () => {
+    const sub = "c".repeat(32);
+    await insertSubscriptionAccount(sub, "openai");
+    await new ProviderDefaultStore(db()).set("openai", sub, null);
+    const key = await createProviderApiKey(db(), env, "openai", { OPENAI_API_KEY: "a" }, actor);
+    const before = await defaultRow("openai");
+    expect(before).toEqual({ connection: sub, key });
+    expect(await deleteProviderApiKey(db(), env, "openai", sub)).toBe(false);
+    expect(await defaultRow("openai")).toEqual(before);
+    expect((await api(`/model-providers/openai/api-keys/${sub}`, "DELETE")).status).toBe(404);
+    expect(await defaultRow("openai")).toEqual(before);
+  });
+
+  it("lists an undecryptable key as unreadable beside a good one, and deletes it", async () => {
+    const good = await createProviderApiKey(
+      db(),
+      env,
+      "deepseek",
+      { DEEPSEEK_API_KEY: "g" },
+      actor
+    );
+    await tick();
+    const bad = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "b" }, actor);
+    await env.DB.prepare(
+      "UPDATE model_provider_account_credentials SET encrypted_payload = 'garbage' WHERE provider_account_id = ?"
+    )
+      .bind(bad)
+      .run();
+    const status = await (
+      await api("/model-providers", "GET")
+    ).json<{ providers: ModelProviderConnectionStatus[] }>();
+    const keys = status.providers.find((p) => p.id === "deepseek")?.apiKey?.keys;
+    expect(keys).toEqual([
+      expect.objectContaining({ id: good, isDefault: true, fields: expect.any(Object) }),
+      { id: bad, displayName: "API key 2", isDefault: false, fields: {}, unreadable: true },
+    ]);
+    expect(keys?.[0]).not.toHaveProperty("unreadable");
+    expect((await api(`/model-providers/deepseek/api-keys/${bad}`, "DELETE")).status).toBe(204);
+    expect(await listProviderApiKeys(db(), env, "deepseek")).toHaveLength(1);
   });
 
   it("lists keys in the defaults API and the status, not as subscription accounts", async () => {
@@ -261,6 +308,7 @@ describe("provider API key routes", () => {
   beforeEach(cleanD1Tables);
 
   async function create(provider: string, fields: Record<string, string>, displayName?: string) {
+    await tick();
     const response = await api(`/model-providers/${provider}/api-keys`, "POST", {
       fields,
       displayName,

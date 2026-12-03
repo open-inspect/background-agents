@@ -79,3 +79,22 @@ describe("provider credentials", () => {
     expect(harnessesWithCredentials([status("anthropic", 0, false)], [])).toEqual([]);
   });
 });
+
+describe("usableCredentialCount unreadable keys", () => {
+  it("does not count unreadable keys", () => {
+    const providers: ModelProviderConnectionStatus[] = [
+      {
+        id: "openai",
+        subscription: null,
+        apiKey: {
+          configured: true,
+          keys: [
+            { id: "k1", displayName: "a", isDefault: true, fields: {} },
+            { id: "k2", displayName: "b", isDefault: false, fields: {}, unreadable: true },
+          ],
+        },
+      },
+    ];
+    expect(usableCredentialCount("opencode", "openai", providers, [])).toBe(1);
+  });
+});

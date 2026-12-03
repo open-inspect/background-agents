@@ -270,21 +270,27 @@ export class ProviderDefaultStore {
                    AND oldest.status = 'active' AND oldest.archived_at IS NULL AND oldest.id <> ?
                  ORDER BY oldest.created_at, oldest.id LIMIT 1),
                updated_at = ?
-           WHERE provider = ? AND default_api_key_account_id = ?`
+           WHERE provider = ? AND default_api_key_account_id = ?
+             AND EXISTS (SELECT 1 FROM model_provider_accounts AS target
+                 WHERE target.id = ? AND target.provider = ? AND target.auth_kind = 'api_key')`
         )
-        .bind(provider, keyId, now, provider, keyId),
+        .bind(provider, keyId, now, provider, keyId, keyId, provider),
       this.db
         .prepare(
           `UPDATE model_provider_account_defaults
            SET provider_account_id = default_api_key_account_id, updated_at = ?
-           WHERE provider = ? AND provider_account_id = ? AND default_api_key_account_id IS NOT NULL`
+           WHERE provider = ? AND provider_account_id = ? AND default_api_key_account_id IS NOT NULL
+             AND EXISTS (SELECT 1 FROM model_provider_accounts AS target
+                 WHERE target.id = ? AND target.provider = ? AND target.auth_kind = 'api_key')`
         )
-        .bind(now, provider, keyId),
+        .bind(now, provider, keyId, keyId, provider),
       this.db
         .prepare(
-          "DELETE FROM model_provider_account_defaults WHERE provider = ? AND provider_account_id = ?"
+          `DELETE FROM model_provider_account_defaults WHERE provider = ? AND provider_account_id = ?
+             AND EXISTS (SELECT 1 FROM model_provider_accounts AS target
+                 WHERE target.id = ? AND target.provider = ? AND target.auth_kind = 'api_key')`
         )
-        .bind(provider, keyId),
+        .bind(provider, keyId, keyId, provider),
     ];
   }
 

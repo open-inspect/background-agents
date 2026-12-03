@@ -378,7 +378,8 @@ The App private key belongs in the control plane, not in a Modal `github-app` se
 secret. Fresh and restored sandboxes obtain scoped Git credentials from the control plane on demand.
 The optional GitHub bot Worker still needs its own App credential bindings; Terraform supplies them
 when enabled. Modal's `internal-api` secret remains required and is provisioned by Terraform. The
-`llm-api-keys` secret is gone.
+Modal `llm-api-keys` secret is no longer used. Terraform does not delete an existing one, so on
+upgraded installations delete that leftover secret from Modal yourself.
 
 ---
 
@@ -803,9 +804,10 @@ reports service liveness, not Owner status.
    duties. Workspace Owner/Administrator status is not a substitute for joining the team to perform
    non-read actions on its sessions.
 5. Connect a model provider under **Settings > Model Providers** (for example an Anthropic API key
-   or a Claude subscription). Skip this if the provider is already connected. Provider keys are
-   installation-wide; the team's **Secrets** tab is for other credentials. See
-   [Secrets Management](SECRETS.md).
+   or a Claude subscription). Skip this if the provider is already connected. A Claude subscription
+   cannot be used by OpenCode (the default harness); select the Claude Agent harness for sessions
+   that use it. Provider keys are installation-wide; the team's **Secrets** tab is for other
+   credentials. See [Secrets Management](SECRETS.md).
 6. Create a session with this team selected, a granted repository, the intended visibility, and a
    model whose credential is configured. Send a prompt and verify sandbox startup, repository
    checkout, and streamed results. Have another team member verify the intended collaboration.

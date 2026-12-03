@@ -240,6 +240,8 @@ export function ProviderApiKeyDialog({
   }
 
   function renderField(field: CredentialField) {
+    // Inputs lock while saving; they stay editable during verification (revision-checked).
+    const saving = busy === "save";
     const id = `${idPrefix}-${field.name}`;
     const helpId = field.help ? `${id}-help` : undefined;
     const error = fieldErrors[field.name];
@@ -252,7 +254,11 @@ export function ProviderApiKeyDialog({
       !field.optional &&
       field.type !== "keyValueList" &&
       !(editing && field.type === "secret" && secretPlaceholder(status, field) !== undefined);
-    const fieldProps = { ...common, "aria-required": required ? true : undefined };
+    const fieldProps = {
+      ...common,
+      "aria-required": required ? true : undefined,
+      disabled: saving,
+    };
 
     let control: React.ReactNode;
     if (field.type === "secret") {
@@ -296,6 +302,7 @@ export function ProviderApiKeyDialog({
       control = (
         <div className="space-y-2">
           <Select
+            disabled={saving}
             value={selectedOption(field, state) || UNSET_OPTION}
             onValueChange={(choice) => {
               const custom = choice === CUSTOM_OPTION;
@@ -329,6 +336,7 @@ export function ProviderApiKeyDialog({
           {custom && (
             <Input
               aria-label={`${field.label} (custom value)`}
+              disabled={saving}
               autoComplete="off"
               value={state.values[field.name] ?? ""}
               onChange={(event) => setValue(field.name, event.target.value)}
@@ -345,6 +353,7 @@ export function ProviderApiKeyDialog({
             <div key={row.id} className="flex items-center gap-2">
               <Input
                 aria-label={`${field.label} key ${index + 1}`}
+                disabled={saving}
                 autoComplete="off"
                 value={row.key}
                 onChange={(event) =>
@@ -357,6 +366,7 @@ export function ProviderApiKeyDialog({
               />
               <Input
                 aria-label={`${field.label} value ${index + 1}`}
+                disabled={saving}
                 autoComplete="off"
                 value={row.value}
                 onChange={(event) =>
@@ -372,6 +382,7 @@ export function ProviderApiKeyDialog({
                 size="xs"
                 variant="ghost"
                 aria-label={`Remove ${field.label} entry ${index + 1}`}
+                disabled={saving}
                 onClick={() => setRows(field.name, (list) => list.filter((i) => i.id !== row.id))}
               >
                 Remove
@@ -382,7 +393,7 @@ export function ProviderApiKeyDialog({
             type="button"
             size="xs"
             variant="subtle"
-            disabled={rows.length >= maxEntries}
+            disabled={saving || rows.length >= maxEntries}
             onClick={() =>
               setRows(field.name, (list) => [...list, { id: nextRowId++, key: "", value: "" }])
             }

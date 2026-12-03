@@ -77,7 +77,10 @@ import {
   resolveComposerAccess,
   type ComposerAccessDraft,
 } from "@/lib/composer-access";
-import { buildInteractiveProviderRoutingIdentity } from "@/lib/provider-selection";
+import {
+  buildInteractiveProviderRoutingIdentity,
+  providerSelectionUsable,
+} from "@/lib/provider-selection";
 import type { TeamResponse } from "@/hooks/use-teams";
 
 const LAST_SESSION_ACCESS_STORAGE_KEY = "open-inspect-last-session-access";
@@ -182,7 +185,12 @@ export default function Home() {
   const availableHarnesses = credentialsKnown
     ? harnessesWithCredentials(modelProviders, providerAccounts.accounts)
     : undefined;
-  const preferences = useLaunchPreferences({ models, providerAccounts, availableHarnesses });
+  const preferences = useLaunchPreferences({
+    models,
+    providerAccounts,
+    modelProviders,
+    availableHarnesses,
+  });
   const { selectedModel, reasoningEffort, harness, providerSelections } = preferences;
   const targetRequestFields = buildRequestFields();
   const currentSkillPreviewTarget = session ? skillPreviewTarget(targetRequestFields) : null;
@@ -467,8 +475,19 @@ function HomeContent({
   const credentialCount = selectedProvider
     ? usableCredentialCount(harness, selectedProvider, modelProviders, providerAccounts.accounts)
     : undefined;
+  // A stored pin that is not usable keeps the control visible so it can be replaced.
+  const pinnedSelection = selectedProvider ? providerSelections[selectedProvider] : undefined;
+  const pinUnusable =
+    !!selectedProvider &&
+    !!pinnedSelection &&
+    !providerSelectionUsable(
+      selectedProvider,
+      pinnedSelection,
+      providerAccounts.accounts,
+      modelProviders
+    );
   const showProviderAuth =
-    !!selectedProvider && (credentialCount === undefined || credentialCount > 1);
+    !!selectedProvider && (credentialCount === undefined || credentialCount > 1 || pinUnusable);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
