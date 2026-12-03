@@ -496,13 +496,13 @@ export class McpServerStore {
       patch.repoScopes === undefined ? oldRepoScopes : normalizeRepoScopes(patch.repoScopes);
     const hasHeaders = hasStoredCredentials(encryptedEnv);
     // A saved pin stays until something it depends on is saved again: a URL sent with the update
-    // (the admin form always sends it), an explicit profile, or no pin yet. Saving rediscovers it,
+    // (the admin form always sends it), an `oauth` field (null asks for discovery), or no pin yet. Saving rediscovers it,
     // so a server whose metadata moved can be re-pinned; a change bumps auth_revision below.
     const discover =
       mergedType === "remote" &&
       authMode === "user_oauth" &&
       !!this.resolveOAuthProfile &&
-      (patch.url !== undefined || !!patch.oauth || !oldAuth.oauth);
+      (patch.url !== undefined || patch.oauth !== undefined || !oldAuth.oauth);
     validateAuth(mergedType, authMode, managedRouting, mergedUrl, oauth, hasHeaders, discover);
     if (discover) {
       oauth = await this.resolveOAuthProfile!(mergedUrl!, patch.oauth ?? null, oldAuth.oauth);

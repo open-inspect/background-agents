@@ -914,6 +914,18 @@ describe("MCP Servers API", () => {
       expect(updated.authRevision).toBe(created.authRevision);
     });
 
+    it("rediscovers the pin for an update that sends only a null profile", async () => {
+      const created = await (await post({})).json<OAuthServer>();
+      const response = await serviceFetch(`https://test.local/mcp-servers/${created.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ oauth: null }),
+      });
+      expect(response.status).toBe(200);
+      const updated = await response.json<OAuthServer>();
+      expect(updated.oauth).toEqual(PINNED);
+      expect(updated.authRevision).toBe(created.authRevision);
+    });
+
     it("refuses to move a saved server to a URL without metadata", async () => {
       const created = await (await post({})).json<OAuthServer>();
       const response = await serviceFetch(`https://test.local/mcp-servers/${created.id}`, {
@@ -980,6 +992,20 @@ describe("MCP Servers API", () => {
         expect(resolve).not.toHaveBeenCalled();
         expect(renamed?.oauth).toEqual(resolved);
         expect(renamed?.authRevision).toBe(created.authRevision);
+      });
+
+      it("discovers for an explicit null profile, which an omitted one does not", async () => {
+        const resolve = vi.fn(async () => resolved);
+        const registry = new McpServerStore(env.DB, env.REPO_SECRETS_ENCRYPTION_KEY!, resolve);
+        const created = await registry.create(input);
+        resolve.mockClear();
+
+        await registry.update(created.id, { enabled: false });
+        expect(resolve).not.toHaveBeenCalled();
+
+        const saved = await registry.update(created.id, { oauth: null });
+        expect(resolve).toHaveBeenCalledWith(input.url, null, resolved);
+        expect(saved?.oauth).toEqual(resolved);
       });
 
       it("rejects a resolver failure as a validation error and stores nothing", async () => {
