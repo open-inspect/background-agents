@@ -197,4 +197,57 @@ describe("createOAuthProfileResolver", () => {
     expect(error.message).toBe("Managed MCP requires public HTTPS endpoints");
     expect(requested).toEqual([]);
   });
+
+  describe("re-saving a pinned server", () => {
+    const two = {
+      resource: URL_,
+      authorization_servers: ["https://one.example.com", "https://two.example.com"],
+    };
+
+    it("keeps a saved issuer the server still advertises, even if it is not the first", async () => {
+      const current = { issuer: "https://two.example.com", resource: URL_ };
+      await expect(resolverFor(two)(URL_, null, current)).resolves.toEqual(current);
+    });
+
+    it("moves the pin when the saved issuer is no longer advertised", async () => {
+      const current = { issuer: "https://gone.example.com", resource: URL_ };
+      await expect(resolverFor(two)(URL_, null, current)).resolves.toEqual({
+        issuer: "https://one.example.com",
+        resource: URL_,
+      });
+    });
+
+    it("lets an explicit issuer replace the saved one", async () => {
+      const current = { issuer: "https://two.example.com", resource: URL_ };
+      await expect(
+        resolverFor(two)(URL_, { issuer: "https://one.example.com", resource: URL_ }, current)
+      ).resolves.toEqual({ issuer: "https://one.example.com", resource: URL_ });
+    });
+
+    it("keeps the saved spelling when the metadata only respells the same endpoints", async () => {
+      const current = { issuer: "https://auth.example.com", resource: "https://mcp.example.com" };
+      const resolve = createOAuthProfileResolver(async () =>
+        Response.json({
+          resource: "https://mcp.example.com/",
+          authorization_servers: ["https://auth.example.com/"],
+        })
+      );
+      await expect(resolve("https://mcp.example.com", null, current)).resolves.toEqual(current);
+    });
+
+    it("takes the new resource when the URL, and so the resource, changes", async () => {
+      const current = {
+        issuer: "https://auth.example.com",
+        resource: "https://old.example.com/mcp",
+      };
+      const resolve = resolverFor({
+        resource: URL_,
+        authorization_servers: ["https://auth.example.com"],
+      });
+      await expect(resolve(URL_, null, current)).resolves.toEqual({
+        issuer: "https://auth.example.com",
+        resource: URL_,
+      });
+    });
+  });
 });

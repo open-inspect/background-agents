@@ -950,12 +950,24 @@ describe("MCP Servers API", () => {
         expect(resolve).toHaveBeenCalledWith(resolved.resource, null);
 
         const moved = await registry.update(created.id, { url: "https://new.example.com/mcp" });
-        expect(resolve).toHaveBeenLastCalledWith("https://new.example.com/mcp", null);
+        expect(resolve).toHaveBeenLastCalledWith("https://new.example.com/mcp", null, resolved);
         expect(moved?.oauth).toEqual({
           issuer: "https://new-issuer.example.com",
           resource: "https://new.example.com/mcp",
         });
         expect(moved?.authRevision).toBe(created.authRevision! + 1);
+      });
+
+      it("hands the saved pin to the resolver, so a re-save can keep it", async () => {
+        const resolve = vi.fn(async (_url: string, _supplied: unknown, current?: unknown) =>
+          current ? (current as typeof resolved) : resolved
+        );
+        const registry = new McpServerStore(env.DB, env.REPO_SECRETS_ENCRYPTION_KEY!, resolve);
+        const created = await registry.create(input);
+
+        const saved = await registry.update(created.id, { url: input.url });
+        expect(resolve).toHaveBeenLastCalledWith(input.url, null, resolved);
+        expect(saved?.authRevision).toBe(created.authRevision);
       });
 
       it("does not contact the server for a save that leaves the URL and profile alone", async () => {

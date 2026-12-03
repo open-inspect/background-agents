@@ -34,7 +34,9 @@ export class McpServerValidationError extends Error {
  */
 export type McpOAuthProfileResolver = (
   url: string,
-  supplied: McpOAuthProfile | null
+  supplied: McpOAuthProfile | null,
+  /** The pin being saved again, which the resolver keeps while the server still advertises it. */
+  current?: McpOAuthProfile | null
 ) => Promise<McpOAuthProfile>;
 
 export class McpServerConflictError extends Error {}
@@ -503,7 +505,7 @@ export class McpServerStore {
       (patch.url !== undefined || !!patch.oauth || !oldAuth.oauth);
     validateAuth(mergedType, authMode, managedRouting, mergedUrl, oauth, hasHeaders, discover);
     if (discover) {
-      oauth = await this.resolveOAuthProfile!(mergedUrl!, patch.oauth ?? null);
+      oauth = await this.resolveOAuthProfile!(mergedUrl!, patch.oauth ?? null, oldAuth.oauth);
       validateAuth(mergedType, authMode, managedRouting, mergedUrl, oauth, hasHeaders);
     }
     const authChanged =

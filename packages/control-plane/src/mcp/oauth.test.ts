@@ -114,9 +114,29 @@ describe("McpOAuthService protected resource discovery", () => {
     expect(JSON.parse(String(warn.mock.calls.at(-1)![0]))).toMatchObject({
       event: "mcp_oauth.protected_resource_mismatch",
       server_id: "srv",
-      pinned_issuer: ORIGIN,
-      advertised_authorization_servers: [other],
+      pinned_issuer: `${ORIGIN}/`,
+      advertised_authorization_servers: [`${other}/`],
     });
+    warn.mockRestore();
+  });
+
+  it("never logs a URL query, which can carry a secret", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const scoped = `${RESOURCE}?connection=secret-value`;
+    const { service } = setup(
+      { [`${ROOT_PATH}/v4/mcp`]: 200 },
+      ["https://other-issuer.example.com/?token=secret-value"],
+      RESOURCE
+    );
+    const pinned = {
+      ...server,
+      url: scoped,
+      oauth: { issuer: `${ORIGIN}/?token=secret-value`, resource: scoped },
+    } as unknown as McpServerMetadata;
+    await expect(service.client(pinned, REDIRECT)).rejects.toMatchObject({ code: "mcp_denied" });
+    const logged = String(warn.mock.calls.at(-1)![0]);
+    expect(logged).toContain("mcp_oauth.protected_resource_mismatch");
+    expect(logged).not.toContain("secret-value");
     warn.mockRestore();
   });
 

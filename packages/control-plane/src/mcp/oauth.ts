@@ -13,6 +13,19 @@ import { createLogger } from "../logger";
 
 const log = createLogger("mcp:oauth");
 
+/**
+ * An MCP server URL can carry a secret in its query, and the metadata a server advertises is not
+ * ours to log in full, so log only where the URL points.
+ */
+function loggable(value: string): string {
+  try {
+    const url = new URL(value);
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return "(invalid URL)";
+  }
+}
+
 export const MCP_CREDENTIAL_TIMEOUT_MS = 20_000;
 export const MCP_REFRESH_STALE_MS = 60_000;
 export const MCP_TOKEN_HEADROOM_MS = 30_000;
@@ -173,10 +186,10 @@ export class McpOAuthService {
       log.warn("MCP server metadata no longer matches its stored OAuth profile", {
         event: "mcp_oauth.protected_resource_mismatch",
         server_id: server.id,
-        pinned_issuer: server.oauth.issuer,
-        pinned_resource: server.oauth.resource,
-        advertised_resource: protectedProfile.resource,
-        advertised_authorization_servers: protectedProfile.authorization_servers,
+        pinned_issuer: loggable(server.oauth.issuer),
+        pinned_resource: loggable(server.oauth.resource),
+        advertised_resource: loggable(protectedProfile.resource),
+        advertised_authorization_servers: protectedProfile.authorization_servers.map(loggable),
       });
       throw new McpError("mcp_denied");
     }
@@ -193,8 +206,8 @@ export class McpOAuthService {
       log.warn("MCP authorization server metadata does not match the stored OAuth profile", {
         event: "mcp_oauth.authorization_server_mismatch",
         server_id: server.id,
-        pinned_issuer: server.oauth.issuer,
-        advertised_issuer: metadata.issuer,
+        pinned_issuer: loggable(server.oauth.issuer),
+        advertised_issuer: loggable(metadata.issuer),
         supports_s256: metadata.code_challenge_methods_supported.includes("S256"),
       });
       throw new McpError("mcp_denied");
