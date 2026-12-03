@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { McpServerMetadata } from "@open-inspect/shared/types/integrations";
 import type { McpConnectionStore } from "../db/mcp-connections";
 import { McpOAuthService } from "./oauth";
@@ -18,7 +18,10 @@ const server = {
   oauth: { issuer: ORIGIN, resource: RESOURCE },
 } as unknown as McpServerMetadata;
 
-function setup(protectedPaths: Record<string, number | undefined>) {
+function setup(
+  protectedPaths: Record<string, number | undefined>,
+  authorizationServers: string[] = [ORIGIN]
+) {
   const requested: string[] = [];
   const store = {
     getClient: async () => null,
@@ -33,7 +36,7 @@ function setup(protectedPaths: Record<string, number | undefined>) {
       if (status !== 200) return new Response("error", { status });
       return Response.json({
         resource: `${RESOURCE}${url.search}`,
-        authorization_servers: [ORIGIN],
+        authorization_servers: authorizationServers,
       });
     }
     if (url.pathname === "/.well-known/oauth-authorization-server") {
@@ -100,5 +103,18 @@ describe("McpOAuthService protected resource discovery", () => {
       oauth: { issuer: ORIGIN, resource: `${ORIGIN}/other` },
     } as unknown as McpServerMetadata;
     await expect(service.client(other, REDIRECT)).rejects.toMatchObject({ code: "mcp_denied" });
+  });
+
+  it("fails closed when the metadata stops advertising the pinned issuer", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { service } = setup({ [`${ROOT_PATH}/v4/mcp`]: 200 }, [`${ORIGIN}/`]);
+    await expect(service.client(server, REDIRECT)).rejects.toMatchObject({ code: "mcp_denied" });
+    expect(JSON.parse(String(warn.mock.calls.at(-1)![0]))).toMatchObject({
+      event: "mcp_oauth.protected_resource_mismatch",
+      server_id: "srv",
+      pinned_issuer: ORIGIN,
+      advertised_authorization_servers: [`${ORIGIN}/`],
+    });
+    warn.mockRestore();
   });
 });

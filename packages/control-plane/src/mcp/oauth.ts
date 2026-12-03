@@ -9,12 +9,20 @@ import {
 import type { McpServerMetadata } from "@open-inspect/shared/types/integrations";
 import { mcpDestination, mcpDestinationInRegistrableDomain } from "./destination";
 import { McpError } from "./errors";
+import { createLogger } from "../logger";
+
+const log = createLogger("mcp:oauth");
 
 export const MCP_CREDENTIAL_TIMEOUT_MS = 20_000;
 export const MCP_REFRESH_STALE_MS = 60_000;
 export const MCP_TOKEN_HEADROOM_MS = 30_000;
 export const MCP_OAUTH_TRANSACTION_TTL_MS = 10 * 60_000;
 export type McpFetch = (request: Request) => Promise<Response>;
+/** RFC 9728 protected-resource metadata, as far as this service uses it. */
+export const protectedResourceSchema = z.object({
+  resource: z.string(),
+  authorization_servers: z.array(z.string()),
+});
 const metadataSchema = z.object({
   issuer: z.string(),
   authorization_endpoint: z.string(),
@@ -80,7 +88,10 @@ async function oauthRequest(
  * A probe that returns a non-success response falls through to the next candidate; timeouts,
  * oversized bodies and other failures do not.
  */
-async function protectedResourceMetadata(fetcher: McpFetch, resource: URL): Promise<unknown> {
+export async function protectedResourceMetadata(
+  fetcher: McpFetch,
+  resource: URL
+): Promise<unknown> {
   const base = `${resource.origin}/.well-known/oauth-protected-resource`;
   const candidates =
     resource.pathname === "/"
@@ -152,14 +163,21 @@ export class McpOAuthService {
       return current;
     }
     const protectedMetadata = await protectedResourceMetadata(this.fetcher, resource);
-    const protectedProfile = z
-      .object({ resource: z.string(), authorization_servers: z.array(z.string()) })
-      .parse(protectedMetadata);
+    const protectedProfile = protectedResourceSchema.parse(protectedMetadata);
     if (
       protectedProfile.resource !== server.oauth.resource ||
       !protectedProfile.authorization_servers.includes(server.oauth.issuer)
-    )
+    ) {
+      log.warn("MCP server metadata no longer matches its stored OAuth profile", {
+        event: "mcp_oauth.protected_resource_mismatch",
+        server_id: server.id,
+        pinned_issuer: server.oauth.issuer,
+        pinned_resource: server.oauth.resource,
+        advertised_resource: protectedProfile.resource,
+        advertised_authorization_servers: protectedProfile.authorization_servers,
+      });
       throw new McpError("mcp_denied");
+    }
     const metadata = metadataSchema.parse(
       await oauthRequest(
         this.fetcher,
@@ -169,8 +187,16 @@ export class McpOAuthService {
     if (
       metadata.issuer !== server.oauth.issuer ||
       !metadata.code_challenge_methods_supported.includes("S256")
-    )
+    ) {
+      log.warn("MCP authorization server metadata does not match the stored OAuth profile", {
+        event: "mcp_oauth.authorization_server_mismatch",
+        server_id: server.id,
+        pinned_issuer: server.oauth.issuer,
+        advertised_issuer: metadata.issuer,
+        supports_s256: metadata.code_challenge_methods_supported.includes("S256"),
+      });
       throw new McpError("mcp_denied");
+    }
     // The browser-only authorization endpoint may live elsewhere on the issuer's registrable domain;
     // endpoints the control plane calls directly stay pinned to the issuer's exact origin.
     mcpDestinationInRegistrableDomain(metadata.authorization_endpoint, issuer);
