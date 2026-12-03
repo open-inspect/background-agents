@@ -7,7 +7,7 @@ import {
   type McpGrantBinding,
 } from "../db/mcp-connections";
 import type { McpServerMetadata } from "@open-inspect/shared/types/integrations";
-import { mcpDestination, mcpDestinationInRegistrableDomain } from "./destination";
+import { mcpDestination, mcpDestinationInRegistrableDomain, sameUrl } from "./destination";
 import { McpError } from "./errors";
 import { createLogger } from "../logger";
 
@@ -165,8 +165,10 @@ export class McpOAuthService {
     const protectedMetadata = await protectedResourceMetadata(this.fetcher, resource);
     const protectedProfile = protectedResourceSchema.parse(protectedMetadata);
     if (
-      protectedProfile.resource !== server.oauth.resource ||
-      !protectedProfile.authorization_servers.includes(server.oauth.issuer)
+      !sameUrl(protectedProfile.resource, server.oauth.resource) ||
+      !protectedProfile.authorization_servers.some((advertised) =>
+        sameUrl(advertised, server.oauth!.issuer)
+      )
     ) {
       log.warn("MCP server metadata no longer matches its stored OAuth profile", {
         event: "mcp_oauth.protected_resource_mismatch",
@@ -185,7 +187,7 @@ export class McpOAuthService {
       )
     );
     if (
-      metadata.issuer !== server.oauth.issuer ||
+      !sameUrl(metadata.issuer, server.oauth.issuer) ||
       !metadata.code_challenge_methods_supported.includes("S256")
     ) {
       log.warn("MCP authorization server metadata does not match the stored OAuth profile", {
@@ -287,7 +289,7 @@ export class McpOAuthService {
     const { connection, transaction, verifier } = claimed;
     try {
       this.assertProfile(connection);
-      if (input.iss !== undefined && input.iss !== connection.issuer)
+      if (input.iss !== undefined && !sameUrl(input.iss, connection.issuer))
         throw new McpError("mcp_denied");
       const credential = await exchange(
         this.fetcher,

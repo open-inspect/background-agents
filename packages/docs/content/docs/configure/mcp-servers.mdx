@@ -84,7 +84,7 @@ For **Each user's OAuth connection**, enter only the server URL. When you save, 
 
 The server must also keep its token and registration endpoints on the issuer's origin and its authorization endpoint on the issuer's registrable domain (for example `foo.test` for an issuer at `api.foo.test`), and support dynamic client registration for a public client with S256 PKCE.
 
-Through the API, `oauth` (`{ "issuer", "resource" }`) is optional for `user_oauth`. If you send it, it must match the metadata exactly, and it is the way to pick a different issuer when the server advertises several.
+Through the API, `oauth` (`{ "issuer", "resource" }`) is optional for `user_oauth`. If you send it, it must match the metadata (`https://host` and `https://host/` count as the same address, and the advertised spelling is what is stored), and it is the way to pick a different issuer when the server advertises several.
 
 ## Saved credentials
 

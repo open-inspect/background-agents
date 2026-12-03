@@ -1,6 +1,6 @@
 import type { McpOAuthProfile } from "@open-inspect/shared/types/integrations";
 import { McpServerValidationError, type McpOAuthProfileResolver } from "../db/mcp-servers";
-import { mcpDestination } from "./destination";
+import { mcpDestination, sameUrl } from "./destination";
 import { McpError } from "./errors";
 import { protectedResourceMetadata, protectedResourceSchema, type McpFetch } from "./oauth";
 
@@ -15,21 +15,14 @@ function publicHttps(value: string): boolean {
   }
 }
 
-function sameHref(a: string, b: string): boolean {
-  try {
-    return new URL(a).href === new URL(b).href;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Resolves the issuer/resource pin for a user-OAuth server from its RFC 9728 protected-resource
  * metadata, so an administrator only enters the server URL.
  *
  * The advertised `resource` must be the server URL. When the metadata lists several authorization
  * servers, the first usable one is pinned, unless an explicit profile names another listed one. An
- * explicit profile is only ever checked against the metadata, never trusted over it. Failures are
+ * explicit profile is only ever checked against the metadata, never trusted over it, and the pin
+ * always takes the advertised spelling (`https://host` and `https://host/` are the same endpoint). Failures are
  * validation errors worded for the administrator who is saving the server.
  */
 export function createOAuthProfileResolver(
@@ -62,7 +55,7 @@ export function createOAuthProfileResolver(
     }
     const metadata = parsed.data;
 
-    if (!sameHref(metadata.resource, resource.href)) {
+    if (!sameUrl(metadata.resource, resource.href)) {
       throw new McpServerValidationError(
         `The server's OAuth metadata names the resource ${metadata.resource}, which is not the server URL ${serverUrl}. Enter the URL the server advertises.`
       );
@@ -78,17 +71,18 @@ export function createOAuthProfileResolver(
     }
 
     if (supplied) {
-      if (supplied.resource !== metadata.resource) {
+      if (!sameUrl(supplied.resource, metadata.resource)) {
         throw new McpServerValidationError(
           `OAuth resource must be ${metadata.resource}, the resource the server advertises`
         );
       }
-      if (!issuers.includes(supplied.issuer)) {
+      const issuer = issuers.find((advertised) => sameUrl(advertised, supplied.issuer));
+      if (!issuer) {
         throw new McpServerValidationError(
           `OAuth issuer ${supplied.issuer} is not one the server advertises (${issuers.join(", ")})`
         );
       }
-      return { issuer: supplied.issuer, resource: metadata.resource };
+      return { issuer, resource: metadata.resource };
     }
     return { issuer: issuers[0], resource: metadata.resource };
   };

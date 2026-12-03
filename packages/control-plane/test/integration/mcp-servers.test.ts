@@ -849,6 +849,12 @@ describe("MCP Servers API", () => {
       expect(client).toMatchObject({ issuer: PINNED.issuer, resource: PINNED.resource });
     });
 
+    it("accepts an explicit issuer with a root slash and pins the advertised form", async () => {
+      const response = await post({ oauth: { ...PINNED, issuer: `${PINNED.issuer}/` } });
+      expect(response.status).toBe(201);
+      expect((await response.json<OAuthServer>()).oauth).toEqual(PINNED);
+    });
+
     it("accepts an explicit profile that matches the metadata", async () => {
       const response = await post({ oauth: PINNED });
       expect(response.status).toBe(201);
@@ -858,7 +864,7 @@ describe("MCP Servers API", () => {
     it.each([
       [
         "an issuer the server does not advertise",
-        { ...PINNED, issuer: "https://mcp.fixture.test/" },
+        { ...PINNED, issuer: "https://other.fixture.test" },
       ],
       ["a resource other than the advertised one", { ...PINNED, resource: `${FIXTURE_URL}/` }],
     ])("rejects an explicit profile with %s", async (_name, oauth) => {

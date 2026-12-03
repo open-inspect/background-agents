@@ -93,13 +93,48 @@ describe("createOAuthProfileResolver", () => {
     ).resolves.toEqual({ issuer: "https://two.example.com", resource: URL_ });
   });
 
+  it("matches an explicit issuer with or without the root slash and pins the advertised form", async () => {
+    const withSlash = resolverFor({
+      resource: URL_,
+      authorization_servers: ["https://auth.example.com/"],
+    });
+    await expect(
+      withSlash(URL_, { issuer: "https://auth.example.com", resource: URL_ })
+    ).resolves.toMatchObject({ issuer: "https://auth.example.com/" });
+    const bare = resolverFor({
+      resource: URL_,
+      authorization_servers: ["https://auth.example.com"],
+    });
+    await expect(
+      bare(URL_, { issuer: "https://auth.example.com/", resource: URL_ })
+    ).resolves.toMatchObject({ issuer: "https://auth.example.com" });
+  });
+
+  it("treats a bare-origin server URL and resource as the same endpoint", async () => {
+    const resolve = createOAuthProfileResolver(async () =>
+      Response.json({
+        resource: "https://mcp.example.com/",
+        authorization_servers: ["https://auth.example.com"],
+      })
+    );
+    await expect(
+      resolve("https://mcp.example.com", {
+        issuer: "https://auth.example.com",
+        resource: "https://mcp.example.com",
+      })
+    ).resolves.toEqual({
+      issuer: "https://auth.example.com",
+      resource: "https://mcp.example.com/",
+    });
+  });
+
   it("rejects an explicit issuer the server does not advertise", async () => {
     const resolve = resolverFor({
       resource: URL_,
       authorization_servers: ["https://auth.example.com/"],
     });
     const error = await rejection(
-      resolve(URL_, { issuer: "https://auth.example.com", resource: URL_ })
+      resolve(URL_, { issuer: "https://other.example.com", resource: URL_ })
     );
     expect(error.message).toContain("https://auth.example.com/");
   });
