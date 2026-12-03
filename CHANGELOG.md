@@ -20,6 +20,10 @@ target.
 under **Settings > Model Providers**. See
 [Model providers](packages/docs/content/docs/models/provider-accounts.mdx).
 
+**One default connection per provider.** The separate unattended setting is replaced by a single
+default connection (a subscription account or an API key); providers that used the API key for
+unattended sessions keep using it once a key is connected.
+
 **Provider API keys are no longer scoped secrets.**. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
 `XAI_API_KEY`, `OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `ZHIPU_API_KEY`, and `KIMI_API_KEY` are
 reserved: global, team, repository, and environment secrets can no longer use them, and existing

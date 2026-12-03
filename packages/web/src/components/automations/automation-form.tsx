@@ -246,7 +246,6 @@ export function AutomationForm({
             accounts={providerAccounts.accounts}
             defaultValue={providerAccounts.defaults.find((item) => item.provider === provider)}
             value={providerSelections[provider]}
-            unattended
             disabled={submitting}
             onChange={(selection) =>
               setProviderSelections((current) => setProviderSelection(current, provider, selection))

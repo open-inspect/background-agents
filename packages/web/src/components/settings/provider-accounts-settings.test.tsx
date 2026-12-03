@@ -9,7 +9,10 @@ import type {
   ModelProviderAccount,
   ModelProviderAccountDefault,
 } from "@open-inspect/shared/types/provider-accounts";
-import type { ModelProviderConnectionStatus } from "@open-inspect/shared/model-providers";
+import type {
+  ModelProviderApiKeyStatus,
+  ModelProviderConnectionStatus,
+} from "@open-inspect/shared/model-providers";
 import { ProviderAccountsSettings } from "./provider-accounts-settings";
 import { CHATGPT_DEVICE_AUTHORIZATION_SETTINGS_URL } from "./provider-device-authorization-dialog";
 import { ANTHROPIC_CREDENTIAL_ROTATION_WARNING } from "./provider-authorization-code-dialog";
@@ -64,6 +67,34 @@ const authorizationCodeStart = {
   expiresAt: Date.now() + 60_000,
   expiresInMs: 60_000,
 };
+const KEY_A = "1".repeat(32);
+const KEY_B = "2".repeat(32);
+function storedKey(
+  id: string,
+  overrides: Partial<ModelProviderApiKeyStatus> = {}
+): ModelProviderApiKeyStatus {
+  return {
+    id,
+    displayName: "API key",
+    isDefault: false,
+    fields: { OPENAI_API_KEY: { kind: "secret", set: true, last4: "1234" } },
+    ...overrides,
+  };
+}
+function defaultRow(
+  providerAccountId: string,
+  defaultApiKeyAccountId: string | null
+): ModelProviderAccountDefault {
+  return {
+    provider: "openai",
+    providerAccountId,
+    defaultApiKeyAccountId,
+    createdBy: null,
+    updatedBy: null,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+}
 let accountsResult: ModelProviderAccount[];
 let defaultsResult: ModelProviderAccountDefault[];
 let allowedPermissions: Set<string> | null;
@@ -91,6 +122,7 @@ vi.mock("@/hooks/use-provider-accounts", () => ({
   reconnectProviderAccount: (...args: unknown[]) => reconnectAccount(...args),
   renameProviderAccount: (...args: unknown[]) => renameAccount(...args),
   setProviderAccountDefault: (...args: unknown[]) => setDefault(...args),
+  setProviderDefaultApiKey: (...args: unknown[]) => setDefaultApiKey(...args),
   startProviderDeviceAuthorization: (...args: unknown[]) => startAuthorization(...args),
   pollProviderDeviceAuthorization: (...args: unknown[]) => pollAuthorization(...args),
   cancelProviderDeviceAuthorization: (...args: unknown[]) => cancelAuthorization(...args),
@@ -104,6 +136,7 @@ const refreshStatuses = vi.fn();
 const removeApiKey = vi.fn();
 const verifyApiKey = vi.fn();
 const renameApiKey = vi.fn();
+const setDefaultApiKey = vi.fn();
 
 vi.mock("@/hooks/use-model-providers", () => ({
   useModelProviders: () => ({
@@ -114,7 +147,7 @@ vi.mock("@/hooks/use-model-providers", () => ({
   }),
   removeProviderApiKey: (...args: unknown[]) => removeApiKey(...args),
   verifyProviderApiKey: (...args: unknown[]) => verifyApiKey(...args),
-  connectProviderApiKey: vi.fn(),
+  addProviderApiKey: vi.fn(),
   updateProviderApiKey: vi.fn(),
   renameProviderApiKey: (...args: unknown[]) => renameApiKey(...args),
 }));
@@ -127,6 +160,7 @@ describe("ProviderAccountsSettings", () => {
     refresh.mockResolvedValue(undefined);
     runAction.mockResolvedValue(undefined);
     setDefault.mockResolvedValue(undefined);
+    setDefaultApiKey.mockResolvedValue(undefined);
     renameAccount.mockResolvedValue(undefined);
     startAuthorization.mockResolvedValue({
       transactionId: "b".repeat(64),
@@ -530,7 +564,7 @@ describe("ProviderAccountsSettings", () => {
       {
         provider: "openai",
         providerAccountId: account.id,
-        unattendedMode: "provider_account",
+        defaultApiKeyAccountId: null,
         createdBy: null,
         updatedBy: null,
         createdAt: 1,
@@ -542,25 +576,29 @@ describe("ProviderAccountsSettings", () => {
     expect(screen.queryByLabelText("Automated authentication")).not.toBeInTheDocument();
     expect(screen.getByText("Default")).toBeInTheDocument();
     expect(
-      screen.getByText("The default connection is used by automations and integrations.")
+      screen.getByText(
+        "The default connection is used by new sessions, automations and integrations."
+      )
     ).toBeInTheDocument();
   });
 
-  it("does not label the stored account as the automation default in API key mode", () => {
-    defaultsResult = [
-      {
-        provider: "openai",
-        providerAccountId: account.id,
-        unattendedMode: "api_key",
-        createdBy: null,
-        updatedBy: null,
-        createdAt: 1,
-        updatedAt: 1,
-      },
-    ];
+  it("does not badge the account when the default connection is an API key", () => {
+    modelProvidersResult = modelProvidersResult.map((status) =>
+      status.id === "openai"
+        ? {
+            ...status,
+            apiKey: { configured: true, keys: [storedKey(KEY_A, { isDefault: true })] },
+          }
+        : status
+    );
+    defaultsResult = [defaultRow(KEY_A, KEY_A)];
     render(<ProviderAccountsSettings />);
 
-    expect(screen.queryByText("Default")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Default")).toHaveLength(1);
+    const key = within(
+      screen.getByTestId(`api-key-status-openai-${KEY_A}`).parentElement!.parentElement!
+    );
+    expect(key.getByText("Default")).toBeInTheDocument();
   });
 
   it("shows identifying details, omitting parts that are null", () => {
@@ -612,66 +650,122 @@ describe("ProviderAccountsSettings", () => {
     expect(screen.queryByRole("button", { name: "Rename Team ChatGPT" })).toBeNull();
   });
 
-  describe("API key default", () => {
-    function defaultRow(unattendedMode: "provider_account" | "api_key") {
-      return {
-        provider: "openai" as const,
-        providerAccountId: account.id,
-        unattendedMode,
-        createdBy: null,
-        updatedBy: null,
-        createdAt: 1,
-        updatedAt: 1,
-      };
-    }
-    function withKey() {
+  describe("API key connections", () => {
+    function withKeys(...keys: ModelProviderApiKeyStatus[]) {
       modelProvidersResult = modelProvidersResult.map((status) =>
-        status.id === "openai" ? { ...status, apiKey: { configured: true } } : status
+        status.id === "openai" ? { ...status, apiKey: { configured: true, keys } } : status
       );
     }
+    const keyRow = (id: string) =>
+      within(screen.getByTestId(`api-key-status-openai-${id}`).parentElement!.parentElement!);
 
-    it("implicitly defaults to the API key when no default account exists", () => {
-      withKey();
-      render(<ProviderAccountsSettings />);
-      const row = within(
-        screen.getByTestId("api-key-status-openai").closest("div")!.parentElement!
+    it("lists every key as its own connection row with its own actions", () => {
+      withKeys(
+        storedKey(KEY_A, { displayName: "Prod", isDefault: true }),
+        storedKey(KEY_B, { displayName: "CI" })
       );
-      expect(row.getByText("Default")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Make OpenAI API key default" })).toBeNull();
-      expect(screen.getAllByText("Default")).toHaveLength(1);
+      defaultsResult = [defaultRow(account.id, KEY_A)];
+      render(<ProviderAccountsSettings />);
+
+      expect(screen.getByTestId(`api-key-status-openai-${KEY_A}`)).toHaveTextContent(
+        "Prod · ••••1234"
+      );
+      expect(screen.getByTestId(`api-key-status-openai-${KEY_B}`)).toHaveTextContent(
+        "CI · ••••1234"
+      );
+      expect(
+        screen.getByRole("button", { name: 'Edit OpenAI API key "Prod"' })
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: 'Verify OpenAI API key "CI"' })
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: 'Remove OpenAI API key "CI"' })
+      ).toBeInTheDocument();
+      // The Add button stays available beside existing keys.
+      expect(screen.getByRole("button", { name: "Add OpenAI API key" })).toBeInTheDocument();
     });
 
-    it("badges the account, and offers Make default on the API key", async () => {
-      withKey();
-      defaultsResult = [defaultRow("provider_account")];
+    it("badges only the default connection and marks the default API key when it matters", () => {
+      withKeys(storedKey(KEY_A, { isDefault: true }), storedKey(KEY_B, { displayName: "CI" }));
+      defaultsResult = [defaultRow(account.id, KEY_A)];
       render(<ProviderAccountsSettings />);
+
+      // The subscription account is the default connection; key A is the default API key.
       expect(screen.getAllByText("Default")).toHaveLength(1);
-      fireEvent.click(screen.getByRole("button", { name: "Make OpenAI API key default" }));
-      await waitFor(() => expect(setDefault).toHaveBeenCalledWith("openai", account.id, "api_key"));
+      expect(keyRow(KEY_A).getByText("Default API key")).toBeInTheDocument();
+      expect(keyRow(KEY_B).queryByText("Default API key")).toBeNull();
     });
 
-    it("badges the API key in api_key mode and lets the account become default again", async () => {
-      withKey();
-      defaultsResult = [defaultRow("api_key")];
+    it("shows the default API key marker only with two keys or a subscription default", () => {
+      withKeys(storedKey(KEY_A, { isDefault: true }));
+      defaultsResult = [defaultRow(KEY_A, KEY_A)];
       render(<ProviderAccountsSettings />);
-      expect(screen.getAllByText("Default")).toHaveLength(1);
-      expect(screen.queryByRole("button", { name: "Make OpenAI API key default" })).toBeNull();
+      expect(keyRow(KEY_A).getByText("Default")).toBeInTheDocument();
+      expect(screen.queryByText("Default API key")).toBeNull();
+      cleanup();
+
+      withKeys(storedKey(KEY_A, { isDefault: true }), storedKey(KEY_B));
+      defaultsResult = [defaultRow(KEY_A, KEY_A)];
+      render(<ProviderAccountsSettings />);
+      expect(keyRow(KEY_A).getByText("Default API key")).toBeInTheDocument();
+    });
+
+    it("makes a key the default connection", async () => {
+      withKeys(storedKey(KEY_A, { isDefault: true }), storedKey(KEY_B, { displayName: "CI" }));
+      defaultsResult = [defaultRow(KEY_A, KEY_A)];
+      render(<ProviderAccountsSettings />);
+      expect(
+        screen.queryByRole("button", { name: /Make OpenAI API key .API key.* default/ })
+      ).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: 'Make OpenAI API key "CI" default' }));
+      await waitFor(() => expect(setDefault).toHaveBeenCalledWith("openai", KEY_B));
+    });
+
+    it("sets the default API key separately while a subscription account is the default", async () => {
+      withKeys(storedKey(KEY_A, { isDefault: true }), storedKey(KEY_B, { displayName: "CI" }));
+      defaultsResult = [defaultRow(account.id, KEY_A)];
+      render(<ProviderAccountsSettings />);
+      fireEvent.click(
+        screen.getByRole("button", { name: 'Make OpenAI API key "CI" the default API key' })
+      );
+      await waitFor(() => expect(setDefaultApiKey).toHaveBeenCalledWith("openai", KEY_B));
+    });
+
+    it("lets the account become the default connection again", async () => {
+      withKeys(storedKey(KEY_A, { isDefault: true }));
+      defaultsResult = [defaultRow(KEY_A, KEY_A)];
+      render(<ProviderAccountsSettings />);
       fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Team ChatGPT" }), {
         button: 0,
         ctrlKey: false,
       });
       fireEvent.click(await screen.findByRole("menuitem", { name: "Make default" }));
-      await waitFor(() =>
-        expect(setDefault).toHaveBeenCalledWith("openai", account.id, "provider_account")
-      );
+      await waitFor(() => expect(setDefault).toHaveBeenCalledWith("openai", account.id));
+    });
+
+    it("opens the edit dialog for the chosen key and removes by key id", async () => {
+      withKeys(storedKey(KEY_A, { isDefault: true }), storedKey(KEY_B, { displayName: "CI" }));
+      defaultsResult = [defaultRow(KEY_A, KEY_A)];
+      render(<ProviderAccountsSettings />);
+      fireEvent.click(screen.getByRole("button", { name: 'Edit OpenAI API key "CI"' }));
+      expect(screen.getByRole("dialog", { name: "Edit OpenAI API key" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+      fireEvent.click(screen.getByRole("button", { name: 'Verify OpenAI API key "CI"' }));
+      await waitFor(() => expect(verifyApiKey).toHaveBeenCalledWith("openai", { keyId: KEY_B }));
+
+      fireEvent.click(screen.getByRole("button", { name: 'Remove OpenAI API key "CI"' }));
+      fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+      await waitFor(() => expect(removeApiKey).toHaveBeenCalledWith("openai", KEY_B));
     });
 
     it("hides Make default from read-only users", () => {
-      withKey();
-      defaultsResult = [defaultRow("provider_account")];
+      withKeys(storedKey(KEY_A, { isDefault: true }), storedKey(KEY_B));
+      defaultsResult = [defaultRow(account.id, KEY_A)];
       allowedPermissions = new Set(["provider_accounts.read"]);
       render(<ProviderAccountsSettings />);
-      expect(screen.queryByRole("button", { name: "Make OpenAI API key default" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Make OpenAI API key/ })).toBeNull();
     });
   });
 
@@ -686,7 +780,7 @@ describe("ProviderAccountsSettings", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Make default" }));
 
     await waitFor(() => {
-      expect(setDefault).toHaveBeenCalledWith("openai", account.id, "provider_account");
+      expect(setDefault).toHaveBeenCalledWith("openai", account.id);
     });
   });
 
@@ -703,7 +797,7 @@ describe("ProviderAccountsSettings", () => {
       {
         provider: "openai",
         providerAccountId: account.id,
-        unattendedMode: "provider_account",
+        defaultApiKeyAccountId: null,
         createdBy: null,
         updatedBy: null,
         createdAt: 1,
@@ -889,20 +983,25 @@ describe("ProviderAccountsSettings", () => {
           subscription: { connected: false, accounts: 0 },
           apiKey: {
             configured: true,
-            fields: {
-              ANTHROPIC_API_KEY: {
-                kind: "secret",
-                set: true,
-                last4: "uQAA",
-                hint: "sk-ant-svc-1YB...uQAA",
-              },
-            },
+            keys: [
+              storedKey(KEY_A, {
+                isDefault: true,
+                fields: {
+                  ANTHROPIC_API_KEY: {
+                    kind: "secret",
+                    set: true,
+                    last4: "uQAA",
+                    hint: "sk-ant-svc-1YB...uQAA",
+                  },
+                },
+              }),
+            ],
           },
         },
       ];
       render(<ProviderAccountsSettings />);
 
-      expect(screen.getByTestId("api-key-status-anthropic")).toHaveTextContent(
+      expect(screen.getByTestId(`api-key-status-anthropic-${KEY_A}`)).toHaveTextContent(
         "API key · sk-ant-svc-1YB...uQAA"
       );
     });
@@ -915,21 +1014,26 @@ describe("ProviderAccountsSettings", () => {
           subscription: null,
           apiKey: {
             configured: true,
-            displayName: "Team key",
-            fields: { DEEPSEEK_API_KEY: { kind: "secret", set: true, last4: "1234" } },
+            keys: [
+              storedKey(KEY_A, {
+                displayName: "Team key",
+                isDefault: true,
+                fields: { DEEPSEEK_API_KEY: { kind: "secret", set: true, last4: "1234" } },
+              }),
+            ],
           },
         },
       ];
       render(<ProviderAccountsSettings />);
 
-      expect(screen.getByTestId("api-key-status-deepseek")).toHaveTextContent(
+      expect(screen.getByTestId(`api-key-status-deepseek-${KEY_A}`)).toHaveTextContent(
         "Team key · ••••1234"
       );
       fireEvent.click(screen.getByRole("button", { name: "Rename Team key" }));
       const input = screen.getByLabelText("Name for Team key");
       fireEvent.change(input, { target: { value: " Prod key " } });
       fireEvent.keyDown(input, { key: "Enter" });
-      await waitFor(() => expect(renameApiKey).toHaveBeenCalledWith("deepseek", "Prod key"));
+      await waitFor(() => expect(renameApiKey).toHaveBeenCalledWith("deepseek", KEY_A, "Prod key"));
     });
 
     it("shows the configured status with the last four characters and key actions", async () => {
@@ -939,31 +1043,43 @@ describe("ProviderAccountsSettings", () => {
           subscription: null,
           apiKey: {
             configured: true,
-            fields: { DEEPSEEK_API_KEY: { kind: "secret", set: true, last4: "1234" } },
+            keys: [
+              storedKey(KEY_A, {
+                isDefault: true,
+                fields: { DEEPSEEK_API_KEY: { kind: "secret", set: true, last4: "1234" } },
+              }),
+            ],
           },
         },
       ];
       render(<ProviderAccountsSettings />);
 
-      expect(screen.getByTestId("api-key-status-deepseek")).toHaveTextContent("API key · ••••1234");
-      expect(
-        screen.queryByRole("button", { name: "Add DeepSeek API key" })
-      ).not.toBeInTheDocument();
+      expect(screen.getByTestId(`api-key-status-deepseek-${KEY_A}`)).toHaveTextContent(
+        "API key · ••••1234"
+      );
+      // Adding another key stays available beside the stored one.
+      expect(screen.getByRole("button", { name: "Add DeepSeek API key" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Edit DeepSeek API key" })).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: "Verify DeepSeek API key" }));
       await waitFor(() => expect(toast.success).toHaveBeenCalledWith("DeepSeek API key verified"));
-      expect(verifyApiKey).toHaveBeenCalledWith("deepseek");
+      expect(verifyApiKey).toHaveBeenCalledWith("deepseek", { keyId: KEY_A });
 
       fireEvent.click(screen.getByRole("button", { name: "Remove DeepSeek API key" }));
       fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-      await waitFor(() => expect(removeApiKey).toHaveBeenCalledWith("deepseek"));
+      await waitFor(() => expect(removeApiKey).toHaveBeenCalledWith("deepseek", KEY_A));
       expect(refreshStatuses).toHaveBeenCalled();
     });
 
     it("reports a failed verification", async () => {
       verifyApiKey.mockResolvedValue({ ok: false, error: "invalid key" });
-      modelProvidersResult = [{ id: "deepseek", subscription: null, apiKey: { configured: true } }];
+      modelProvidersResult = [
+        {
+          id: "deepseek",
+          subscription: null,
+          apiKey: { configured: true, keys: [storedKey(KEY_A, { isDefault: true })] },
+        },
+      ];
       render(<ProviderAccountsSettings />);
 
       fireEvent.click(screen.getByRole("button", { name: "Verify DeepSeek API key" }));

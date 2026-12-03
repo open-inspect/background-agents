@@ -33,7 +33,7 @@ function activeAccountCount(accounts: readonly ModelProviderAccount[], provider:
 
 /**
  * Connections the harness can use for a provider: active subscription accounts it accepts, plus
- * the API key when configured. Undefined while statuses are unknown.
+ * each API key when configured. Undefined while statuses are unknown.
  */
 export function usableCredentialCount(
   harness: HarnessId,
@@ -46,9 +46,10 @@ export function usableCredentialCount(
   const accountCount = getHarnessesForProviderAuth(provider, "provider_account").includes(harness)
     ? activeAccountCount(accounts, provider)
     : 0;
+  // Each stored key counts; a status without a key list (a caller that may not read keys) counts one.
   const keyCount =
     status?.apiKey?.configured && getHarnessesForProviderAuth(provider, "api_key").includes(harness)
-      ? 1
+      ? Math.max(status.apiKey.keys?.length ?? 1, 1)
       : 0;
   return accountCount + keyCount;
 }

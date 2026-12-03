@@ -8,16 +8,23 @@ type Params = { provider: string };
 
 /**
  * Proxies `/model-providers/:provider<suffix>` to the control plane, refusing provider ids that are
- * not in the catalog so the id can never alter the proxied path.
+ * not in the catalog so the id can never alter the proxied path. `suffix` may use further route
+ * params (the key id), which are encoded as one path segment.
  */
-export function modelProviderApiKeyProxy(suffix: string, label: string) {
-  const handlers = settingsProxy<Params>(
-    ({ provider }) => `/model-providers/${encodeURIComponent(provider)}${suffix}`,
+export function modelProviderApiKeyProxy<P extends Params = Params>(
+  suffix: string | ((params: P) => string),
+  label: string
+) {
+  const handlers = settingsProxy<P>(
+    (params) =>
+      `/model-providers/${encodeURIComponent(params.provider)}${
+        typeof suffix === "string" ? suffix : suffix(params)
+      }`,
     label
   );
   const handler =
     (method: keyof typeof handlers) =>
-    async (request: NextRequest, context: { params: Promise<Params> }) =>
+    async (request: NextRequest, context: { params: Promise<P> }) =>
       getModelProvider((await context.params).provider)
         ? handlers[method](request, context)
         : NextResponse.json(

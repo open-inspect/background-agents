@@ -33,8 +33,8 @@ export async function populateScenario(
   const aliases: Record<string, string> = { fixtureRepository: FIXTURE_REPOSITORY.full_name };
   for (const [provider, fields] of Object.entries(INERT_PROVIDER_API_KEYS)) {
     await expectJson(
-      await request(`/model-providers/${provider}/api-key`, {
-        method: "PUT",
+      await request(`/model-providers/${provider}/api-keys`, {
+        method: "POST",
         body: { fields },
         persona: "owner",
       })

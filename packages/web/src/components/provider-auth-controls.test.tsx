@@ -9,6 +9,8 @@ import { ProviderAuthControls } from "./provider-auth-controls";
 expect.extend(matchers);
 afterEach(cleanup);
 
+const KEY_A = "1".repeat(32);
+const KEY_B = "2".repeat(32);
 const account = {
   id: "a".repeat(32),
   provider: "openai" as const,
@@ -90,7 +92,7 @@ describe("ProviderAuthControls menu", () => {
         defaultValue={{
           provider: "openai",
           providerAccountId: account.id,
-          unattendedMode: "provider_account",
+          defaultApiKeyAccountId: null,
           createdBy: null,
           updatedBy: null,
           createdAt: 1,
@@ -117,7 +119,7 @@ describe("ProviderAuthControls menu", () => {
         defaultValue={{
           provider: "openai",
           providerAccountId: account.id,
-          unattendedMode: "provider_account",
+          defaultApiKeyAccountId: null,
           createdBy: null,
           updatedBy: null,
           createdAt: 1,
@@ -135,26 +137,36 @@ describe("ProviderAuthControls menu", () => {
     expect(screen.getByTitle("OpenAI")).toBeInTheDocument();
   });
 
-  it("shows the effective unattended API-key default", () => {
+  it("shows an API key that is the default connection as the default", () => {
     render(
       <ProviderAuthControls
         provider="openai"
         accounts={[account]}
+        apiKey={{
+          configured: true,
+          keys: [
+            {
+              id: KEY_A,
+              displayName: "API key",
+              isDefault: true,
+              fields: { OPENAI_API_KEY: { kind: "secret", set: true, last4: "1234" } },
+            },
+          ],
+        }}
         defaultValue={{
           provider: "openai",
-          providerAccountId: account.id,
-          unattendedMode: "api_key",
+          providerAccountId: KEY_A,
+          defaultApiKeyAccountId: KEY_A,
           createdBy: null,
           updatedBy: null,
           createdAt: 1,
           updatedAt: 1,
         }}
-        unattended
         onChange={vi.fn()}
       />
     );
 
-    expect(screen.getByRole("combobox")).toHaveTextContent("API key · Default");
+    expect(screen.getByRole("combobox")).toHaveTextContent("API key (••••1234) · Default");
     expect(screen.queryByText(/Team ChatGPT/)).toBeNull();
   });
 
@@ -235,21 +247,22 @@ describe("ProviderAuthControls harness capabilities", () => {
     provider: "anthropic" as const,
     displayName: "My Claude account",
   };
+  const keyFields = {
+    ANTHROPIC_API_KEY: {
+      kind: "secret" as const,
+      set: true,
+      last4: "uQAA",
+      hint: "sk-ant-svc-1YB...uQAA",
+    },
+  };
   const keyStatus = {
     configured: true,
-    fields: {
-      ANTHROPIC_API_KEY: {
-        kind: "secret" as const,
-        set: true,
-        last4: "uQAA",
-        hint: "sk-ant-svc-1YB...uQAA",
-      },
-    },
+    keys: [{ id: KEY_A, displayName: "API key", isDefault: true, fields: keyFields }],
   };
   const accountDefault = {
     provider: "anthropic" as const,
     providerAccountId: anthropicAccount.id,
-    unattendedMode: "provider_account" as const,
+    defaultApiKeyAccountId: KEY_A,
     createdBy: null,
     updatedBy: null,
     createdAt: 1,
@@ -293,7 +306,10 @@ describe("ProviderAuthControls harness capabilities", () => {
         provider="anthropic"
         harness="opencode"
         accounts={[]}
-        apiKey={{ ...keyStatus, displayName: "Team key" }}
+        apiKey={{
+          configured: true,
+          keys: [{ id: KEY_A, displayName: "Team key", isDefault: true, fields: keyFields }],
+        }}
         value={{ mode: "api_key" }}
         onChange={vi.fn()}
       />
@@ -396,5 +412,91 @@ describe("ProviderAuthControls harness capabilities", () => {
     expect(screen.getAllByText(/· Default/)).toHaveLength(1);
     fireEvent.click(screen.getByRole("option", { name: "My Claude account · Default" }));
     expect(onChange).toHaveBeenCalledWith(undefined);
+  });
+
+  describe("with several API keys", () => {
+    const twoKeys = {
+      configured: true,
+      keys: [
+        { id: KEY_A, displayName: "Prod", isDefault: true, fields: keyFields },
+        {
+          id: KEY_B,
+          displayName: "CI",
+          isDefault: false,
+          fields: { ANTHROPIC_API_KEY: { kind: "secret" as const, set: true, last4: "wxyz" } },
+        },
+      ],
+    };
+
+    it("lists each key once with its name and fingerprint and marks the default", () => {
+      render(
+        <ProviderAuthControls
+          provider="anthropic"
+          harness="claude"
+          accounts={[anthropicAccount]}
+          apiKey={twoKeys}
+          defaultValue={accountDefault}
+          onChange={vi.fn()}
+        />
+      );
+      fireEvent.click(screen.getByRole("combobox"));
+      expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+        "My Claude account · Default",
+        "Prod (sk-ant-svc-1YB...uQAA)",
+        "CI (••••wxyz)",
+      ]);
+    });
+
+    it("emits the chosen key id", () => {
+      const onChange = vi.fn();
+      render(
+        <ProviderAuthControls
+          provider="anthropic"
+          harness="claude"
+          accounts={[anthropicAccount]}
+          apiKey={twoKeys}
+          defaultValue={accountDefault}
+          onChange={onChange}
+        />
+      );
+      fireEvent.click(screen.getByRole("combobox"));
+      fireEvent.click(screen.getByRole("option", { name: "CI (••••wxyz)" }));
+      expect(onChange).toHaveBeenCalledWith({ mode: "api_key", accountId: KEY_B });
+    });
+
+    it("follows the default key when the harness cannot use the default account", () => {
+      render(
+        <ProviderAuthControls
+          provider="anthropic"
+          harness="opencode"
+          accounts={[anthropicAccount]}
+          apiKey={twoKeys}
+          defaultValue={accountDefault}
+          onChange={vi.fn()}
+        />
+      );
+      expect(screen.getByRole("combobox")).toHaveTextContent(
+        "Prod (sk-ant-svc-1YB...uQAA) · Default"
+      );
+    });
+
+    it("keeps a pinned key that was removed visible but disabled", () => {
+      render(
+        <ProviderAuthControls
+          provider="anthropic"
+          harness="claude"
+          accounts={[]}
+          apiKey={twoKeys}
+          value={{ mode: "api_key", accountId: "9".repeat(32) }}
+          onChange={vi.fn()}
+        />
+      );
+      expect(screen.getByRole("combobox")).toHaveTextContent("Unavailable API key");
+      fireEvent.click(screen.getByRole("combobox"));
+      expect(screen.getByRole("option", { name: "Unavailable API key" })).toHaveAttribute(
+        "aria-disabled",
+        "true"
+      );
+    });
   });
 });

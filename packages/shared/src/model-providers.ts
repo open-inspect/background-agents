@@ -195,13 +195,20 @@ export type ApiKeyFieldStatus =
 export interface ModelProviderConnectionStatus {
   id: ModelProviderId;
   subscription: { connected: boolean; accounts: number } | null; // null when the provider has no subscription method
-  /** null when the provider has no apiKey method; `fields` only when configured. */
+  /** null when the provider has no apiKey method; `keys` only for callers allowed to read them. */
   apiKey: {
     configured: boolean;
-    /** Display name of the connection (defaults to "API key"); only when configured. */
-    displayName?: string;
-    fields?: Record<string, ApiKeyFieldStatus>;
+    keys?: ModelProviderApiKeyStatus[];
   } | null;
+}
+
+/** One stored API key of a provider, oldest first. */
+export interface ModelProviderApiKeyStatus {
+  id: string;
+  displayName: string;
+  /** The provider's default API key. */
+  isDefault: boolean;
+  fields: Record<string, ApiKeyFieldStatus>;
 }
 
 const apiKeyFieldValueSchema = z.union([z.string(), z.record(z.string(), z.string())]);
@@ -215,6 +222,17 @@ const apiKeyFieldStatusSchema = z.union([
   z.object({ kind: z.literal("value"), value: apiKeyFieldValueSchema }),
 ]);
 
+const modelProviderApiKeyStatusSchema = z.object({
+  id: z.string().min(1),
+  displayName: z.string().min(1),
+  isDefault: z.boolean(),
+  fields: z.record(z.string(), apiKeyFieldStatusSchema),
+});
+
+export const modelProviderIdSchema = z.enum(
+  MODEL_PROVIDERS.map((provider) => provider.id) as [ModelProviderId, ...ModelProviderId[]]
+);
+
 export const modelProviderConnectionStatusSchema = z.object({
   id: z.enum(
     MODEL_PROVIDERS.map((provider) => provider.id) as [ModelProviderId, ...ModelProviderId[]]
@@ -225,8 +243,7 @@ export const modelProviderConnectionStatusSchema = z.object({
   apiKey: z
     .object({
       configured: z.boolean(),
-      displayName: z.string().optional(),
-      fields: z.record(z.string(), apiKeyFieldStatusSchema).optional(),
+      keys: z.array(modelProviderApiKeyStatusSchema).optional(),
     })
     .nullable(),
 });

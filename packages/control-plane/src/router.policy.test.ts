@@ -50,11 +50,11 @@ describe("route policy table", () => {
   });
 
   it("publishes the complete canonical route catalog", () => {
-    expect(routes).toHaveLength(276);
+    expect(routes).toHaveLength(278);
 
     const paths = routes.map((route) => route.path);
-    expect(new Set(paths).size).toBe(211);
-    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(276);
+    expect(new Set(paths).size).toBe(214);
+    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(278);
     expect(routeFor("POST", "/sessions/session-1/sandbox-bootstrap")).toMatchObject({
       authentication: { kind: "handler-authenticated" },
       supportedScmProviders: "all",
@@ -626,10 +626,12 @@ describe("route policy table", () => {
     ["GET", "/model-provider-accounts/legacy-credentials", "user"],
     ["GET", "/model-provider-account-defaults", "user"],
     ["PUT", "/model-provider-account-defaults/openai", "user"],
-    ["PUT", "/model-providers/anthropic/api-key", "user"],
-    ["PATCH", "/model-providers/anthropic/api-key", "user"],
-    ["DELETE", "/model-providers/anthropic/api-key", "user"],
-    ["POST", "/model-providers/anthropic/api-key/verify", "user"],
+    ["PUT", "/model-provider-account-defaults/anthropic/api-key", "user"],
+    ["POST", "/model-providers/anthropic/api-keys", "user"],
+    ["POST", "/model-providers/anthropic/api-keys/verify", "user"],
+    ["PATCH", `/model-providers/anthropic/api-keys/${"0".repeat(32)}`, "user"],
+    ["DELETE", `/model-providers/anthropic/api-keys/${"0".repeat(32)}`, "user"],
+    ["POST", `/model-providers/anthropic/api-keys/${"0".repeat(32)}/verify`, "user"],
     ["POST", "/admin/model-providers/migrate-secrets", "user"],
   ])("owns the auth policy for %s %s", (method, path, expectedKind) => {
     expect(routeFor(method, path)?.authentication.kind).toBe(expectedKind);

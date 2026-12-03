@@ -63,9 +63,18 @@ async function requestJson<T>(
   return parsed.data;
 }
 
-function apiKeyPath(provider: ModelProviderId, suffix = ""): BrowserApiPath {
-  return `/api/model-providers/${encodeURIComponent(provider)}/api-key${suffix}`;
+function apiKeysPath(provider: ModelProviderId, suffix = ""): BrowserApiPath {
+  return `/api/model-providers/${encodeURIComponent(provider)}/api-keys${suffix}`;
 }
+
+function apiKeyPath(provider: ModelProviderId, keyId: string, suffix = ""): BrowserApiPath {
+  return apiKeysPath(provider, `/${encodeURIComponent(keyId)}${suffix}`);
+}
+
+const createResponseSchema = z.object({
+  provider: modelProviderConnectionStatusSchema,
+  keyId: z.string().min(1),
+});
 
 /** Connection status of every provider the server exposes, in server order. */
 export function useModelProviders() {
@@ -82,48 +91,68 @@ export function useModelProviders() {
   };
 }
 
-/** Connects an API key, replacing any stored connection. */
-export async function connectProviderApiKey(provider: ModelProviderId, fields: ApiKeyFields) {
-  return (
-    await requestJson(apiKeyPath(provider), providerResponseSchema, {
-      method: "PUT",
-      body: { fields },
-    })
-  ).provider;
+/** Adds an API key as its own connection; `displayName` defaults to "API key", "API key 2", ... */
+export async function addProviderApiKey(
+  provider: ModelProviderId,
+  fields: ApiKeyFields,
+  displayName?: string
+) {
+  return requestJson(apiKeysPath(provider), createResponseSchema, {
+    method: "POST",
+    body: displayName === undefined ? { fields } : { fields, displayName },
+  });
 }
 
-/** Updates a connection; secrets omitted from `fields` keep their stored values. */
-export async function updateProviderApiKey(provider: ModelProviderId, fields: ApiKeyFields) {
+/** Updates one key; secrets omitted from `fields` keep their stored values. */
+export async function updateProviderApiKey(
+  provider: ModelProviderId,
+  keyId: string,
+  fields: ApiKeyFields
+) {
   return (
-    await requestJson(apiKeyPath(provider), providerResponseSchema, {
+    await requestJson(apiKeyPath(provider, keyId), providerResponseSchema, {
       method: "PATCH",
       body: { fields },
     })
   ).provider;
 }
 
-/** Renames the API key connection without touching its credential. */
-export async function renameProviderApiKey(provider: ModelProviderId, displayName: string) {
+/** Renames one key without touching its credential. */
+export async function renameProviderApiKey(
+  provider: ModelProviderId,
+  keyId: string,
+  displayName: string
+) {
   return (
-    await requestJson(apiKeyPath(provider), providerResponseSchema, {
+    await requestJson(apiKeyPath(provider, keyId), providerResponseSchema, {
       method: "PATCH",
       body: { displayName },
     })
   ).provider;
 }
 
-export async function removeProviderApiKey(provider: ModelProviderId): Promise<void> {
-  const response = await request(apiKeyPath(provider), { method: "DELETE" });
+export async function removeProviderApiKey(
+  provider: ModelProviderId,
+  keyId: string
+): Promise<void> {
+  const response = await request(apiKeyPath(provider, keyId), { method: "DELETE" });
   if (response.status !== 204) throw new Error("Invalid model provider response");
 }
 
-/** Verifies the given fields, or the stored connection when `fields` is omitted. */
+/**
+ * Verifies a stored key (with `fields` as unsaved edits over it), or, without a `keyId`, a
+ * complete unsaved key.
+ */
 export async function verifyProviderApiKey(
   provider: ModelProviderId,
-  fields?: ApiKeyFields
+  options: { keyId?: string; fields?: ApiKeyFields }
 ): Promise<ApiKeyVerification> {
-  return requestJson(apiKeyPath(provider, "/verify"), verifyResponseSchema, {
+  const path =
+    options.keyId === undefined
+      ? apiKeysPath(provider, "/verify")
+      : apiKeyPath(provider, options.keyId, "/verify");
+  return requestJson(path, verifyResponseSchema, {
     method: "POST",
-    body: fields ? { fields } : {},
+    body: options.fields ? { fields: options.fields } : {},
   });
 }

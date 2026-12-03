@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { env } from "cloudflare:test";
 import { encryptToken } from "../../src/auth/crypto";
 import { createCloudflareEnv } from "../../src/cloudflare/platform";
-import { readProviderApiKey, upsertProviderApiKey } from "../../src/db/provider-api-keys";
+import { readProviderApiKey, createProviderApiKey } from "../../src/db/provider-api-keys";
 import { migrateProviderSecrets } from "../../src/model-providers/migrate-secrets";
 import type { SqlDatabase } from "../../src/db/sql-database";
 import { cleanD1Tables } from "./cleanup";
@@ -58,7 +58,11 @@ describe("POST /admin/model-providers/migrate-secrets", () => {
     expect(await globalKeys()).toEqual(["KEEP_ME"]);
     expect(
       await readProviderApiKey(sqlDatabase(env.DB), createCloudflareEnv(env), "deepseek")
-    ).toEqual({ fields: { DEEPSEEK_API_KEY: "sk-secret-value" }, displayName: "API key" });
+    ).toEqual({
+      id: expect.any(String),
+      fields: { DEEPSEEK_API_KEY: "sk-secret-value" },
+      displayName: "API key",
+    });
 
     const again = await serviceFetch(URL_, { method: "POST" });
     expect(await again.json()).toMatchObject({ migrated: [], deleted: [], conflicts: [] });
@@ -80,7 +84,7 @@ describe("POST /admin/model-providers/migrate-secrets", () => {
         return async (statements: Parameters<SqlDatabase["batch"]>[0]) => {
           if (!raced) {
             raced = true;
-            await upsertProviderApiKey(
+            await createProviderApiKey(
               db,
               cfEnv,
               "deepseek",
@@ -105,9 +109,38 @@ describe("POST /admin/model-providers/migrate-secrets", () => {
     expect(report.deleted).toEqual([]);
     expect(await globalKeys()).toEqual(["DEEPSEEK_API_KEY"]);
     expect(await readProviderApiKey(db, cfEnv, "deepseek")).toEqual({
+      id: expect.any(String),
       fields: { DEEPSEEK_API_KEY: "sk-saved-later" },
       displayName: "API key",
     });
+  });
+
+  it("creates no key for a provider that already has one, and keeps the original", async () => {
+    await seedGlobalSecret("DEEPSEEK_API_KEY", "sk-original");
+    const db = sqlDatabase(env.DB);
+    const cfEnv = createCloudflareEnv(env);
+    await createProviderApiKey(
+      db,
+      cfEnv,
+      "deepseek",
+      { DEEPSEEK_API_KEY: "sk-saved" },
+      {
+        userId: null,
+      }
+    );
+    const report = await migrateProviderSecrets({
+      db,
+      env: cfEnv,
+      encryptionKey: env.REPO_SECRETS_ENCRYPTION_KEY as string,
+      actor: { userId: null },
+      dryRun: false,
+    });
+    expect(report.migrated).toEqual([]);
+    expect(await globalKeys()).toEqual(["DEEPSEEK_API_KEY"]);
+    const count = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM model_provider_accounts WHERE auth_kind = 'api_key'"
+    ).first<{ n: number }>();
+    expect(count?.n).toBe(1);
   });
 
   it("rejects an invalid dryRun value", async () => {

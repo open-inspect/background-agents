@@ -170,21 +170,23 @@ secrets. See [Modal setup](../packages/modal-infra/README.md#prerequisites).
 OpenAI and xAI subscription credentials belong in **Settings > Model Providers**, not generic
 Secrets. Their refresh and cached access tokens are encrypted with
 `PROVIDER_ACCOUNTS_ENCRYPTION_KEY`, remain control-plane-only, and are never returned to the browser
-or injected into sandboxes. A session pins an account ID, API-key mode, or legacy scoped-OAuth mode
+or injected into sandboxes. A session pins an account ID, an API key ID, or legacy scoped-OAuth mode
 and requests short-lived access through `POST /sessions/:id/provider-auth/:provider/access-token`.
 
 Provider-account mode keeps that provider's API key out of the sandbox environment so the runtime
-cannot bypass the selected subscription. API-key mode uses the key stored for the provider under
-**Settings > Model Providers**.
+cannot bypass the selected subscription. API-key mode injects only the chosen key (the provider's
+default API key unless one was selected) from **Settings > Model Providers**, where a provider can
+hold several keys.
 
 ### Model provider keys are reserved
 
-Provider API keys are global only. They are stored encrypted with `PROVIDER_ACCOUNTS_ENCRYPTION_KEY`
-(not `REPO_SECRETS_ENCRYPTION_KEY`), only the last four characters are shown after saving, and
-managing them needs the `provider_accounts.manage` permission. The reserved names are
-`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, `OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`,
-`ZHIPU_API_KEY`, and `KIMI_API_KEY`. Global, team, repository, and environment secrets can no longer
-use them: saves are rejected and pre-existing values are ignored.
+Provider API keys are global only; a provider may hold several. They are stored encrypted with
+`PROVIDER_ACCOUNTS_ENCRYPTION_KEY` (not `REPO_SECRETS_ENCRYPTION_KEY`), only a fingerprint (the last
+four characters) is shown after saving, and managing them needs the `provider_accounts.manage`
+permission. The reserved names are `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`,
+`OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `ZHIPU_API_KEY`, and `KIMI_API_KEY`. Global, team,
+repository, and environment secrets can no longer use them: saves are rejected and pre-existing
+values are ignored.
 
 To move existing values, an administrator can call the one-time
 `POST /admin/model-providers/migrate-secrets` endpoint (add `?dryRun=true` to preview). It copies

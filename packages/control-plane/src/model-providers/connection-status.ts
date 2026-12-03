@@ -3,12 +3,14 @@ import {
   getModelProvider,
   type ModelProviderDefinition,
   type ApiKeyFieldStatus,
+  type ApiKeyFieldValue,
+  type ModelProviderApiKeyStatus,
   connectedProviderIds,
   type ModelProviderConnectionStatus,
   type ModelProviderId,
 } from "@open-inspect/shared/model-providers";
 import { isNoopProviderEnabled } from "@open-inspect/shared/models";
-import { listConfiguredApiKeyProviders, readProviderApiKey } from "../db/provider-api-keys";
+import { listConfiguredApiKeyProviders, listProviderApiKeys } from "../db/provider-api-keys";
 import type { SqlDatabase } from "../db/sql-database";
 import type { Env } from "../types";
 
@@ -86,21 +88,13 @@ export function secretHint(value: string): string | undefined {
   return `${value.slice(0, prefixEnd + HINT_RANDOM_PREFIX_CHARS)}...${value.slice(-4)}`;
 }
 
-async function apiKeyFieldStatuses(
-  db: SqlDatabase,
-  env: Pick<Env, "PROVIDER_ACCOUNTS_ENCRYPTION_KEY" | "ENABLE_NOOP_PROVIDER">,
-  provider: ModelProviderDefinition
-): Promise<{ fields: Record<string, ApiKeyFieldStatus>; displayName: string } | undefined> {
-  let stored: Awaited<ReturnType<typeof readProviderApiKey>>;
-  try {
-    stored = await readProviderApiKey(db, env, provider.id);
-  } catch {
-    return undefined; // undecryptable: still configured, but nothing to show
-  }
-  if (!stored || !provider.apiKey) return undefined;
+function fieldStatuses(
+  provider: ModelProviderDefinition,
+  stored: Record<string, ApiKeyFieldValue>
+): Record<string, ApiKeyFieldStatus> {
   const fields: Record<string, ApiKeyFieldStatus> = {};
-  for (const field of provider.apiKey.fields) {
-    const value = stored.fields[field.name];
+  for (const field of provider.apiKey?.fields ?? []) {
+    const value = stored[field.name];
     if (field.type === "secret") {
       const set = typeof value === "string" && value.length > 0;
       fields[field.name] = {
@@ -113,7 +107,26 @@ async function apiKeyFieldStatuses(
       fields[field.name] = { kind: "value", value };
     }
   }
-  return { fields, displayName: stored.displayName };
+  return fields;
+}
+
+async function apiKeyStatuses(
+  db: SqlDatabase,
+  env: Pick<Env, "PROVIDER_ACCOUNTS_ENCRYPTION_KEY" | "ENABLE_NOOP_PROVIDER">,
+  provider: ModelProviderDefinition
+): Promise<ModelProviderApiKeyStatus[] | undefined> {
+  let keys: Awaited<ReturnType<typeof listProviderApiKeys>>;
+  try {
+    keys = await listProviderApiKeys(db, env, provider.id);
+  } catch {
+    return undefined; // undecryptable: still configured, but nothing to show
+  }
+  return keys.map((key) => ({
+    id: key.accountId,
+    displayName: key.displayName,
+    isDefault: key.isDefault,
+    fields: fieldStatuses(provider, key.fields),
+  }));
 }
 
 /** Status for GET /model-providers: configured API keys also report their fields (secrets masked). */
@@ -126,13 +139,8 @@ export async function getModelProviderConnectionStatusesWithFields(
     statuses.map(async (status) => {
       const provider = getModelProvider(status.id);
       if (!status.apiKey?.configured || !provider) return status;
-      const stored = await apiKeyFieldStatuses(db, env, provider);
-      return stored
-        ? {
-            ...status,
-            apiKey: { configured: true, displayName: stored.displayName, fields: stored.fields },
-          }
-        : status;
+      const keys = await apiKeyStatuses(db, env, provider);
+      return keys ? { ...status, apiKey: { configured: true, keys } } : status;
     })
   );
 }

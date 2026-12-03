@@ -124,8 +124,10 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
   }
 
   /**
-   * API-key connections: one active `api_key` row per provider, no default
-   * selection. Callers pass the already-validated credential payload.
+   * API-key connections: any number of active `api_key` rows per provider. The first key becomes
+   * the provider's default API key (and its default connection when it has none). Callers pass
+   * the already-validated credential payload. With `onlyIfNoKeys` the key is created only while
+   * the provider has none, atomically; returns false when it was not created.
    */
   async createApiKeyAccount(input: {
     id: string;
@@ -134,19 +136,24 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
     actorId: string | null;
     payload: unknown;
     now: number;
-  }): Promise<void> {
+    onlyIfNoKeys?: boolean;
+  }): Promise<boolean> {
     const encryptedPayload = await this.encryptApiKeyPayload(
       input.payload,
       input.id,
       input.provider
     );
-    await this.db.batch([
+    const results = await this.db.batch([
       this.db
         .prepare(
           `INSERT INTO model_provider_accounts
             (id, provider, display_name, status, auth_kind, created_by, updated_by,
              last_verified_at, created_at, updated_at)
-           VALUES (?, ?, ?, 'active', 'api_key', ?, ?, ?, ?, ?)`
+           SELECT ?, ?, ?, 'active', 'api_key', ?, ?, ?, ?, ?
+           WHERE ? = 0 OR NOT EXISTS (
+             SELECT 1 FROM model_provider_accounts
+             WHERE provider = ? AND auth_kind = 'api_key' AND archived_at IS NULL
+               AND status = 'active')`
         )
         .bind(
           input.id,
@@ -156,16 +163,20 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           input.actorId,
           input.now,
           input.now,
-          input.now
+          input.now,
+          input.onlyIfNoKeys ? 1 : 0,
+          input.provider
         ),
       this.db
         .prepare(
           `INSERT INTO model_provider_account_credentials
             (provider_account_id, encrypted_payload, credential_schema_version, updated_at)
-           VALUES (?, ?, ?, ?)`
+           SELECT ?, ?, ?, ? WHERE changes() = 1`
         )
         .bind(input.id, encryptedPayload, API_KEY_CREDENTIAL_SCHEMA_VERSION, input.now),
+      ...this.defaults.bindKeyCreated(input.id, input.provider, input.actorId, input.now),
     ]);
+    return results[0].meta.changes === 1;
   }
 
   /** Replace an API-key credential, fenced on the version the caller read. */
@@ -216,9 +227,10 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
     return results[0].meta.changes === 1 && results[1].meta.changes === 1;
   }
 
-  /** Rename the provider's active API-key connection; false when none exists. */
+  /** Rename one API-key connection of the provider; false when it does not exist. */
   async renameApiKeyAccount(
     provider: CatalogModelProviderId,
+    keyId: string,
     displayName: string,
     actorId: string | null,
     now: number
@@ -228,29 +240,40 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
         `UPDATE model_provider_accounts
          SET display_name = ?, updated_by = ?, updated_at = ?,
              lifecycle_version = lifecycle_version + 1
-         WHERE provider = ? AND auth_kind = 'api_key' AND archived_at IS NULL AND status = 'active'`
+         WHERE id = ? AND provider = ? AND auth_kind = 'api_key' AND archived_at IS NULL
+           AND status = 'active'`
       )
-      .bind(displayName, actorId, now, provider)
+      .bind(displayName, actorId, now, keyId, provider)
       .run();
     return result.meta.changes > 0;
   }
 
-  /** Remove the provider's API-key connection and its ciphertext. */
-  async deleteApiKeyAccount(provider: CatalogModelProviderId): Promise<boolean> {
+  /**
+   * Remove one API-key connection and its ciphertext. The provider's default moves off it first
+   * (see ProviderDefaultStore.bindKeyDeleted); false when the key does not exist.
+   */
+  async deleteApiKeyAccount(
+    provider: CatalogModelProviderId,
+    keyId: string,
+    now: number
+  ): Promise<boolean> {
     const results = await this.db.batch([
+      ...this.defaults.bindKeyDeleted(keyId, provider, now),
       this.db
         .prepare(
           `DELETE FROM model_provider_account_credentials
            WHERE provider_account_id IN (
              SELECT id FROM model_provider_accounts
-             WHERE provider = ? AND auth_kind = 'api_key')`
+             WHERE id = ? AND provider = ? AND auth_kind = 'api_key')`
         )
-        .bind(provider),
+        .bind(keyId, provider),
       this.db
-        .prepare("DELETE FROM model_provider_accounts WHERE provider = ? AND auth_kind = 'api_key'")
-        .bind(provider),
+        .prepare(
+          "DELETE FROM model_provider_accounts WHERE id = ? AND provider = ? AND auth_kind = 'api_key'"
+        )
+        .bind(keyId, provider),
     ]);
-    return results[1].meta.changes > 0;
+    return results[results.length - 1].meta.changes > 0;
   }
 
   private encryptApiKeyPayload(

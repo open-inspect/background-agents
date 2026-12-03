@@ -65,6 +65,8 @@ interface UserEnvContext {
   providerAuthModes: Record<SubscriptionProviderId, SessionProviderAuthMode>;
   /** Bound account per provider in provider_account mode. */
   providerAccountIds: Partial<Record<SubscriptionProviderId, string>>;
+  /** The API key bound at session creation, per provider in api_key mode. */
+  apiKeyIds: Partial<Record<SubscriptionProviderId, string>>;
 }
 
 export class UserEnvResolver {
@@ -173,6 +175,14 @@ export class UserEnvResolver {
       )
     ) as Partial<Record<SubscriptionProviderId, string>>;
 
+    const apiKeyIds = Object.fromEntries(
+      providerAuth.flatMap((auth) =>
+        "apiKeyAccountId" in auth && auth.apiKeyAccountId
+          ? [[auth.provider, auth.apiKeyAccountId]]
+          : []
+      )
+    ) as Partial<Record<SubscriptionProviderId, string>>;
+
     // Fail hard on secret loading — sandboxes must not silently lose secrets
     const encryptionKey = this.repoSecretsEncryptionKey;
     const globalStore = new GlobalSecretsStore(db, encryptionKey);
@@ -230,15 +240,22 @@ export class UserEnvResolver {
       exposedSecrets: merge.merged,
       brokerSecrets: managedSecrets,
       providerAuthModes,
-      providerApiKeyEnv: await this.loadProviderApiKeyEnv(providerAuthModes, session.model),
+      providerApiKeyEnv: await this.loadProviderApiKeyEnv(
+        providerAuthModes,
+        apiKeyIds,
+        session.model
+      ),
     });
-    return { sandboxEnv, providerAuthModes, providerAccountIds };
+    return { sandboxEnv, providerAuthModes, providerAccountIds, apiKeyIds };
   }
 
   /**
    * Env vars from stored provider API keys, keyed by provider. Provider credentials come only from
-   * the provider store. Providers bound to a connected account (provider_account mode) are skipped, so their keys are
-   * never decrypted for the session.
+   * the provider store, and only one key is decrypted per provider: the key the session was bound
+   * to, else (providers without a session binding, and legacy bindings) the provider's default
+   * API key. A key deleted since binding contributes nothing: the session never silently runs on
+   * another key. Providers bound to a connected account (provider_account mode) are skipped, so
+   * their keys are never decrypted for the session.
    *
    * Providers can share an env var (OpenCode Zen and Go both use OPENCODE_API_KEY). The result is
    * merged in insertion order, so the session model's provider is ordered last to win a collision
@@ -246,6 +263,7 @@ export class UserEnvResolver {
    */
   private async loadProviderApiKeyEnv(
     providerAuthModes: Record<SubscriptionProviderId, SessionProviderAuthMode>,
+    apiKeyIds: Partial<Record<SubscriptionProviderId, string>>,
     model: string
   ): Promise<Partial<Record<ModelProviderId, Record<string, string>>>> {
     const result: Partial<Record<ModelProviderId, Record<string, string>>> = {};
@@ -265,7 +283,12 @@ export class UserEnvResolver {
       // One unreadable key must not block sessions that never use that provider.
       let stored: Awaited<ReturnType<typeof readProviderApiKey>>;
       try {
-        stored = await readProviderApiKey(this.db, this.env, provider);
+        stored = await readProviderApiKey(
+          this.db,
+          this.env,
+          provider,
+          apiKeyIds[provider as SubscriptionProviderId]
+        );
       } catch (error) {
         this.log.error("provider_api_key.unreadable", {
           provider,

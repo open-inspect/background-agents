@@ -40,12 +40,12 @@ users in this single-tenant deployment; they are not repository-scoped or privat
 
 In the OpenAI section of **Settings > Model Providers**:
 
-1. Choose **Make default** on the ChatGPT account. It is used when an interactive session follows
-   provider policy, and by Slack, GitHub, Linear, and unpinned automation runs.
-2. To keep unattended launches on the API-key path, choose **Make default** on the OpenAI API-key
-   row. The account stays the default for interactive sessions that follow provider policy, while
-   unattended launches use the API key. The API-key row needs an existing default account to switch
-   away from.
+1. Choose **Make default** on the ChatGPT account. It is the default connection for interactive
+   sessions and for Slack, GitHub, Linear, and unpinned automation runs alike.
+2. To default to the API-key path instead, choose **Make default** on an OpenAI API-key row. A
+   provider can hold several keys; the **default API key** (marked when there is a choice) is the
+   key used whenever a session needs one, and **Make default API key** changes it without changing
+   the default connection.
 
 Defaults are resolved when a session starts. Changing them does not move a running session to a
 different paid account.

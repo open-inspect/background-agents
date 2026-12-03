@@ -46,6 +46,26 @@ describe("provider credentials", () => {
     expect(usableCredentialCount("opencode", "anthropic", providers, accounts)).toBe(1);
   });
 
+  it("counts every stored API key as its own connection", () => {
+    const key = (id: string) => ({
+      id,
+      displayName: id,
+      isDefault: false,
+      fields: {},
+    });
+    const providers: ModelProviderConnectionStatus[] = [
+      {
+        id: "anthropic",
+        subscription: { connected: true, accounts: 1 },
+        apiKey: { configured: true, keys: [key("a"), key("b"), key("c")] },
+      },
+    ];
+    expect(usableCredentialCount("claude", "anthropic", providers, [account("anthropic")])).toBe(4);
+    expect(usableCredentialCount("opencode", "anthropic", providers, [account("anthropic")])).toBe(
+      3
+    );
+  });
+
   it("lists harnesses served by some connected credential", () => {
     expect(
       harnessesWithCredentials([status("anthropic", 0, true), status("openai", 0, false)], [])

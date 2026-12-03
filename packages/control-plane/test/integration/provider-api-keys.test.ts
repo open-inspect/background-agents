@@ -2,12 +2,14 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ModelProviderConnectionStatus } from "@open-inspect/shared/model-providers";
 import {
+  createProviderApiKey,
   deleteProviderApiKey,
   listConfiguredApiKeyProviders,
+  listProviderApiKeys,
   mergeProviderApiKey,
   readProviderApiKey,
-  upsertProviderApiKey,
 } from "../../src/db/provider-api-keys";
+import { ProviderDefaultStore } from "../../src/db/provider-account-defaults";
 import { cleanD1Tables } from "./cleanup";
 import { serviceFetch, sqlDatabase } from "./helpers";
 
@@ -25,36 +27,94 @@ async function api(path: string, method: string, body?: unknown) {
   });
 }
 
+async function defaultRow(provider: string) {
+  return env.DB.prepare(
+    "SELECT provider_account_id AS connection, default_api_key_account_id AS key FROM model_provider_account_defaults WHERE provider = ?"
+  )
+    .bind(provider)
+    .first<{ connection: string; key: string | null }>();
+}
+
+async function insertSubscriptionAccount(id: string, provider: string) {
+  await env.DB.prepare(
+    `INSERT INTO model_provider_accounts
+       (id, provider, display_name, status, created_at, updated_at)
+     VALUES (?, ?, 'Sub', 'active', 1, 1)`
+  )
+    .bind(id, provider)
+    .run();
+}
+
 describe("provider API key store", () => {
   beforeEach(cleanD1Tables);
 
   it("round-trips an encrypted payload and keeps ciphertext free of the secret", async () => {
-    await upsertProviderApiKey(db(), env, "noop", { NOOP_API_KEY: SECRET, project: "p1" }, actor);
-    expect(await readProviderApiKey(db(), env, "noop")).toEqual({
+    const id = await createProviderApiKey(
+      db(),
+      env,
+      "noop",
+      { NOOP_API_KEY: SECRET, project: "p1" },
+      actor
+    );
+    expect(await readProviderApiKey(db(), env, "noop", id)).toEqual({
+      id,
       fields: { NOOP_API_KEY: SECRET, project: "p1" },
       displayName: "API key",
     });
     const row = await env.DB.prepare(
-      "SELECT encrypted_payload, credential_schema_version FROM model_provider_account_credentials"
-    ).first<{ encrypted_payload: string; credential_schema_version: number }>();
+      "SELECT encrypted_payload FROM model_provider_account_credentials"
+    ).first<{ encrypted_payload: string }>();
     expect(row?.encrypted_payload).not.toContain(SECRET);
     expect(await listConfiguredApiKeyProviders(db())).toEqual(["noop"]);
   });
 
-  it("keeps one active api_key row per provider and replaces fully on upsert", async () => {
-    await upsertProviderApiKey(db(), env, "noop", { NOOP_API_KEY: SECRET, project: "p1" }, actor);
-    await upsertProviderApiKey(db(), env, "noop", { NOOP_API_KEY: "other-secret" }, actor);
-    expect(await readProviderApiKey(db(), env, "noop")).toEqual({
-      fields: { NOOP_API_KEY: "other-secret" },
-      displayName: "API key",
-    });
-    const count = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM model_provider_accounts WHERE auth_kind = 'api_key'"
-    ).first<{ n: number }>();
-    expect(count?.n).toBe(1);
+  it("holds several keys per provider with generated, unique names", async () => {
+    const a = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "a" }, actor);
+    const b = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "b" }, actor);
+    const c = await createProviderApiKey(
+      db(),
+      env,
+      "deepseek",
+      { DEEPSEEK_API_KEY: "c" },
+      actor,
+      "Team key"
+    );
+    const keys = await listProviderApiKeys(db(), env, "deepseek");
+    expect(keys.map((key) => key.displayName)).toEqual(["API key", "API key 2", "Team key"]);
+    expect(keys.map((key) => key.accountId).sort()).toEqual([a, b, c].sort());
+    expect(keys.map((key) => key.isDefault)).toEqual([true, false, false]);
   });
 
-  it("enforces the partial unique index and accepts non-subscription provider ids", async () => {
+  it("makes the first key the default API key and default connection only", async () => {
+    const first = await createProviderApiKey(
+      db(),
+      env,
+      "deepseek",
+      { DEEPSEEK_API_KEY: "a" },
+      actor
+    );
+    await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "b" }, actor);
+    expect(await defaultRow("deepseek")).toEqual({ connection: first, key: first });
+  });
+
+  it("keeps a subscription default and adds the first key as the default API key", async () => {
+    await insertSubscriptionAccount("c".repeat(32), "openai");
+    await new ProviderDefaultStore(db()).set("openai", "c".repeat(32), null);
+    const key = await createProviderApiKey(db(), env, "openai", { OPENAI_API_KEY: "a" }, actor);
+    expect(await defaultRow("openai")).toEqual({ connection: "c".repeat(32), key });
+  });
+
+  it("reads the default key when no id is given and falls back to the oldest", async () => {
+    const a = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "a" }, actor);
+    const b = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "b" }, actor);
+    expect((await readProviderApiKey(db(), env, "deepseek"))?.id).toBe(a);
+    await new ProviderDefaultStore(db()).setDefaultApiKey("deepseek", b, null);
+    expect((await readProviderApiKey(db(), env, "deepseek"))?.id).toBe(b);
+    await env.DB.prepare("DELETE FROM model_provider_account_defaults").run();
+    expect((await readProviderApiKey(db(), env, "deepseek"))?.id).toBe(a);
+  });
+
+  it("accepts non-subscription provider ids and rejects unknown auth kinds", async () => {
     const insert = (id: string, provider: string, kind: string, archivedAt: number | null) =>
       env.DB.prepare(
         `INSERT INTO model_provider_accounts
@@ -64,60 +124,129 @@ describe("provider API key store", () => {
         .bind(id, provider, kind, archivedAt)
         .run();
     await insert("a1", "amazon-bedrock", "api_key", null);
-    await expect(insert("a2", "amazon-bedrock", "api_key", null)).rejects.toThrow(/UNIQUE/);
-    await insert("a3", "amazon-bedrock", "api_key", 5); // archived rows do not count
+    await insert("a2", "amazon-bedrock", "api_key", null); // no one-key-per-provider index
     await insert("a4", "amazon-bedrock", "subscription", null);
     await expect(insert("a5", "deepseek", "bogus", null)).rejects.toThrow(/CHECK/);
   });
 
-  it("merge keeps omitted secrets, overrides supplied fields, and requires a stored key", async () => {
-    await expect(mergeProviderApiKey(db(), env, "noop", { project: "x" }, actor)).rejects.toThrow(
-      /No API key/
+  it("merge keeps omitted secrets, targets one key, and requires it to exist", async () => {
+    await expect(
+      mergeProviderApiKey(db(), env, "noop", "missing", { project: "x" }, actor)
+    ).rejects.toThrow(/No such API key/);
+    const a = await createProviderApiKey(
+      db(),
+      env,
+      "noop",
+      { NOOP_API_KEY: SECRET, project: "p1" },
+      actor
     );
-    await upsertProviderApiKey(db(), env, "noop", { NOOP_API_KEY: SECRET, project: "p1" }, actor);
-    await mergeProviderApiKey(db(), env, "noop", { project: "p2", labels: { team: "a" } }, actor);
-    expect(await readProviderApiKey(db(), env, "noop")).toEqual({
-      fields: { NOOP_API_KEY: SECRET, project: "p2", labels: { team: "a" } },
-      displayName: "API key",
+    const b = await createProviderApiKey(db(), env, "noop", { NOOP_API_KEY: "other" }, actor);
+    await mergeProviderApiKey(
+      db(),
+      env,
+      "noop",
+      a,
+      { project: "p2", labels: { team: "a" } },
+      actor
+    );
+    expect((await readProviderApiKey(db(), env, "noop", a))?.fields).toEqual({
+      NOOP_API_KEY: SECRET,
+      project: "p2",
+      labels: { team: "a" },
+    });
+    expect((await readProviderApiKey(db(), env, "noop", b))?.fields).toEqual({
+      NOOP_API_KEY: "other",
     });
   });
 
-  it("clears optional fields with empty strings on merge and replace", async () => {
-    await upsertProviderApiKey(
+  it("clears optional fields with empty strings on create and merge", async () => {
+    const id = await createProviderApiKey(
       db(),
       env,
       "noop",
       { NOOP_API_KEY: SECRET, project: "p1", region: "test", labels: { a: "b" } },
       actor
     );
-    await mergeProviderApiKey(db(), env, "noop", { project: "", labels: "" }, actor);
-    expect((await readProviderApiKey(db(), env, "noop"))?.fields).toEqual({
+    await mergeProviderApiKey(db(), env, "noop", id, { project: "", labels: "" }, actor);
+    expect((await readProviderApiKey(db(), env, "noop", id))?.fields).toEqual({
       NOOP_API_KEY: SECRET,
       region: "test",
     });
-    await upsertProviderApiKey(db(), env, "noop", { NOOP_API_KEY: SECRET, region: "" }, actor);
-    expect((await readProviderApiKey(db(), env, "noop"))?.fields).toEqual({
+    const other = await createProviderApiKey(
+      db(),
+      env,
+      "noop",
+      { NOOP_API_KEY: SECRET, region: "" },
+      actor
+    );
+    expect((await readProviderApiKey(db(), env, "noop", other))?.fields).toEqual({
       NOOP_API_KEY: SECRET,
     });
   });
 
-  it("deletes the connection and its ciphertext", async () => {
-    expect(await deleteProviderApiKey(db(), env, "noop", actor)).toBe(false);
-    await upsertProviderApiKey(db(), env, "noop", { NOOP_API_KEY: SECRET }, actor);
-    expect(await deleteProviderApiKey(db(), env, "noop", actor)).toBe(true);
-    expect(await readProviderApiKey(db(), env, "noop")).toBeNull();
+  it("deletes one key and its ciphertext", async () => {
+    expect(await deleteProviderApiKey(db(), env, "noop", "missing")).toBe(false);
+    const a = await createProviderApiKey(db(), env, "noop", { NOOP_API_KEY: SECRET }, actor);
+    const b = await createProviderApiKey(db(), env, "noop", { NOOP_API_KEY: "b" }, actor);
+    expect(await deleteProviderApiKey(db(), env, "noop", b)).toBe(true);
+    expect(await readProviderApiKey(db(), env, "noop", b)).toBeNull();
+    expect((await readProviderApiKey(db(), env, "noop", a))?.id).toBe(a);
     const left = await env.DB.prepare(
       "SELECT COUNT(*) AS n FROM model_provider_account_credentials"
     ).first<{ n: number }>();
-    expect(left?.n).toBe(0);
+    expect(left?.n).toBe(1);
+    expect(await defaultRow("noop")).toEqual({ connection: a, key: a });
   });
 
-  it("is invisible to subscription account listings and defaults", async () => {
-    await upsertProviderApiKey(db(), env, "anthropic", { ANTHROPIC_API_KEY: SECRET }, actor);
+  it("promotes the oldest remaining key when the default key is deleted", async () => {
+    const a = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "a" }, actor);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const b = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "b" }, actor);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const c = await createProviderApiKey(db(), env, "deepseek", { DEEPSEEK_API_KEY: "c" }, actor);
+    await new ProviderDefaultStore(db()).setDefaultApiKey("deepseek", c, null);
+    expect(await defaultRow("deepseek")).toEqual({ connection: c, key: c });
+    expect(await deleteProviderApiKey(db(), env, "deepseek", c)).toBe(true);
+    expect(await defaultRow("deepseek")).toEqual({ connection: a, key: a });
+    expect(await deleteProviderApiKey(db(), env, "deepseek", a)).toBe(true);
+    expect(await defaultRow("deepseek")).toEqual({ connection: b, key: b });
+    expect(await deleteProviderApiKey(db(), env, "deepseek", b)).toBe(true);
+    expect(await defaultRow("deepseek")).toBeNull();
+  });
+
+  it("keeps a subscription default connection when the default key is deleted", async () => {
+    await insertSubscriptionAccount("c".repeat(32), "openai");
+    await new ProviderDefaultStore(db()).set("openai", "c".repeat(32), null);
+    const a = await createProviderApiKey(db(), env, "openai", { OPENAI_API_KEY: "a" }, actor);
+    const b = await createProviderApiKey(db(), env, "openai", { OPENAI_API_KEY: "b" }, actor);
+    expect(await deleteProviderApiKey(db(), env, "openai", a)).toBe(true);
+    expect(await defaultRow("openai")).toEqual({ connection: "c".repeat(32), key: b });
+    expect(await deleteProviderApiKey(db(), env, "openai", b)).toBe(true);
+    expect(await defaultRow("openai")).toEqual({ connection: "c".repeat(32), key: null });
+  });
+
+  it("lists keys in the defaults API and the status, not as subscription accounts", async () => {
+    const key = await createProviderApiKey(
+      db(),
+      env,
+      "anthropic",
+      { ANTHROPIC_API_KEY: SECRET },
+      actor
+    );
     const list = await api("/model-provider-accounts?provider=anthropic", "GET");
     expect(await list.json()).toEqual({ accounts: [] });
-    const defaults = await api("/model-provider-account-defaults", "GET");
-    expect(await defaults.json()).toEqual({ defaults: [] });
+    const defaults = await (
+      await api("/model-provider-account-defaults", "GET")
+    ).json<{
+      defaults: Array<{
+        provider: string;
+        providerAccountId: string;
+        defaultApiKeyAccountId: string;
+      }>;
+    }>();
+    expect(defaults.defaults).toMatchObject([
+      { provider: "anthropic", providerAccountId: key, defaultApiKeyAccountId: key },
+    ]);
     const status = await api("/model-providers", "GET");
     const providers = (await status.json<{ providers: ModelProviderConnectionStatus[] }>())
       .providers;
@@ -131,131 +260,195 @@ describe("provider API key store", () => {
 describe("provider API key routes", () => {
   beforeEach(cleanD1Tables);
 
-  it("PUT stores, GET never leaks secrets, PATCH keeps them, DELETE removes", async () => {
-    const put = await api("/model-providers/deepseek/api-key", "PUT", {
+  async function create(provider: string, fields: Record<string, string>, displayName?: string) {
+    const response = await api(`/model-providers/${provider}/api-keys`, "POST", {
+      fields,
+      displayName,
+    });
+    expect(response.status).toBe(201);
+    return (await response.json<{ keyId: string }>()).keyId;
+  }
+
+  it("POST stores and returns the key id, GET never leaks secrets, PATCH keeps them, DELETE removes", async () => {
+    const post = await api("/model-providers/deepseek/api-keys", "POST", {
       fields: { DEEPSEEK_API_KEY: SECRET },
     });
-    expect(put.status).toBe(200);
-    expect(put.headers.get("Cache-Control")).toBe("private, no-store");
-    const putText = await put.text();
-    expect(putText).not.toContain(SECRET);
-    expect(JSON.parse(putText).provider).toMatchObject({
+    expect(post.status).toBe(201);
+    expect(post.headers.get("Cache-Control")).toBe("private, no-store");
+    const postText = await post.text();
+    expect(postText).not.toContain(SECRET);
+    const body = JSON.parse(postText);
+    expect(body.provider).toMatchObject({
       id: "deepseek",
-      apiKey: { configured: true, fields: { DEEPSEEK_API_KEY: { kind: "secret", set: true } } },
+      apiKey: {
+        configured: true,
+        keys: [
+          {
+            id: body.keyId,
+            displayName: "API key",
+            isDefault: true,
+            fields: { DEEPSEEK_API_KEY: { kind: "secret", set: true } },
+          },
+        ],
+      },
     });
 
-    const patch = await api("/model-providers/deepseek/api-key", "PATCH", { fields: {} });
-    expect(patch.status).toBe(200);
-    expect((await readProviderApiKey(db(), env, "deepseek"))?.fields).toEqual({
+    const path = `/model-providers/deepseek/api-keys/${body.keyId}`;
+    expect((await api(path, "PATCH", { fields: {} })).status).toBe(200);
+    expect((await readProviderApiKey(db(), env, "deepseek", body.keyId))?.fields).toEqual({
       DEEPSEEK_API_KEY: SECRET,
     });
+    expect(await (await api("/model-providers", "GET")).text()).not.toContain(SECRET);
 
-    const list = await api("/model-providers", "GET");
-    expect(await list.text()).not.toContain(SECRET);
-
-    expect((await api("/model-providers/deepseek/api-key", "DELETE")).status).toBe(204);
-    expect((await api("/model-providers/deepseek/api-key", "DELETE")).status).toBe(404);
-    expect((await api("/model-providers/deepseek/api-key", "PATCH", { fields: {} })).status).toBe(
-      404
-    );
+    expect((await api(path, "DELETE")).status).toBe(204);
+    expect((await api(path, "DELETE")).status).toBe(404);
+    expect((await api(path, "PATCH", { fields: {} })).status).toBe(404);
   });
 
-  it("PATCH renames the key, PUT keeps the name, GET returns it, secrets stay hidden", async () => {
-    const path = "/model-providers/deepseek/api-key";
-    await api(path, "PUT", { fields: { DEEPSEEK_API_KEY: SECRET } });
-    expect(
-      (
-        (await (await api("/model-providers", "GET")).json()) as {
-          providers: ModelProviderConnectionStatus[];
-        }
-      ).providers.find((p) => p.id === "deepseek")?.apiKey?.displayName
-    ).toBe("API key");
+  it("adds a second key with a generated or supplied name and lists both", async () => {
+    const first = await create("deepseek", { DEEPSEEK_API_KEY: "key-one-value" });
+    const second = await create("deepseek", { DEEPSEEK_API_KEY: "key-two-value" });
+    const third = await create("deepseek", { DEEPSEEK_API_KEY: "key-three-value" }, " CI ");
+    const status = await (
+      await api("/model-providers", "GET")
+    ).json<{
+      providers: ModelProviderConnectionStatus[];
+    }>();
+    const keys = status.providers.find((p) => p.id === "deepseek")?.apiKey?.keys;
+    expect(keys?.map((key) => [key.id, key.displayName, key.isDefault])).toEqual([
+      [first, "API key", true],
+      [second, "API key 2", false],
+      [third, "CI", false],
+    ]);
+  });
 
-    const renamed = await api(path, "PATCH", { displayName: "  Team key  " });
+  it("PATCH renames one key and leaves the others alone, secrets stay hidden", async () => {
+    const a = await create("deepseek", { DEEPSEEK_API_KEY: SECRET });
+    const b = await create("deepseek", { DEEPSEEK_API_KEY: "other-secret-value" });
+    const renamed = await api(`/model-providers/deepseek/api-keys/${a}`, "PATCH", {
+      displayName: "  Team key  ",
+    });
     expect(renamed.status).toBe(200);
     const text = await renamed.text();
     expect(text).not.toContain(SECRET);
-    expect(JSON.parse(text).provider.apiKey.displayName).toBe("Team key");
-    expect((await readProviderApiKey(db(), env, "deepseek"))?.fields).toEqual({
+    expect(
+      JSON.parse(text).provider.apiKey.keys.map((key: { displayName: string }) => key.displayName)
+    ).toEqual(["Team key", "API key 2"]);
+    expect((await readProviderApiKey(db(), env, "deepseek", a))?.fields).toEqual({
       DEEPSEEK_API_KEY: SECRET,
     });
 
-    await api(path, "PUT", { fields: { DEEPSEEK_API_KEY: "other-secret-value" } });
-    expect((await readProviderApiKey(db(), env, "deepseek"))?.displayName).toBe("Team key");
-
-    const both = await api(path, "PATCH", {
+    const both = await api(`/model-providers/deepseek/api-keys/${b}`, "PATCH", {
       displayName: "Renamed",
       fields: { DEEPSEEK_API_KEY: "third-secret-value" },
     });
     expect(both.status).toBe(200);
-    expect(await readProviderApiKey(db(), env, "deepseek")).toEqual({
+    expect(await readProviderApiKey(db(), env, "deepseek", b)).toEqual({
+      id: b,
       fields: { DEEPSEEK_API_KEY: "third-secret-value" },
       displayName: "Renamed",
     });
   });
 
   it("validates API key rename requests", async () => {
-    const path = "/model-providers/deepseek/api-key";
-    expect((await api(path, "PATCH", { displayName: "x" })).status).toBe(404);
-    await api(path, "PUT", { fields: { DEEPSEEK_API_KEY: SECRET } });
+    const missing = `/model-providers/deepseek/api-keys/${"0".repeat(32)}`;
+    expect((await api(missing, "PATCH", { displayName: "x" })).status).toBe(404);
+    const id = await create("deepseek", { DEEPSEEK_API_KEY: SECRET });
+    const path = `/model-providers/deepseek/api-keys/${id}`;
     for (const body of [{}, { displayName: "   " }, { displayName: "a".repeat(101) }]) {
       expect((await api(path, "PATCH", body)).status).toBe(400);
     }
-    expect(
-      (await api(path, "PUT", { fields: { DEEPSEEK_API_KEY: SECRET }, displayName: "n" })).status
-    ).toBe(400);
-    expect((await readProviderApiKey(db(), env, "deepseek"))?.displayName).toBe("API key");
-  });
-
-  it("rejects invalid fields, unknown providers, hidden noop and providers without an API key", async () => {
-    expect((await api("/model-providers/deepseek/api-key", "PUT", { fields: {} })).status).toBe(
+    expect((await api("/model-providers/deepseek/api-keys/not-an-id", "PATCH", {})).status).toBe(
       400
     );
-    expect(
-      (
-        await api("/model-providers/deepseek/api-key", "PUT", {
-          fields: { DEEPSEEK_API_KEY: SECRET, extra: "x" },
-        })
-      ).status
-    ).toBe(400);
-    expect((await api("/model-providers/nope/api-key", "PUT", { fields: { X: "y" } })).status).toBe(
-      400
-    );
-    expect(
-      (await api("/model-providers/noop/api-key", "PUT", { fields: { NOOP_API_KEY: "k" } })).status
-    ).toBe(400);
+    expect((await readProviderApiKey(db(), env, "deepseek", id))?.displayName).toBe("API key");
   });
 
-  it("verify requires a stored or supplied key and reports validator results", async () => {
-    expect((await api("/model-providers/deepseek/api-key/verify", "POST", {})).status).toBe(404);
-    await api("/model-providers/deepseek/api-key", "PUT", { fields: { DEEPSEEK_API_KEY: SECRET } });
-    const verify = await api("/model-providers/deepseek/api-key/verify", "POST", {});
+  it("rejects invalid fields, unknown providers, hidden noop and the old singular routes", async () => {
+    const post = (provider: string, body: unknown) =>
+      api(`/model-providers/${provider}/api-keys`, "POST", body);
+    expect((await post("deepseek", { fields: {} })).status).toBe(400);
+    expect(
+      (await post("deepseek", { fields: { DEEPSEEK_API_KEY: SECRET, extra: "x" } })).status
+    ).toBe(400);
+    expect((await post("nope", { fields: { X: "y" } })).status).toBe(400);
+    expect((await post("noop", { fields: { NOOP_API_KEY: "k" } })).status).toBe(400);
+    for (const method of ["PUT", "PATCH", "DELETE"]) {
+      expect((await api("/model-providers/deepseek/api-key", method, {})).status).toBe(404);
+    }
+  });
+
+  it("verifies a stored key, optionally with edits, and an unsaved key", async () => {
+    const missing = `/model-providers/deepseek/api-keys/${"0".repeat(32)}/verify`;
+    expect((await api(missing, "POST", {})).status).toBe(404);
+    const id = await create("deepseek", { DEEPSEEK_API_KEY: SECRET });
+    const verify = await api(`/model-providers/deepseek/api-keys/${id}/verify`, "POST", {});
     expect(verify.status).toBe(200);
     expect(await verify.json()).toEqual({ ok: true }); // no validator for deepseek
-  });
 
-  it("verify merges supplied fields over stored ones and 400s an incomplete set", async () => {
-    await api("/model-providers/opencode/api-key", "PUT", {
-      fields: { OPENCODE_API_KEY: SECRET },
-    });
+    const opencode = await create("opencode", { OPENCODE_API_KEY: SECRET });
+    const verifyPath = `/model-providers/opencode/api-keys/${opencode}/verify`;
     // Empty supplied fields reuse the stored secret.
-    const stored = await api("/model-providers/opencode/api-key/verify", "POST", { fields: {} });
-    expect(await stored.json()).toEqual({ ok: true });
+    expect(await (await api(verifyPath, "POST", { fields: {} })).json()).toEqual({ ok: true });
     // A required secret cleared by "" is invalid, not silently dropped.
-    const cleared = await api("/model-providers/opencode/api-key/verify", "POST", {
-      fields: { OPENCODE_API_KEY: "" },
-    });
-    expect(cleared.status).toBe(400);
-    // Nothing stored and nothing supplied for a provider: 404; supplied alone validates.
-    const fresh = await api("/model-providers/deepseek/api-key/verify", "POST", {
+    expect((await api(verifyPath, "POST", { fields: { OPENCODE_API_KEY: "" } })).status).toBe(400);
+
+    const unsaved = await api("/model-providers/deepseek/api-keys/verify", "POST", {
       fields: { DEEPSEEK_API_KEY: SECRET },
     });
-    expect(await fresh.json()).toEqual({ ok: true });
+    expect(await unsaved.json()).toEqual({ ok: true });
+    expect(
+      (await api("/model-providers/deepseek/api-keys/verify", "POST", { fields: {} })).status
+    ).toBe(400);
+  });
+
+  it("sets the default connection to any key and the default API key separately", async () => {
+    await insertSubscriptionAccount("c".repeat(32), "openai");
+    const a = await create("openai", { OPENAI_API_KEY: "key-a-value" });
+    const b = await create("openai", { OPENAI_API_KEY: "key-b-value" });
+    expect(await defaultRow("openai")).toEqual({ connection: a, key: a });
+
+    const toSubscription = await api("/model-provider-account-defaults/openai", "PUT", {
+      providerAccountId: "c".repeat(32),
+    });
+    expect(toSubscription.status).toBe(200);
+    expect(await defaultRow("openai")).toEqual({ connection: "c".repeat(32), key: a });
+
+    expect(
+      (await api("/model-provider-account-defaults/openai/api-key", "PUT", { keyId: b })).status
+    ).toBe(200);
+    // The default connection is a subscription account, so it stays.
+    expect(await defaultRow("openai")).toEqual({ connection: "c".repeat(32), key: b });
+
+    expect(
+      (await api("/model-provider-account-defaults/openai", "PUT", { providerAccountId: a })).status
+    ).toBe(200);
+    // Choosing a key as the default connection also makes it the default API key.
+    expect(await defaultRow("openai")).toEqual({ connection: a, key: a });
+
+    expect(
+      (await api("/model-provider-account-defaults/openai/api-key", "PUT", { keyId: b })).status
+    ).toBe(200);
+    // A key default connection follows the default API key.
+    expect(await defaultRow("openai")).toEqual({ connection: b, key: b });
+
+    for (const keyId of ["c".repeat(32), "9".repeat(32)]) {
+      expect(
+        (await api("/model-provider-account-defaults/openai/api-key", "PUT", { keyId })).status
+      ).toBe(404);
+    }
+    expect(
+      (
+        await api("/model-provider-account-defaults/openai", "PUT", {
+          providerAccountId: "9".repeat(32),
+        })
+      ).status
+    ).toBe(404);
   });
 
   it("requires a human principal", async () => {
-    const response = await serviceFetch("https://test.local/model-providers/deepseek/api-key", {
-      method: "PUT",
+    const response = await serviceFetch("https://test.local/model-providers/deepseek/api-keys", {
+      method: "POST",
       service: "linear-bot",
       body: JSON.stringify({ fields: { DEEPSEEK_API_KEY: SECRET } }),
     });

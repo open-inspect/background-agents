@@ -195,9 +195,9 @@ pytest tests/ -v
 Follow the full deployment guide and generate `TOKEN_ENCRYPTION_KEY` and
 `REPO_SECRETS_ENCRYPTION_KEY`. Terraform generates and persists the independent provider-account
 credential key unless an existing `provider_accounts_encryption_key` override is supplied. After
-deployment, connect subscriptions in **Settings > Model Providers**, configure defaults and
-unattended modes, and rebuild every runtime image. Legacy scoped OAuth can coexist with provider
-accounts; defaults affect only sessions created afterward.
+deployment, connect subscriptions in **Settings > Model Providers**, choose each provider's default
+connection, and rebuild every runtime image. Legacy scoped OAuth can coexist with provider accounts;
+defaults affect only sessions created afterward.
 
 For full infrastructure setup, use:
 

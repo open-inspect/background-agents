@@ -4,7 +4,7 @@ import { GlobalSecretsStore } from "../../src/db/global-secrets";
 import { RepoSecretsStore } from "../../src/db/repo-secrets";
 import { ModelProviderAccountStore } from "../../src/db/model-provider-accounts";
 import { createCloudflareEnv } from "../../src/cloudflare/platform";
-import { upsertProviderApiKey } from "../../src/db/provider-api-keys";
+import { createProviderApiKey, deleteProviderApiKey } from "../../src/db/provider-api-keys";
 import { cleanD1Tables } from "./cleanup";
 import { initNamedSession, initSession, sqlDatabase } from "./helpers";
 import { getUserEnvVars } from "./session-do-access";
@@ -15,7 +15,7 @@ const KEY = () => env.REPO_SECRETS_ENCRYPTION_KEY as string;
 async function storeProviderKeys(keys: Partial<Record<"openai" | "xai", string>>) {
   const envVars = { openai: "OPENAI_API_KEY", xai: "XAI_API_KEY" } as const;
   for (const [provider, value] of Object.entries(keys) as ["openai" | "xai", string][]) {
-    await upsertProviderApiKey(
+    await createProviderApiKey(
       sqlDatabase(env.DB),
       createCloudflareEnv(env),
       provider,
@@ -152,6 +152,67 @@ describe("getUserEnvVars session-target fold", () => {
     const { stub } = await initSessionWithProviderAuth(undefined, modes);
 
     await expect(getUserEnvVars(stub)).resolves.toEqual(expected);
+  });
+
+  describe("with several API keys per provider", () => {
+    async function twoOpenAiKeys() {
+      const db = sqlDatabase(env.DB);
+      const cfEnv = createCloudflareEnv(env);
+      const first = await createProviderApiKey(
+        db,
+        cfEnv,
+        "openai",
+        { OPENAI_API_KEY: "key-one" },
+        {
+          userId: null,
+        }
+      );
+      const second = await createProviderApiKey(
+        db,
+        cfEnv,
+        "openai",
+        { OPENAI_API_KEY: "key-two" },
+        {
+          userId: null,
+        }
+      );
+      return { db, cfEnv, first, second };
+    }
+
+    function sessionBoundTo(apiKeyAccountId?: string) {
+      return initNamedSession(`chosen-key-${crypto.randomUUID()}`, {
+        providerAuth: [
+          { provider: "anthropic", authMode: "api_key", selectionSource: "explicit" },
+          {
+            provider: "openai",
+            authMode: "api_key",
+            selectionSource: "explicit",
+            ...(apiKeyAccountId ? { apiKeyAccountId } : {}),
+          },
+          { provider: "xai", authMode: "legacy_scoped_oauth", selectionSource: "legacy_fallback" },
+        ],
+      });
+    }
+
+    it("injects only the key the session was bound to", async () => {
+      const { first, second } = await twoOpenAiKeys();
+      expect(first).not.toBe(second);
+      const { stub } = await sessionBoundTo(second);
+      await expect(getUserEnvVars(stub)).resolves.toEqual({ OPENAI_API_KEY: "key-two" });
+    });
+
+    it("injects the default API key for a binding without a key id", async () => {
+      await twoOpenAiKeys();
+      const { stub } = await sessionBoundTo();
+      await expect(getUserEnvVars(stub)).resolves.toEqual({ OPENAI_API_KEY: "key-one" });
+    });
+
+    it("injects nothing for a bound key that was deleted, never another key", async () => {
+      const { db, cfEnv, second } = await twoOpenAiKeys();
+      const { stub } = await sessionBoundTo(second);
+      await deleteProviderApiKey(db, cfEnv, "openai", second);
+      expect((await getUserEnvVars(stub)) ?? {}).toEqual({});
+    });
   });
 
   it("preserves scoped OAuth for legacy-bound sessions", async () => {

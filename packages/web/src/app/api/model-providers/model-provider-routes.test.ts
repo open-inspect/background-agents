@@ -5,8 +5,11 @@ vi.mock("@/lib/control-plane", () => ({ controlPlaneUserFetch: vi.fn() }));
 
 import { controlPlaneUserFetch } from "@/lib/control-plane";
 import { GET as listProviders } from "./route";
-import { DELETE, PATCH, PUT } from "./[provider]/api-key/route";
-import { POST as verify } from "./[provider]/api-key/verify/route";
+import { POST as create } from "./[provider]/api-keys/route";
+import { POST as verifyUnsaved } from "./[provider]/api-keys/verify/route";
+import { DELETE, PATCH } from "./[provider]/api-keys/[keyId]/route";
+import { POST as verify } from "./[provider]/api-keys/[keyId]/verify/route";
+import { PUT as setDefaultApiKey } from "../model-provider-account-defaults/[provider]/api-key/route";
 
 function request(method: string, body?: unknown) {
   return new NextRequest("http://localhost/api/model-providers/noop/api-key", {
@@ -31,20 +34,43 @@ describe("model provider BFF routes", () => {
     });
   });
 
+  const keyParams = { provider: "noop", keyId: "k".repeat(32) };
   it.each([
-    ["PUT", PUT, { fields: { A: "b" } }, "/model-providers/noop/api-key"],
-    ["PATCH", PATCH, { fields: { A: "b" } }, "/model-providers/noop/api-key"],
-    ["DELETE", DELETE, undefined, "/model-providers/noop/api-key"],
-    ["POST", verify, { fields: {} }, "/model-providers/noop/api-key/verify"],
-  ] as const)("proxies %s", async (method, handler, body, path) => {
-    await handler(request(method, body), { params: Promise.resolve({ provider: "noop" }) });
+    ["POST", create, { fields: { A: "b" } }, {}, "/model-providers/noop/api-keys"],
+    ["POST", verifyUnsaved, { fields: {} }, {}, "/model-providers/noop/api-keys/verify"],
+    [
+      "PATCH",
+      PATCH,
+      { fields: { A: "b" } },
+      keyParams,
+      `/model-providers/noop/api-keys/${keyParams.keyId}`,
+    ],
+    ["DELETE", DELETE, undefined, keyParams, `/model-providers/noop/api-keys/${keyParams.keyId}`],
+    [
+      "POST",
+      verify,
+      { fields: {} },
+      keyParams,
+      `/model-providers/noop/api-keys/${keyParams.keyId}/verify`,
+    ],
+    [
+      "PUT",
+      setDefaultApiKey,
+      { keyId: keyParams.keyId },
+      {},
+      "/model-provider-account-defaults/noop/api-key",
+    ],
+  ] as const)("proxies %s %s", async (method, handler, body, extra, path) => {
+    await handler(request(method, body), {
+      params: Promise.resolve({ provider: "noop", ...extra }),
+    } as never);
     expect(controlPlaneUserFetch).toHaveBeenCalledTimes(1);
     expect(vi.mocked(controlPlaneUserFetch).mock.calls[0][0]).toBe(path);
     expect(vi.mocked(controlPlaneUserFetch).mock.calls[0][1]).toMatchObject({ method });
   });
 
   it("rejects unknown providers before proxying", async () => {
-    const response = await PUT(request("PUT", { fields: {} }), {
+    const response = await create(request("POST", { fields: {} }), {
       params: Promise.resolve({ provider: "../secrets" }),
     });
     expect(response.status).toBe(400);

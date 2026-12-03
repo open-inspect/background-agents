@@ -8,11 +8,11 @@ import {
   formatSecretFingerprint,
   type ApiKeyFieldStatus,
   type CredentialField,
-  type ModelProviderConnectionStatus,
+  type ModelProviderApiKeyStatus,
   type ModelProviderDefinition,
 } from "@open-inspect/shared/model-providers";
 import {
-  connectProviderApiKey,
+  addProviderApiKey,
   updateProviderApiKey,
   verifyProviderApiKey,
   type ApiKeyFields,
@@ -43,18 +43,19 @@ type FormState = {
   rows: Record<string, KeyValueRow[]>;
 };
 
-type ApiKeyStatus = NonNullable<ModelProviderConnectionStatus["apiKey"]>;
+/** The stored key being edited; null when adding a new one. */
+type ApiKeyStatus = Pick<ModelProviderApiKeyStatus, "id" | "fields">;
 
 export interface ProviderApiKeyDialogProps {
   provider: ModelProviderDefinition;
-  /** The stored connection; its presence selects edit mode. */
+  /** The stored key to edit; its presence selects edit mode. */
   status: ApiKeyStatus | null;
   onClose: () => void;
   onSaved: () => void;
 }
 
 function storedField(status: ApiKeyStatus | null, name: string): ApiKeyFieldStatus | undefined {
-  return status?.configured ? status.fields?.[name] : undefined;
+  return status?.fields[name];
 }
 
 /** An optional non-secret field with a stored value; emptying it sends "" so the server clears it. */
@@ -157,7 +158,7 @@ export function ProviderApiKeyDialog({
   onSaved,
 }: ProviderApiKeyDialogProps) {
   const fields = provider.apiKey?.fields ?? [];
-  const editing = status?.configured === true;
+  const editing = status !== null;
   const idPrefix = useId();
   const [state, setState] = useState(() => initialState(fields, status));
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -218,13 +219,16 @@ export function ProviderApiKeyDialog({
     const revision = formRevisionRef.current;
     try {
       if (action === "verify") {
-        const result = await verifyProviderApiKey(provider.id, payload);
+        const result = await verifyProviderApiKey(provider.id, {
+          keyId: status?.id,
+          fields: payload,
+        });
         if (revision === formRevisionRef.current) setVerification(result);
         return;
       }
-      await (editing
-        ? updateProviderApiKey(provider.id, payload)
-        : connectProviderApiKey(provider.id, payload));
+      await (status
+        ? updateProviderApiKey(provider.id, status.id, payload)
+        : addProviderApiKey(provider.id, payload));
       toast.success(`${provider.displayName} API key ${editing ? "updated" : "connected"}`);
       onSaved();
     } catch (caught) {

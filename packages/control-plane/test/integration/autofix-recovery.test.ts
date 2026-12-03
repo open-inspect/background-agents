@@ -21,14 +21,14 @@ import {
 } from "../../src/session/sandbox-shutdown-repository";
 import type { SandboxCommand } from "../../src/session/types";
 import { createCloudflareEnv } from "../../src/cloudflare/platform";
-import { upsertProviderApiKey } from "../../src/db/provider-api-keys";
+import { createProviderApiKey } from "../../src/db/provider-api-keys";
 import { cleanD1Tables } from "./cleanup";
 import { initNamedSession, seedSandboxAuth, sqlDatabase } from "./helpers";
 import { runInSessionDO, type SessionDOInternals } from "./session-do-access";
 
 beforeEach(async () => {
   await cleanD1Tables();
-  await upsertProviderApiKey(
+  await createProviderApiKey(
     sqlDatabase(env.DB),
     createCloudflareEnv(env),
     "anthropic",

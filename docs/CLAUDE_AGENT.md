@@ -67,9 +67,9 @@ model does not repair a repository's explicit Claude Agent selection. Alternativ
 level to OpenCode, or remove the repository harness override to inherit the global settings.
 
 Linear sessions are unattended, so on Claude Agent they use the provider's **Default** connection:
-with a Claude account as the default, Linear usage draws on the connected subscription; with the API
-key as the default it uses `ANTHROPIC_API_KEY`. Changing the default affects only new sessions;
-follow-ups on an existing issue session keep the harness it was created with.
+with a Claude account as the default, Linear usage draws on the connected subscription; with an API
+key as the default it uses that key. Changing the default affects only new sessions; follow-ups on
+an existing issue session keep the harness it was created with.
 
 ### Slack sessions
 
@@ -112,10 +112,10 @@ even if an administrator has since disabled that model. The thread's harness was
 model, so the follow-up always runs.
 
 Slack sessions are unattended, so on Claude Agent they use the provider's **Default** connection.
-With a Claude account as the default, Slack usage draws on the connected subscription; with the API
-key as the default, it uses `ANTHROPIC_API_KEY`. This also applies when a user picks Claude Agent in
-App Home while the workspace harness is OpenCode, so make the API key the default to keep all Slack
-sessions on the key.
+With a Claude account as the default, Slack usage draws on the connected subscription; with an API
+key as the default, it uses that key. This also applies when a user picks Claude Agent in App Home
+while the workspace harness is OpenCode, so make an API key the default to keep all Slack sessions
+on a key.
 
 If the bot cannot read the Slack settings, it treats the workspace harness as OpenCode; a user's App
 Home harness choice still applies. An Anthropic model on OpenCode needs `ANTHROPIC_API_KEY`, so a
@@ -167,11 +167,10 @@ at Anthropic (see the runbook below).
 
 ### Step 2: Configure defaults
 
-Choose **Make default** on the Anthropic account in **Settings > Model Providers** if unattended
-Claude Agent sessions should use the subscription. To keep automations on the API key instead,
-choose **Make default** on the Anthropic API-key row: the Claude account stays the default for
-interactive sessions that follow provider policy, while unattended sessions use the key. You can
-also select the Claude account explicitly when creating an interactive session.
+Choose **Make default** on the Anthropic account in **Settings > Model Providers** if Claude Agent
+sessions should use the subscription by default. To keep sessions on an API key instead, choose
+**Make default** on an Anthropic API key. The default applies to interactive and unattended sessions
+alike; select a specific account or key when creating a session or automation to override it.
 
 ### Step 3: Create a Claude Agent session
 

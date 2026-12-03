@@ -18,7 +18,7 @@ const update = vi.fn();
 const verify = vi.fn();
 
 vi.mock("@/hooks/use-model-providers", () => ({
-  connectProviderApiKey: (...args: unknown[]) => connect(...args),
+  addProviderApiKey: (...args: unknown[]) => connect(...args),
   updateProviderApiKey: (...args: unknown[]) => update(...args),
   verifyProviderApiKey: (...args: unknown[]) => verify(...args),
 }));
@@ -28,8 +28,9 @@ const noop = getModelProvider("noop") as ModelProviderDefinition;
 const onClose = vi.fn();
 const onSaved = vi.fn();
 
+const KEY_ID = "k".repeat(32);
 const configured = {
-  configured: true,
+  id: KEY_ID,
   fields: {
     NOOP_API_KEY: { kind: "secret" as const, set: true, last4: "1234" },
     project: { kind: "value" as const, value: "my-project" },
@@ -113,7 +114,7 @@ describe("ProviderApiKeyDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(update).toHaveBeenCalledWith("noop", {
+    expect(update).toHaveBeenCalledWith("noop", KEY_ID, {
       project: "p2",
       region: "mars",
       labels: { team: "core" },
@@ -127,8 +128,8 @@ describe("ProviderApiKeyDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(update).toHaveBeenCalled());
-    expect(update.mock.calls[0][1]).toMatchObject({ project: "" });
-    expect(update.mock.calls[0][1]).not.toHaveProperty("NOOP_API_KEY");
+    expect(update.mock.calls[0][2]).toMatchObject({ project: "" });
+    expect(update.mock.calls[0][2]).not.toHaveProperty("NOOP_API_KEY");
   });
 
   it("sends a typed secret in edit mode", async () => {
@@ -137,7 +138,7 @@ describe("ProviderApiKeyDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(update).toHaveBeenCalled());
-    expect(update.mock.calls[0][1]).toMatchObject({ NOOP_API_KEY: "rotated" });
+    expect(update.mock.calls[0][2]).toMatchObject({ NOOP_API_KEY: "rotated" });
   });
 
   it("adds and removes key/value rows and clears a stored list with an empty string", async () => {
@@ -152,7 +153,7 @@ describe("ProviderApiKeyDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(update).toHaveBeenCalled());
-    expect(update.mock.calls[0][1]).toMatchObject({ labels: "" });
+    expect(update.mock.calls[0][2]).toMatchObject({ labels: "" });
   });
 
   it("shows a validation error for an invalid key and a duplicate key", async () => {
@@ -182,6 +183,13 @@ describe("ProviderApiKeyDialog", () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
+  it("verifies a stored key by id with the edited fields", async () => {
+    renderDialog(configured);
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await waitFor(() => expect(verify).toHaveBeenCalled());
+    expect(verify).toHaveBeenCalledWith("noop", { keyId: KEY_ID, fields: expect.any(Object) });
+  });
+
   it("shows the server error and keeps the dialog open", async () => {
     connect.mockRejectedValue(new Error("Key rejected by provider"));
     renderDialog();
@@ -201,7 +209,10 @@ describe("ProviderApiKeyDialog", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Verification failed: bad credentials"
     );
-    expect(verify).toHaveBeenCalledWith("noop", { NOOP_API_KEY: "sk", region: "local" });
+    expect(verify).toHaveBeenCalledWith("noop", {
+      keyId: undefined,
+      fields: { NOOP_API_KEY: "sk", region: "local" },
+    });
     expect(connect).not.toHaveBeenCalled();
 
     verify.mockResolvedValue({ ok: true });

@@ -763,9 +763,18 @@ target's** secrets; later layers win collisions:
 
 OpenAI and xAI subscription credentials are installation-wide provider accounts. Account rows store
 display, status, and optional external identity separately from credentials encrypted with
-`PROVIDER_ACCOUNTS_ENCRYPTION_KEY`. Each provider has an optional default account and an unattended
-mode that chooses the default account or API-key mode for Slack, GitHub, Linear, and unpinned
-automation runs.
+`PROVIDER_ACCOUNTS_ENCRYPTION_KEY`. A provider API key is also a `model_provider_accounts` row
+(`auth_kind = 'api_key'`), and a provider can hold any number of them. Each provider has an optional
+default connection (a subscription account or an API key) used by interactive and unattended
+sessions alike, plus a default API key used whenever a session needs a key
+(`model_provider_account_defaults.default_api_key_account_id`). A session records the API key it was
+bound to (`session_model_provider_auth.api_key_account_id`), and the sandbox receives only that key.
+Resolution order: explicit selection, the default connection when the harness can use it (a key is
+always usable), the default API key, then the legacy scoped-OAuth fallbacks. The routes are
+`POST /model-providers/:provider/api-keys`, `PATCH`/`DELETE .../api-keys/:keyId`,
+`POST .../api-keys/verify` and `.../api-keys/:keyId/verify`,
+`PUT /model-provider-account-defaults/:provider` (default connection) and
+`PUT /model-provider-account-defaults/:provider/api-key` (default API key).
 
 The web groups OpenAI and xAI accounts from shared static provider IDs and display metadata; there
 is no provider-catalog endpoint. The control-plane adapter registry remains authoritative when an

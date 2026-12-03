@@ -6,6 +6,7 @@ import {
   formatSecretFingerprint,
   getModelProvider,
   isProviderConnected,
+  type ModelProviderApiKeyStatus,
   type ModelProviderConnectionStatus,
   type ModelProviderId,
 } from "@open-inspect/shared/model-providers";
@@ -23,6 +24,7 @@ import {
   renameProviderAccount,
   runProviderAccountAction,
   setProviderAccountDefault,
+  setProviderDefaultApiKey,
   useLegacyProviderCredentials,
   useProviderAccounts,
   type LegacyProviderKeyLocation,
@@ -338,8 +340,15 @@ export function ProviderAccountsSettings() {
     refresh: refreshStatuses,
   } = useModelProviders();
   const legacyCredentials = useLegacyProviderCredentials();
-  const [apiKeyDialog, setApiKeyDialog] = useState<ModelProviderId | null>(null);
-  const [removeApiKey, setRemoveApiKey] = useState<ModelProviderId | null>(null);
+  // `keyId` selects edit mode; without it the dialog adds a key.
+  const [apiKeyDialog, setApiKeyDialog] = useState<{
+    provider: ModelProviderId;
+    keyId?: string;
+  } | null>(null);
+  const [removeApiKey, setRemoveApiKey] = useState<{
+    provider: ModelProviderId;
+    key: ModelProviderApiKeyStatus;
+  } | null>(null);
   const [connection, setConnection] = useState<Connection | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [saving, setSaving] = useState(false);
@@ -383,8 +392,6 @@ export function ProviderAccountsSettings() {
   function renderAccount(account: ModelProviderAccount) {
     const providerDefault = defaults.find((item) => item.provider === account.provider);
     const isDefault = providerDefault?.providerAccountId === account.id;
-    const isDefaultForAutomation =
-      isDefault && providerDefault.unattendedMode === "provider_account";
     const externalAccountId = account.externalAccountId;
     const manageUrl = getModelProvider(account.provider)?.subscription?.manageUrl;
     return (
@@ -424,7 +431,7 @@ export function ProviderAccountsSettings() {
                 >
                   {accountStatusLabel(account.status)}
                 </span>
-                {isDefaultForAutomation && (
+                {isDefault && (
                   <span className="rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">
                     Default
                   </span>
@@ -503,17 +510,12 @@ export function ProviderAccountsSettings() {
                       Verify
                     </DropdownMenuItem>
                   )}
-                  {account.status === "active" && !isDefaultForAutomation && (
+                  {account.status === "active" && !isDefault && (
                     <DropdownMenuItem
                       disabled={saving}
                       onSelect={() =>
                         void run(
-                          () =>
-                            setProviderAccountDefault(
-                              account.provider,
-                              account.id,
-                              "provider_account"
-                            ),
+                          () => setProviderAccountDefault(account.provider, account.id),
                           "Default updated"
                         )
                       }
@@ -571,14 +573,14 @@ export function ProviderAccountsSettings() {
     );
   }
 
-  async function verifyStoredApiKey(id: ModelProviderId, name: string) {
+  async function verifyStoredApiKey(id: ModelProviderId, keyId: string, label: string) {
     if (operationInFlightRef.current) return;
     operationInFlightRef.current = true;
     setSaving(true);
     try {
-      const result = await verifyProviderApiKey(id);
-      if (result.ok) toast.success(`${name} API key verified`);
-      else toast.error(`${name} API key verification failed: ${result.error}`);
+      const result = await verifyProviderApiKey(id, { keyId });
+      if (result.ok) toast.success(`${label} verified`);
+      else toast.error(`${label} verification failed: ${result.error}`);
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : "Verification request failed");
     } finally {
@@ -587,108 +589,133 @@ export function ProviderAccountsSettings() {
     }
   }
 
-  /** The configured API key as a connection row; null when none is configured. */
-  function renderApiKeyRow(status: ModelProviderConnectionStatus, name: string) {
+  /** Each stored API key as its own connection row, oldest first; empty when none is stored. */
+  function renderApiKeyRows(status: ModelProviderConnectionStatus, name: string) {
     const providerDefault = defaults.find((item) => item.provider === status.id);
-    // Without a default account the API key is implicitly the default.
-    const isDefault = !providerDefault || providerDefault.unattendedMode === "api_key";
-    const apiKey = status.apiKey;
     const definition = getModelProvider(status.id);
-    if (!apiKey?.configured || !definition?.apiKey) return null;
-    const fingerprint = definition.apiKey.fields
-      .map((field) => formatSecretFingerprint(apiKey.fields?.[field.name]))
-      .find(Boolean);
-    const keyName = apiKey.displayName || "API key";
-    return (
-      <div key="api-key" className="flex flex-wrap items-center justify-between gap-3 p-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center">
-            <KeyIcon className="size-6 text-primary" />
-          </div>
-          <div className="min-w-0">
-            <div
-              className="flex flex-wrap items-center gap-x-2 gap-y-1"
-              data-testid={`api-key-status-${status.id}`}
-            >
-              <InlineAccountName
-                name={keyName}
-                canManage={canManage}
-                saving={saving}
-                onRename={(displayName) =>
-                  void run(() => renameProviderApiKey(status.id, displayName), "API key renamed")
-                }
-              />
-              {fingerprint && <span className="text-muted-foreground">{` · ${fingerprint}`}</span>}
+    const keys = status.apiKey?.keys ?? [];
+    if (!definition?.apiKey) return [];
+    const apiKeyFields = definition.apiKey.fields;
+    const defaultIsKey = keys.some((key) => key.id === providerDefault?.providerAccountId);
+    return keys.map((key) => {
+      const isDefault = providerDefault?.providerAccountId === key.id;
+      // The default API key matters apart from the default connection only with a choice of keys
+      // or a subscription default.
+      const showDefaultKeyMarker = key.isDefault && (keys.length >= 2 || !defaultIsKey);
+      const fingerprint = apiKeyFields
+        .map((field) => formatSecretFingerprint(key.fields[field.name]))
+        .find(Boolean);
+      // Accessible names stay short with one key; with several, the key name tells them apart.
+      const label = keys.length === 1 ? `${name} API key` : `${name} API key "${key.displayName}"`;
+      return (
+        <div key={key.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center">
+              <KeyIcon className="size-6 text-primary" />
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              <span className="rounded bg-success-muted px-1.5 py-0.5 text-xs text-success">
-                Ready
-              </span>
-              {isDefault && (
-                <span className="rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">
-                  Default
+            <div className="min-w-0">
+              <div
+                className="flex flex-wrap items-center gap-x-2 gap-y-1"
+                data-testid={`api-key-status-${status.id}-${key.id}`}
+              >
+                <InlineAccountName
+                  name={key.displayName}
+                  canManage={canManage}
+                  saving={saving}
+                  onRename={(displayName) =>
+                    void run(
+                      () => renameProviderApiKey(status.id, key.id, displayName),
+                      "API key renamed"
+                    )
+                  }
+                />
+                {fingerprint && (
+                  <span className="text-muted-foreground">{` · ${fingerprint}`}</span>
+                )}
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                <span className="rounded bg-success-muted px-1.5 py-0.5 text-xs text-success">
+                  Ready
                 </span>
-              )}
-              {definition.apiKey.consoleUrl && (
-                <ExternalLink href={definition.apiKey.consoleUrl}>API keys</ExternalLink>
-              )}
+                {isDefault && (
+                  <span className="rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">
+                    Default
+                  </span>
+                )}
+                {showDefaultKeyMarker && (
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                    Default API key
+                  </span>
+                )}
+                {definition.apiKey?.consoleUrl && keys[0]?.id === key.id && (
+                  <ExternalLink href={definition.apiKey.consoleUrl}>API keys</ExternalLink>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-        {canManage && (
-          <div className="flex items-center gap-1.5">
-            {!isDefault && providerDefault && (
+          {canManage && (
+            <div className="flex items-center gap-1.5">
+              {!isDefault && (
+                <Button
+                  size="xs"
+                  variant="subtle"
+                  disabled={saving}
+                  aria-label={`Make ${label} default`}
+                  onClick={() =>
+                    void run(() => setProviderAccountDefault(status.id, key.id), "Default updated")
+                  }
+                >
+                  Make default
+                </Button>
+              )}
+              {!key.isDefault && !defaultIsKey && (
+                <Button
+                  size="xs"
+                  variant="subtle"
+                  disabled={saving}
+                  aria-label={`Make ${label} the default API key`}
+                  onClick={() =>
+                    void run(
+                      () => setProviderDefaultApiKey(status.id, key.id),
+                      "Default API key updated"
+                    )
+                  }
+                >
+                  Make default API key
+                </Button>
+              )}
               <Button
                 size="xs"
                 variant="subtle"
                 disabled={saving}
-                aria-label={`Make ${name} API key default`}
-                onClick={() =>
-                  void run(
-                    () =>
-                      setProviderAccountDefault(
-                        status.id as SubscriptionProviderId,
-                        providerDefault.providerAccountId,
-                        "api_key"
-                      ),
-                    "Default updated"
-                  )
-                }
+                aria-label={`Edit ${label}`}
+                onClick={() => setApiKeyDialog({ provider: status.id, keyId: key.id })}
               >
-                Make default
+                Edit
               </Button>
-            )}
-            <Button
-              size="xs"
-              variant="subtle"
-              disabled={saving}
-              aria-label={`Edit ${name} API key`}
-              onClick={() => setApiKeyDialog(status.id)}
-            >
-              Edit
-            </Button>
-            <Button
-              size="xs"
-              variant="subtle"
-              disabled={saving}
-              aria-label={`Verify ${name} API key`}
-              onClick={() => void verifyStoredApiKey(status.id, name)}
-            >
-              Verify
-            </Button>
-            <Button
-              size="xs"
-              variant="destructive"
-              disabled={saving}
-              aria-label={`Remove ${name} API key`}
-              onClick={() => setRemoveApiKey(status.id)}
-            >
-              Remove
-            </Button>
-          </div>
-        )}
-      </div>
-    );
+              <Button
+                size="xs"
+                variant="subtle"
+                disabled={saving}
+                aria-label={`Verify ${label}`}
+                onClick={() => void verifyStoredApiKey(status.id, key.id, label)}
+              >
+                Verify
+              </Button>
+              <Button
+                size="xs"
+                variant="destructive"
+                disabled={saving}
+                aria-label={`Remove ${label}`}
+                onClick={() => setRemoveApiKey({ provider: status.id, key })}
+              >
+                Remove
+              </Button>
+            </div>
+          )}
+        </div>
+      );
+    });
   }
 
   function renderProviderCard(status: ModelProviderConnectionStatus) {
@@ -722,9 +749,9 @@ export function ProviderAccountsSettings() {
       ? SUBSCRIPTION_PROVIDER_DISPLAY_METADATA[subscriptionProvider.provider].subscriptionName
       : "";
     const consoleUrl = getModelProvider(status.id)?.apiKey?.consoleUrl;
-    const apiKeyRow = renderApiKeyRow(status, name);
-    const canConnectApiKey = !!getModelProvider(status.id)?.apiKey && !status.apiKey?.configured;
-    const hasConnections = providerAccounts.length > 0 || apiKeyRow !== null;
+    const apiKeyRows = renderApiKeyRows(status, name);
+    const canConnectApiKey = !!getModelProvider(status.id)?.apiKey;
+    const hasConnections = providerAccounts.length > 0 || apiKeyRows.length > 0;
     const showActions = canManage && (subscriptionProvider || canConnectApiKey);
     return (
       <section
@@ -752,9 +779,9 @@ export function ProviderAccountsSettings() {
         {hasConnections && (
           <div className="divide-y divide-border-muted">
             {providerAccounts.map((account) => renderAccount(account))}
-            {apiKeyRow}
+            {apiKeyRows}
             <p className="px-4 py-2 text-xs text-muted-foreground">
-              The default connection is used by automations and integrations.
+              The default connection is used by new sessions, automations and integrations.
             </p>
           </div>
         )}
@@ -784,14 +811,14 @@ export function ProviderAccountsSettings() {
                 variant="subtle"
                 disabled={saving}
                 aria-label={`Add ${name} API key`}
-                onClick={() => setApiKeyDialog(status.id)}
+                onClick={() => setApiKeyDialog({ provider: status.id })}
               >
                 <PlusIcon className="size-4" />
                 <KeyIcon className="size-4" />
                 Add {name} API key
               </Button>
             )}
-            {canConnectApiKey && consoleUrl && (
+            {canConnectApiKey && consoleUrl && apiKeyRows.length === 0 && (
               <ExternalLink href={consoleUrl}>API keys</ExternalLink>
             )}
           </div>
@@ -806,8 +833,13 @@ export function ProviderAccountsSettings() {
   if (error || statusesError) {
     return <ErrorBanner role="alert">Failed to load model providers.</ErrorBanner>;
   }
-  const apiKeyDialogProvider = apiKeyDialog ? getModelProvider(apiKeyDialog) : undefined;
-  const apiKeyDialogStatus = statuses.find((status) => status.id === apiKeyDialog)?.apiKey ?? null;
+  const apiKeyDialogProvider = apiKeyDialog ? getModelProvider(apiKeyDialog.provider) : undefined;
+  const apiKeyDialogKey =
+    apiKeyDialog?.keyId === undefined
+      ? null
+      : (statuses
+          .find((status) => status.id === apiKeyDialog.provider)
+          ?.apiKey?.keys?.find((key) => key.id === apiKeyDialog.keyId) ?? null);
 
   return (
     <div className="space-y-6">
@@ -961,18 +993,21 @@ export function ProviderAccountsSettings() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {canManage && apiKeyDialog && apiKeyDialogProvider && (
-        <ProviderApiKeyDialog
-          key={apiKeyDialog}
-          provider={apiKeyDialogProvider}
-          status={apiKeyDialogStatus}
-          onClose={() => setApiKeyDialog(null)}
-          onSaved={() => {
-            setApiKeyDialog(null);
-            void refreshStatuses();
-          }}
-        />
-      )}
+      {canManage &&
+        apiKeyDialog &&
+        apiKeyDialogProvider &&
+        (apiKeyDialog.keyId === undefined || apiKeyDialogKey) && (
+          <ProviderApiKeyDialog
+            key={`${apiKeyDialog.provider}:${apiKeyDialog.keyId ?? "new"}`}
+            provider={apiKeyDialogProvider}
+            status={apiKeyDialogKey}
+            onClose={() => setApiKeyDialog(null)}
+            onSaved={() => {
+              setApiKeyDialog(null);
+              void refreshStatuses();
+            }}
+          />
+        )}
 
       <AlertDialog
         open={canManage && removeApiKey !== null}
@@ -981,11 +1016,13 @@ export function ProviderAccountsSettings() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Remove the {removeApiKey ? getModelProvider(removeApiKey)?.displayName : ""} API key?
+              Remove {removeApiKey ? `"${removeApiKey.key.displayName}"` : "this API key"}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              New sessions can no longer use this provider through its API key. Running sessions may
-              retain issued access until they end.
+              New sessions can no longer use this{" "}
+              {removeApiKey ? getModelProvider(removeApiKey.provider)?.displayName : ""} API key. If
+              it is the default, the oldest remaining key takes over. Running sessions may retain
+              issued access until they end.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -997,7 +1034,7 @@ export function ProviderAccountsSettings() {
                 const target = removeApiKey;
                 if (target)
                   void run(async () => {
-                    await removeProviderApiKey(target);
+                    await removeProviderApiKey(target.provider, target.key.id);
                     setRemoveApiKey(null);
                   }, "API key removed");
               }}

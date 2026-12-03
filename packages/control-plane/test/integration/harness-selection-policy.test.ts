@@ -7,7 +7,7 @@ import {
 } from "../../src/harness-admission";
 import { AutomationStore, type AutomationRow } from "../../src/db/automation-store";
 import { createCloudflareEnv } from "../../src/cloudflare/platform";
-import { upsertProviderApiKey } from "../../src/db/provider-api-keys";
+import { createProviderApiKey } from "../../src/db/provider-api-keys";
 import { cleanD1Tables } from "./cleanup";
 import { resolveSessionProviderAuth } from "../../src/session/provider-account-resolution";
 import {
@@ -185,7 +185,7 @@ describe("harness policy with real D1 and Durable Object storage", () => {
 
   describe("prompts", () => {
     async function codexSession(name: string) {
-      await upsertProviderApiKey(
+      await createProviderApiKey(
         sqlDatabase(env.DB),
         createCloudflareEnv(env),
         "openai",

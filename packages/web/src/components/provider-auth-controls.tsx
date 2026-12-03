@@ -16,6 +16,7 @@ import {
 import {
   formatSecretFingerprint,
   getModelProvider,
+  type ModelProviderApiKeyStatus,
   type ModelProviderConnectionStatus,
 } from "@open-inspect/shared/model-providers";
 import { Label } from "@/components/ui/label";
@@ -42,27 +43,24 @@ import {
 
 const POLICY = "policy"; // Only when the default connection cannot be identified.
 const DEFAULT_MARKER = "Default";
-const API_KEY = "api_key";
+const API_KEY = "api_key"; // The default API key, when the stored keys are not listed.
 const ACCOUNT_PREFIX = "account:";
+const KEY_PREFIX = "key:";
 const DEFAULT_API_KEY_NAME = "API key";
-const DEFAULT_UNATTENDED = false;
 const DEFAULT_VARIANT = "select";
 const DEFAULT_DISABLED = false;
 
-/**
- * How the provider's API key connection is named: its display name (or "API key") plus its
- * fingerprint. `undefined` status means the status is not known (yet), which reads as connected.
- */
-export function apiKeyOptionLabel(
+type ApiKeyStatus = NonNullable<ModelProviderConnectionStatus["apiKey"]>;
+
+/** How one stored API key is named: its display name plus its fingerprint, when it has one. */
+export function apiKeyLabel(
   provider: SubscriptionProviderId,
-  status: ModelProviderConnectionStatus["apiKey"] | undefined
+  key: Pick<ModelProviderApiKeyStatus, "displayName" | "fields">
 ): string {
-  if (status === undefined) return DEFAULT_API_KEY_NAME;
-  if (!status?.configured) return `${DEFAULT_API_KEY_NAME} (not connected)`;
   const fingerprint = getModelProvider(provider)
-    ?.apiKey?.fields.map((field) => formatSecretFingerprint(status.fields?.[field.name]))
+    ?.apiKey?.fields.map((field) => formatSecretFingerprint(key.fields[field.name]))
     .find(Boolean);
-  const name = status.displayName || DEFAULT_API_KEY_NAME;
+  const name = key.displayName || DEFAULT_API_KEY_NAME;
   return fingerprint ? `${name} (${fingerprint})` : name;
 }
 
@@ -72,7 +70,6 @@ export function ProviderAuthControls({
   defaultValue,
   value,
   onChange,
-  unattended = DEFAULT_UNATTENDED,
   variant = DEFAULT_VARIANT,
   disabled = DEFAULT_DISABLED,
   harness,
@@ -84,14 +81,12 @@ export function ProviderAuthControls({
   /** An explicit selection; undefined follows the provider's default connection. */
   value?: ProviderAuthSelection;
   onChange: (value: ProviderAuthSelection | undefined) => void;
-  /** The selection is for unattended runs, which may default to the API key. */
-  unattended?: boolean;
   variant?: "select" | "menu";
   disabled?: boolean;
   /** Harness the selection is for; a harness that cannot select an account for this provider lists them disabled. */
   harness?: HarnessId;
   /** The provider's API key status from GET /model-providers; omit while it is unknown. */
-  apiKey?: ModelProviderConnectionStatus["apiKey"];
+  apiKey?: ApiKeyStatus | null;
 }) {
   const accountsSelectable =
     harness === undefined || harnessSupportsProviderAuth(harness, provider, "provider_account");
@@ -108,26 +103,45 @@ export function ProviderAuthControls({
     accountsSelectable
       ? account.displayName
       : `${account.displayName} (${needsLabel ? `needs ${needsLabel}` : "not supported"})`;
-  const apiKeyLabel = apiKeyOptionLabel(provider, apiKey);
   const apiKeyUnavailable = apiKey !== undefined && !apiKey?.configured;
+  // Each stored key is one option. Without a key list (status unknown, or a caller that may not
+  // read keys) a single option stands for the default API key.
+  const keys = apiKey?.keys ?? [];
+  const keysListed = keys.length > 0;
+  const keyOptionValue = (key: { id: string }) => `${KEY_PREFIX}${key.id}`;
+  const defaultKey = keys.find((key) => key.isDefault) ?? keys[0];
+  const defaultKeyOption = defaultKey ? keyOptionValue(defaultKey) : API_KEY;
 
-  // The connection used when nothing is pinned: the default account, else the API key.
-  const defaultIsApiKey =
-    !accountsSelectable ||
-    !defaultValue ||
-    (unattended && defaultValue.unattendedMode === "api_key");
-  const defaultAccount = defaultIsApiKey
-    ? undefined
-    : connected.find((account) => account.id === defaultValue?.providerAccountId);
-  const defaultOption = defaultIsApiKey
-    ? API_KEY
+  // The connection used when nothing is pinned: the default connection when this harness can use
+  // it (a key always can), else the default API key.
+  const defaultKeyOfConnection = keys.find((key) => key.id === defaultValue?.providerAccountId);
+  const defaultAccount =
+    accountsSelectable && !defaultKeyOfConnection
+      ? connected.find((account) => account.id === defaultValue?.providerAccountId)
+      : undefined;
+  const defaultOption = defaultKeyOfConnection
+    ? keyOptionValue(defaultKeyOfConnection)
     : defaultAccount
       ? accountOptionValue(defaultAccount)
-      : undefined;
+      : defaultValue && accountsSelectable
+        ? undefined // the default account is not usable: unidentified
+        : defaultKeyOption;
 
+  const explicitKey =
+    value?.mode === "api_key" && value.accountId
+      ? keys.find((key) => key.id === value.accountId)
+      : undefined;
+  const missingKeyId =
+    value?.mode === "api_key" && value.accountId && keysListed && !explicitKey
+      ? value.accountId
+      : undefined;
   const explicitOption = value
     ? value.mode === "api_key"
-      ? API_KEY
+      ? explicitKey
+        ? keyOptionValue(explicitKey)
+        : missingKeyId
+          ? `${KEY_PREFIX}${missingKeyId}`
+          : defaultKeyOption
       : `${ACCOUNT_PREFIX}${value.accountId}`
     : undefined;
   const selected = explicitOption ?? defaultOption ?? POLICY;
@@ -140,7 +154,16 @@ export function ProviderAuthControls({
     option === defaultOption ? `${label} · ${DEFAULT_MARKER}` : label;
   const optionLabel = (option: string): string => {
     if (option === POLICY) return `Unavailable account · ${DEFAULT_MARKER}`;
-    if (option === API_KEY) return withDefault(option, apiKeyLabel);
+    if (option === API_KEY) {
+      return withDefault(
+        option,
+        apiKeyUnavailable ? `${DEFAULT_API_KEY_NAME} (not connected)` : DEFAULT_API_KEY_NAME
+      );
+    }
+    if (option.startsWith(KEY_PREFIX)) {
+      const key = keys.find((item) => keyOptionValue(item) === option);
+      return withDefault(option, key ? apiKeyLabel(provider, key) : "Unavailable API key");
+    }
     const account = connected.find((item) => accountOptionValue(item) === option);
     return withDefault(option, account ? accountLabel(account) : "Unavailable account");
   };
@@ -155,10 +178,21 @@ export function ProviderAuthControls({
     // Choosing the default connection follows the default instead of pinning it.
     if (next === POLICY || next === defaultOption) onChange(undefined);
     else if (next === API_KEY) onChange({ mode: "api_key" });
-    else onChange({ mode: "provider_account", accountId: next.slice(ACCOUNT_PREFIX.length) });
+    else if (next.startsWith(KEY_PREFIX)) {
+      onChange({ mode: "api_key", accountId: next.slice(KEY_PREFIX.length) });
+    } else onChange({ mode: "provider_account", accountId: next.slice(ACCOUNT_PREFIX.length) });
   };
   const options: { value: string; label: string; title?: string; disabled: boolean }[] = [
     ...(selected === POLICY ? [{ value: POLICY, label: optionLabel(POLICY), disabled: true }] : []),
+    ...(missingKeyId
+      ? [
+          {
+            value: `${KEY_PREFIX}${missingKeyId}`,
+            label: "Unavailable API key",
+            disabled: true,
+          },
+        ]
+      : []),
     ...(missingAccountId
       ? [
           {
@@ -174,7 +208,13 @@ export function ProviderAuthControls({
       title: account.externalAccountId ?? undefined,
       disabled: !accountsSelectable,
     })),
-    { value: API_KEY, label: optionLabel(API_KEY), disabled: apiKeyUnavailable },
+    ...(keysListed
+      ? keys.map((key) => ({
+          value: keyOptionValue(key),
+          label: optionLabel(keyOptionValue(key)),
+          disabled: false,
+        }))
+      : [{ value: API_KEY, label: optionLabel(API_KEY), disabled: apiKeyUnavailable }]),
   ];
 
   if (variant === "menu") {

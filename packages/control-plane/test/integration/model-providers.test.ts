@@ -2,14 +2,14 @@ import { SELF, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_ENABLED_MODELS } from "@open-inspect/shared/models";
 import { MODEL_PROVIDERS } from "@open-inspect/shared/model-providers";
-import { upsertProviderApiKey } from "../../src/db/provider-api-keys";
+import { createProviderApiKey } from "../../src/db/provider-api-keys";
 import { cleanD1Tables } from "./cleanup";
 import { serviceFetch, sqlDatabase } from "./helpers";
 
 interface ProviderStatus {
   id: string;
   subscription: { connected: boolean; accounts: number } | null;
-  apiKey: { configured: boolean; fields?: Record<string, unknown> } | null;
+  apiKey: { configured: boolean; keys?: Array<Record<string, unknown>> } | null;
 }
 
 async function insertAccount(id: string, provider: string, status: string, archivedAt?: number) {
@@ -69,7 +69,7 @@ describe("GET /model-providers", () => {
   });
 
   it("detects stored provider API keys without returning secret values", async () => {
-    await upsertProviderApiKey(
+    await createProviderApiKey(
       sqlDatabase(env.DB),
       env,
       "deepseek",
@@ -82,14 +82,20 @@ describe("GET /model-providers", () => {
     const list = (JSON.parse(text) as { providers: ProviderStatus[] }).providers;
     expect(list.find((p) => p.id === "deepseek")?.apiKey).toEqual({
       configured: true,
-      displayName: "API key",
-      fields: { DEEPSEEK_API_KEY: { kind: "secret", set: true, last4: "alue" } },
+      keys: [
+        {
+          id: expect.any(String),
+          displayName: "API key",
+          isDefault: true,
+          fields: { DEEPSEEK_API_KEY: { kind: "secret", set: true, last4: "alue" } },
+        },
+      ],
     });
     expect(list.find((p) => p.id === "openai")?.apiKey).toEqual({ configured: false });
   });
 
-  it("omits key field details for callers without provider_accounts.read", async () => {
-    await upsertProviderApiKey(
+  it("omits the key list for callers without provider_accounts.read", async () => {
+    await createProviderApiKey(
       sqlDatabase(env.DB),
       env,
       "deepseek",
@@ -125,7 +131,7 @@ describe("GET /model-preferences connectedProviders", () => {
 
   it("lists providers connected by subscription or API key", async () => {
     await insertAccount("a1", "openai", "active");
-    await upsertProviderApiKey(
+    await createProviderApiKey(
       sqlDatabase(env.DB),
       env,
       "deepseek",

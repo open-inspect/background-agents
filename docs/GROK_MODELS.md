@@ -38,10 +38,8 @@ to every admitted user in the deployment.
 
 In **Settings > Model Providers**, choose **Make default** on the SuperGrok account. Interactive
 sessions that follow provider policy, and Slack, GitHub, Linear, and unpinned automation runs, then
-use SuperGrok. To keep unattended launches on the metered API-key path, choose **Make default** on
-the xAI API-key row instead: the account stays the default for interactive sessions, while
-unattended launches use the API key. The API-key row needs an existing default account to switch
-away from.
+use SuperGrok. To default to the metered API-key path, choose **Make default** on an xAI API-key row
+instead. The default applies to interactive and unattended sessions alike.
 
 Defaults affect newly created sessions only. Existing sessions keep their pinned provider-account,
 API-key, or `legacy_scoped_oauth` mode. When a new session has no explicit selection or xAI default,
@@ -117,8 +115,8 @@ The xAI group is opt-in and is not part of the default enabled model set.
 
 ### Session uses API-key mode unexpectedly
 
-Inspect the session or automation authentication selector and verify the xAI default and unattended
-mode. Without a default or explicit choice, new sessions preserve legacy scoped behavior.
+Inspect the session or automation authentication selector and verify the xAI default connection and
+default API key. Without a default or explicit choice, new sessions preserve legacy scoped behavior.
 
 ### `xAI token refresh failed: unauthorized` or `invalid_grant`
 
