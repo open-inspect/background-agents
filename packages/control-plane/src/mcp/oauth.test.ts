@@ -171,3 +171,79 @@ describe("McpOAuthService protected resource discovery", () => {
     await expect(service.client(server, REDIRECT)).rejects.toMatchObject({ code: "mcp_denied" });
   });
 });
+
+describe("McpOAuthService.start upstream failures", () => {
+  function startWith(failing: { paths: string[]; status: number }) {
+    const store = {
+      getClient: async () => null,
+      saveClient: async () => {},
+    } as unknown as McpConnectionStore;
+    const fetcher = async (request: Request) => {
+      const url = new URL(request.url);
+      if (failing.paths.includes(url.pathname))
+        return new Response("nope", { status: failing.status });
+      if (url.pathname.startsWith(ROOT_PATH)) {
+        return Response.json({ resource: RESOURCE, authorization_servers: [ORIGIN] });
+      }
+      if (url.pathname === "/.well-known/oauth-authorization-server") {
+        return Response.json({
+          issuer: ORIGIN,
+          authorization_endpoint: `${ORIGIN}/authorize`,
+          token_endpoint: `${ORIGIN}/token`,
+          registration_endpoint: `${ORIGIN}/register?key=secret-value`,
+          code_challenge_methods_supported: ["S256"],
+        });
+      }
+      return new Response("unexpected", { status: 500 });
+    };
+    return new McpOAuthService(store, fetcher).start("user", "browser", server, REDIRECT);
+  }
+
+  it.each([
+    { step: "protected_resource_metadata", paths: [`${ROOT_PATH}/v4/mcp`, ROOT_PATH], status: 500 },
+    {
+      step: "authorization_server_metadata",
+      paths: ["/.well-known/oauth-authorization-server"],
+      status: 404,
+    },
+    { step: "client_registration", paths: ["/register"], status: 401 },
+  ])("reports a failed $step as an unavailable server and logs the step", async (failing) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await expect(startWith(failing)).rejects.toMatchObject({
+      code: "mcp_unavailable",
+      status: 502,
+    });
+    const entry = warn.mock.calls
+      .map((call) => JSON.parse(String(call[0])) as Record<string, unknown>)
+      .find((line) => line.event === "mcp_oauth.upstream_failed" && line.step === failing.step);
+    expect(entry).toMatchObject({ upstream_status: failing.status });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-value");
+    warn.mockRestore();
+  });
+
+  it("keeps a rejected token request a reconnect, not an unavailable server", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const store = {
+      claimTransaction: async () => ({
+        connection: {
+          issuer: ORIGIN,
+          resource: RESOURCE,
+          token_endpoint: `${ORIGIN}/token`,
+          client_id: "client",
+        },
+        transaction: { redirect_uri: REDIRECT },
+        verifier: "verifier",
+      }),
+      failTransaction: async () => {},
+    } as unknown as McpConnectionStore;
+    const service = new McpOAuthService(store, async () => new Response("bad", { status: 400 }));
+    await expect(
+      service.callback("user", "browser", { state: "s", code: "c" })
+    ).rejects.toMatchObject({
+      code: "mcp_reconnect_required",
+      status: 403,
+    });
+    expect(JSON.stringify(warn.mock.calls)).toContain("token_request");
+    warn.mockRestore();
+  });
+});

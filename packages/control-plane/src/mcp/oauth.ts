@@ -50,9 +50,22 @@ const tokenSchema = z.object({
   expires_in: z.number().positive().finite().optional(),
 });
 
-async function boundedJson(response: Response): Promise<unknown> {
+/** The upstream OAuth request a failure belongs to, so a log line says which one failed. */
+export type McpOAuthStep =
+  | "protected_resource_metadata"
+  | "authorization_server_metadata"
+  | "client_registration"
+  | "token_request";
+
+async function boundedJson(response: Response, step: McpOAuthStep, url: string): Promise<unknown> {
   if (!response.ok) {
     await response.body?.cancel();
+    log.warn("MCP OAuth request failed", {
+      event: "mcp_oauth.upstream_failed",
+      step,
+      upstream_status: response.status,
+      upstream_endpoint: loggable(url),
+    });
     throw new McpError("mcp_reconnect_required");
   }
   const reader = response.body?.getReader();
@@ -81,6 +94,7 @@ async function boundedJson(response: Response): Promise<unknown> {
 }
 async function oauthRequest(
   fetcher: McpFetch,
+  step: McpOAuthStep,
   url: string,
   init: RequestInit = {}
 ): Promise<unknown> {
@@ -92,7 +106,9 @@ async function oauthRequest(
         redirect: "manual",
         signal: AbortSignal.timeout(MCP_CREDENTIAL_TIMEOUT_MS),
       })
-    )
+    ),
+    step,
+    url
   );
 }
 /**
@@ -112,7 +128,7 @@ export async function protectedResourceMetadata(
       : [`${base}${resource.pathname}${resource.search}`, `${base}${resource.search}`];
   for (const [index, url] of candidates.entries()) {
     try {
-      return await oauthRequest(fetcher, url);
+      return await oauthRequest(fetcher, "protected_resource_metadata", url);
     } catch (error) {
       const retryable = error instanceof McpError && error.code === "mcp_reconnect_required";
       if (!retryable || index === candidates.length - 1) throw error;
@@ -126,7 +142,7 @@ async function exchange(
   form: URLSearchParams
 ): Promise<McpCredential> {
   const data = tokenSchema.parse(
-    await oauthRequest(fetcher, endpoint, {
+    await oauthRequest(fetcher, "token_request", endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
       body: form.toString(),
@@ -196,6 +212,7 @@ export class McpOAuthService {
     const metadata = metadataSchema.parse(
       await oauthRequest(
         this.fetcher,
+        "authorization_server_metadata",
         `${issuer.origin}/.well-known/oauth-authorization-server${issuer.pathname === "/" ? "" : issuer.pathname}`
       )
     );
@@ -224,7 +241,7 @@ export class McpOAuthService {
         redirect_uris: z.array(z.string()),
       })
       .parse(
-        await oauthRequest(this.fetcher, metadata.registration_endpoint, {
+        await oauthRequest(this.fetcher, "client_registration", metadata.registration_endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -257,7 +274,14 @@ export class McpOAuthService {
     server: McpServerMetadata,
     redirectUri: string
   ): Promise<string> {
-    const client = await this.client(server, redirectUri);
+    const client = await this.client(server, redirectUri).catch((error: unknown) => {
+      // Nothing here reads the user's connection, so a rejected discovery or registration request
+      // is the MCP server's OAuth endpoint failing, not a grant that needs reconnecting.
+      if (error instanceof McpError && error.code === "mcp_reconnect_required") {
+        throw new McpError("mcp_unavailable", 502);
+      }
+      throw error;
+    });
     this.assertProfile(client);
     const state = generateId(32),
       verifier = generateId(32);
