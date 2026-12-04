@@ -293,6 +293,23 @@ export async function startSession(
           }
           return { outcome: "skipped", skip_reason: code };
         }
+        if (
+          (code === "provider_not_connected" || code === "provider_selection_unavailable") &&
+          creation.message
+        ) {
+          // The control plane names the provider or connection and where to fix it.
+          const posted = await postIssueComment(
+            ghToken,
+            `https://api.github.com/repos/${repositoryPath}/issues/${pullNumber}/comments`,
+            `I couldn't start a session. ${creation.message}`,
+            userAgent
+          );
+          if (!posted) {
+            log.warn("session.refusal_comment_failed", { ...meta, code });
+            throw new Error(`Session refusal comment failed: ${code}`);
+          }
+          return { outcome: "skipped", skip_reason: code };
+        }
         throw new Error(`Session creation failed: ${status} ${body}`);
       }
       const { sessionId } = creation;

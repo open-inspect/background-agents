@@ -1967,7 +1967,10 @@ describe("POST /events", () => {
             requestId,
             channel: "C123",
             threadTs: "111.222",
-            launchPlan: { sessionDefaults: { model: openAIModel, reasoningEffort: "high" } },
+            launchPlan: {
+              sessionDefaults: { model: openAIModel, reasoningEffort: "high" },
+              modelRequested: prefix.startsWith("!model"),
+            },
           })
         );
 

@@ -21,7 +21,7 @@ import {
   type ReasoningEffort,
   type ValidModel,
 } from "@open-inspect/shared/models";
-import type { HarnessId } from "@open-inspect/shared/harnesses";
+import { getHarnessLabel, type HarnessId } from "@open-inspect/shared/harnesses";
 import { useLaunchPreferences } from "@/hooks/use-launch-preferences";
 import { useFirstPromptLaunch } from "@/hooks/use-first-prompt-launch";
 import { firstPromptDelivery } from "@/lib/first-prompt-delivery";
@@ -65,6 +65,7 @@ import {
   usableCredentialCount,
 } from "@/lib/provider-credentials";
 import { ProviderAuthControls } from "@/components/provider-auth-controls";
+import { NoConnectedModelsNotice } from "@/components/model-provider-connection-notice";
 import { useProviderAccounts } from "@/hooks/use-provider-accounts";
 import { useWarmDraftSession, type WarmDraftSessionRequest } from "@/hooks/use-warm-draft-session";
 import { useCurrentUserAuthorization } from "@/hooks/use-current-user-authorization";
@@ -322,6 +323,14 @@ export default function Home() {
       setHarness={preferences.handleHarnessChange}
       availableHarnesses={availableHarnesses}
       noHarnessAvailable={preferences.noHarnessAvailable}
+      noConnectedModels={
+        preferences.modelAvailability.status === "unavailable" &&
+        preferences.modelAvailability.reason === "provider_not_connected"
+          ? {
+              subscriptionOnlyProviders: preferences.modelAvailability.subscriptionOnlyProviders,
+            }
+          : null
+      }
       modelProviders={modelProviders}
       prompt={prompt}
       handlePromptChange={(value) => {
@@ -380,6 +389,7 @@ function HomeContent({
   setHarness,
   availableHarnesses,
   noHarnessAvailable,
+  noConnectedModels,
   modelProviders,
   prompt,
   handlePromptChange,
@@ -419,6 +429,9 @@ function HomeContent({
   setHarness: (value: HarnessId) => void;
   availableHarnesses?: readonly HarnessId[];
   noHarnessAvailable: boolean;
+  /** The harness can run enabled models, but none from a connected provider. */
+  /** Set when the harness can reach no provider of the models it runs. */
+  noConnectedModels: { subscriptionOnlyProviders?: string[] } | null;
   modelProviders: ModelProviderConnectionStatus[];
   prompt: string;
   handlePromptChange: (value: string) => void;
@@ -682,6 +695,14 @@ function HomeContent({
                   </Link>
                   .
                 </p>
+              )}
+
+              {!noHarnessAvailable && noConnectedModels && (
+                <NoConnectedModelsNotice
+                  harnessLabel={getHarnessLabel(harness)}
+                  subscriptionOnlyProviders={noConnectedModels.subscriptionOnlyProviders}
+                  className="mt-3 text-sm text-muted-foreground text-center"
+                />
               )}
 
               {/* Secrets disclosure per session target (design §7.4) */}

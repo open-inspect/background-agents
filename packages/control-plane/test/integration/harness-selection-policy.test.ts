@@ -9,6 +9,7 @@ import { AutomationStore, type AutomationRow } from "../../src/db/automation-sto
 import { createCloudflareEnv } from "../../src/cloudflare/platform";
 import { createProviderApiKey } from "../../src/db/provider-api-keys";
 import { cleanD1Tables } from "./cleanup";
+import { connectProviderApiKey } from "./connected-providers";
 import { resolveSessionProviderAuth } from "../../src/session/provider-account-resolution";
 import {
   closeWebSocket,
@@ -66,7 +67,12 @@ async function updateAutomation(id: string, body: Record<string, unknown>): Prom
 }
 
 describe("harness policy with real D1 and Durable Object storage", () => {
-  beforeEach(cleanD1Tables);
+  // These cases exercise real Codex and Anthropic catalog entries, so their providers connect.
+  beforeEach(async () => {
+    await cleanD1Tables();
+    await connectProviderApiKey("openai", { OPENAI_API_KEY: "sk-integration-openai" });
+    await connectProviderApiKey("anthropic", { ANTHROPIC_API_KEY: "sk-ant-integration" });
+  });
 
   async function setEnabledModels(models: string[]) {
     await env.DB.prepare(

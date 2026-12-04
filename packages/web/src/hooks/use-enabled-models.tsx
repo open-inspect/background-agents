@@ -14,6 +14,10 @@ import {
   type ModelPreferenceChange,
   type ValidModel,
 } from "@open-inspect/shared/models";
+import {
+  parseProviderConnections,
+  type ProviderConnection,
+} from "@open-inspect/shared/model-providers";
 import { browserApiFetch } from "@/lib/browser-api-fetch";
 
 export const MODEL_PREFERENCES_KEY = "/api/model-preferences";
@@ -25,6 +29,8 @@ const canonicalModelSchema = z.custom<ValidModel>(
 const modelPreferencesSchema = z.object({
   enabledModels: z.array(canonicalModelSchema).nonempty(),
   revision: z.number().int().nonnegative(),
+  // Parsed leniently by parseProviderConnections; absent from older control planes.
+  providerConnections: z.unknown().optional(),
 });
 type ModelPreferencesResponse = z.infer<typeof modelPreferencesSchema>;
 
@@ -34,8 +40,15 @@ function responseError(body: unknown): string | null {
 }
 
 export function useEnabledModels(): {
+  /** Every model enabled under Settings › Models, connected or not. */
   enabledModels: string[];
   enabledModelOptions: ModelCategory[];
+  /**
+   * How each provider is connected; undefined while unknown (loading, failed, or an older
+   * control plane), which hides nothing. Whether a model is selectable depends on the harness:
+   * filter with `selectableModelOptionsForHarness` or `resolveHarnessModelSelection`.
+   */
+  providerConnections: ProviderConnection[] | undefined;
   loading: boolean;
   error: unknown;
   saving: boolean;
@@ -58,6 +71,11 @@ export function useEnabledModels(): {
       models: group.models.filter((model) => enabledSet.has(model.id)),
     })).filter((group) => group.models.length > 0);
   }, [enabledModels]);
+
+  const providerConnections = useMemo(
+    () => (isLoading ? undefined : parseProviderConnections(data?.providerConnections)),
+    [data?.providerConnections, isLoading]
+  );
 
   const updateModels = useCallback(
     async (changes: readonly ModelPreferenceChange[]): Promise<void> => {
@@ -87,10 +105,20 @@ export function useEnabledModels(): {
             optimisticData: {
               enabledModels: next,
               revision: data?.revision ?? INITIAL_MODEL_PREFERENCES_REVISION,
+              providerConnections: data?.providerConnections,
             },
             rollbackOnError: true,
+            // A write response may omit the connection status; keep the last known one.
             populateCache: (result, current) =>
-              !current || result.revision >= current.revision ? result : current,
+              !current || result.revision >= current.revision
+                ? {
+                    ...result,
+                    providerConnections:
+                      result.providerConnections ??
+                      current?.providerConnections ??
+                      data?.providerConnections,
+                  }
+                : current,
             revalidate: false,
           }
         );
@@ -101,12 +129,13 @@ export function useEnabledModels(): {
         setActiveWrites((current) => current - 1);
       }
     },
-    [data?.revision, enabledModels, error, isLoading, mutate]
+    [data?.providerConnections, data?.revision, enabledModels, error, isLoading, mutate]
   );
 
   return {
     enabledModels,
     enabledModelOptions,
+    providerConnections,
     loading: isLoading,
     error,
     saving: activeWrites > 0,

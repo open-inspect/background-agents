@@ -23,7 +23,8 @@ import { signedControlPlaneFetch } from "./internal-auth";
 import { enrollLinearActor } from "./actor-enrollment";
 import { createLogger } from "./logger";
 import { makePlan } from "./plan";
-import { extractModelFromLabels, resolveSessionAgentSettings } from "./model-resolution";
+import { extractModelFromLabels, resolveConnectedSessionAgentSettings } from "./model-resolution";
+import { getModelAvailability } from "./model-availability";
 import {
   resolveSessionTarget,
   resolveStoredSessionTarget,
@@ -645,17 +646,30 @@ async function handleNewSession(
   const actorEmail = linearUser?.email ?? undefined;
 
   const labelModel = extractModelFromLabels(labels);
-  const { harness, model, reasoningEffort } = resolveSessionAgentSettings({
-    envDefaultModel: env.DEFAULT_MODEL,
-    configHarness: integrationConfig.harness,
-    configModel: integrationConfig.model,
-    configReasoningEffort: integrationConfig.reasoningEffort,
-    allowUserPreferenceOverride: integrationConfig.allowUserPreferenceOverride,
-    allowLabelModelOverride: integrationConfig.allowLabelModelOverride,
-    userModel,
-    userReasoningEffort,
-    labelModel,
-  });
+  // Unavailable model preferences keep the resolved model; session admission then decides.
+  const agentSettings = resolveConnectedSessionAgentSettings(
+    {
+      envDefaultModel: env.DEFAULT_MODEL,
+      configHarness: integrationConfig.harness,
+      configModel: integrationConfig.model,
+      configReasoningEffort: integrationConfig.reasoningEffort,
+      allowUserPreferenceOverride: integrationConfig.allowUserPreferenceOverride,
+      allowLabelModelOverride: integrationConfig.allowLabelModelOverride,
+      userModel,
+      userReasoningEffort,
+      labelModel,
+    },
+    await getModelAvailability(env, traceId)
+  );
+  if (!agentSettings.ok) {
+    await emitAgentActivity(client, agentSessionId, { type: "error", body: agentSettings.message });
+    log.info("agent_session.model_unavailable", {
+      trace_id: traceId,
+      issue_identifier: issue.identifier,
+    });
+    return;
+  }
+  const { harness, model, reasoningEffort } = agentSettings;
 
   const compatibilityError = checkHarnessCompatibility(harness, model, undefined, reasoningEffort);
   if (compatibilityError) {

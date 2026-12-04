@@ -49,6 +49,7 @@ const KEY_PREFIX = "key:";
 const DEFAULT_API_KEY_NAME = "API key";
 const DEFAULT_VARIANT = "select";
 const DEFAULT_DISABLED = false;
+const DEFAULT_HIDE_UNUSABLE = false;
 
 type ApiKeyStatus = NonNullable<ModelProviderConnectionStatus["apiKey"]>;
 
@@ -74,6 +75,9 @@ export function ProviderAuthControls({
   disabled = DEFAULT_DISABLED,
   harness,
   apiKey,
+  hideUnusable = DEFAULT_HIDE_UNUSABLE,
+  accountsKnown = true,
+  id = `provider-auth-${provider}`,
 }: {
   provider: SubscriptionProviderId;
   accounts: ModelProviderAccount[];
@@ -87,6 +91,19 @@ export function ProviderAuthControls({
   harness?: HarnessId;
   /** The provider's API key status from GET /model-providers; omit while it is unknown. */
   apiKey?: ApiKeyStatus | null;
+  /**
+   * Lists only connections that can be chosen: accounts the harness cannot use and an API key
+   * that is not connected are left out instead of shown disabled. The current selection is
+   * always listed, so a pin that is no longer usable still shows.
+   */
+  hideUnusable?: boolean;
+  /**
+   * False when the caller may not read the account list (no `provider_accounts.read`): an account
+   * pin is then shown as "Pinned account" rather than "Unavailable account", since it may be fine.
+   */
+  accountsKnown?: boolean;
+  /** The select's element ID; set it when one page renders the picker more than once. */
+  id?: string;
 }) {
   const accountsSelectable =
     harness === undefined || harnessSupportsProviderAuth(harness, provider, "provider_account");
@@ -150,6 +167,7 @@ export function ProviderAuthControls({
     !connected.some((account) => account.id === value.accountId)
       ? value.accountId
       : undefined;
+  const missingAccountLabel = accountsKnown ? "Unavailable account" : "Pinned account";
   const withDefault = (option: string, label: string) =>
     option === defaultOption ? `${label} · ${DEFAULT_MARKER}` : label;
   const optionLabel = (option: string): string => {
@@ -165,7 +183,7 @@ export function ProviderAuthControls({
       return withDefault(option, key ? apiKeyLabel(provider, key) : "Unavailable API key");
     }
     const account = connected.find((item) => accountOptionValue(item) === option);
-    return withDefault(option, account ? accountLabel(account) : "Unavailable account");
+    return withDefault(option, account ? accountLabel(account) : missingAccountLabel);
   };
   const triggerSelectionLabel = optionLabel(selected);
   const onlyApiKeyNote =
@@ -182,7 +200,7 @@ export function ProviderAuthControls({
       onChange({ mode: "api_key", accountId: next.slice(KEY_PREFIX.length) });
     } else onChange({ mode: "provider_account", accountId: next.slice(ACCOUNT_PREFIX.length) });
   };
-  const options: { value: string; label: string; title?: string; disabled: boolean }[] = [
+  const allOptions: { value: string; label: string; title?: string; disabled: boolean }[] = [
     ...(selected === POLICY ? [{ value: POLICY, label: optionLabel(POLICY), disabled: true }] : []),
     ...(missingKeyId
       ? [
@@ -197,7 +215,7 @@ export function ProviderAuthControls({
       ? [
           {
             value: `${ACCOUNT_PREFIX}${missingAccountId}`,
-            label: "Unavailable account",
+            label: missingAccountLabel,
             disabled: true,
           },
         ]
@@ -216,6 +234,9 @@ export function ProviderAuthControls({
         }))
       : [{ value: API_KEY, label: optionLabel(API_KEY), disabled: apiKeyUnavailable }]),
   ];
+  const options = hideUnusable
+    ? allOptions.filter((option) => !option.disabled || option.value === selected)
+    : allOptions;
 
   if (variant === "menu") {
     return (
@@ -270,15 +291,12 @@ export function ProviderAuthControls({
 
   return (
     <div className="space-y-1.5">
-      <Label htmlFor={`provider-auth-${provider}`} className="flex items-center gap-1.5">
+      <Label htmlFor={id} className="flex items-center gap-1.5">
         <SubscriptionProviderIcon provider={provider} className="size-4" />
         authentication
       </Label>
       <Select value={selected} onValueChange={handleChange} disabled={disabled}>
-        <SelectTrigger
-          id={`provider-auth-${provider}`}
-          aria-label={`${providerName} authentication`}
-        >
+        <SelectTrigger id={id} aria-label={`${providerName} authentication`}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

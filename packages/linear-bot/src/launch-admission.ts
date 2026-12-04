@@ -112,6 +112,7 @@ export async function createSession(
 const sessionCreateRefusalSchema = z.object({
   code: z.string(),
   repository: z.string().optional(),
+  error: z.string().optional().catch(undefined),
 });
 
 /** Explain a failed session creation, translating typed team-boundary refusals. */
@@ -139,6 +140,15 @@ export function describeSessionCreateFailure(
     refusal.data.code === "target_team_missing_grant"
   ) {
     return `The bound team lacks the required repository grant for \`${refusal.data.repository ?? targetLabel}\`. Ask a team lead or workspace administrator to grant it, then delegate again. No coding session was created.`;
+  }
+  if (
+    refusal.success &&
+    (refusal.data.code === "provider_not_connected" ||
+      refusal.data.code === "provider_selection_unavailable") &&
+    refusal.data.error
+  ) {
+    // The control plane names the provider or connection and where to fix it.
+    return `${refusal.data.error} No coding session was created.`;
   }
   return `Failed to create a coding session.\n\n\`HTTP ${failure.status}: ${failure.body.slice(0, 200)}\``;
 }

@@ -542,6 +542,30 @@ describe("SessionMessageQueue", () => {
     expect(h.repository.startMessageProcessing).not.toHaveBeenCalled();
   });
 
+  it("refuses a legacy prompt's unavailable model override before insertion", async () => {
+    const h = buildQueue();
+    h.getProviderAuthenticationError.mockResolvedValue(
+      'Model "anthropic/claude-sonnet-5-5" needs Anthropic, which is not connected.'
+    );
+    await expect(
+      h.queue.enqueuePromptFromApi({
+        content: "next",
+        authorId: "user-1",
+        source: "agent",
+        model: "claude-sonnet-5-5",
+      })
+    ).rejects.toThrow("not connected");
+    expect(h.getProviderAuthenticationError).toHaveBeenCalledWith("anthropic/claude-sonnet-5-5");
+    expect(h.repository.createMessageWithAttachments).not.toHaveBeenCalled();
+  });
+
+  it("does not consult provider auth for a legacy prompt without a model override", async () => {
+    const h = buildQueue();
+    await h.queue.enqueuePromptFromApi({ content: "next", authorId: "user-1", source: "agent" });
+    expect(h.getProviderAuthenticationError).not.toHaveBeenCalled();
+    expect(h.repository.createMessageWithAttachments).toHaveBeenCalled();
+  });
+
   it("rejects new websocket and API prompts during a failed safety hold", async () => {
     const h = buildQueue(
       () => false,

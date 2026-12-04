@@ -16,7 +16,23 @@ import { resolveManagedSkills } from "./session/skill-resolution";
 import { resolveSessionProviderAuth } from "./session/provider-account-resolution";
 import { resolveEnvironmentTarget, resolveSessionRepositories } from "./repos/resolve";
 import { TeamStore } from "./db/teams";
+import { IntegrationSettingsStore } from "./db/integration-settings";
 import { SANDBOX_PROVIDER_NAMES } from "@open-inspect/shared/types/integrations";
+
+// Every provider counts as connected unless a test says otherwise.
+const connectionStatusMocks = vi.hoisted(() => ({
+  getProviderConnections: vi.fn(async () =>
+    (await import("@open-inspect/shared/model-providers")).MODEL_PROVIDERS.map((provider) => ({
+      id: provider.id,
+      apiKey: true,
+      subscription: false,
+    }))
+  ),
+}));
+vi.mock("./model-providers/connection-status", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getProviderConnections: connectionStatusMocks.getProviderConnections,
+}));
 
 const { getAccessToken } = vi.hoisted(() => ({
   getAccessToken: vi.fn(async () => ({
@@ -259,5 +275,114 @@ describe("Codex public session creation", () => {
       model: TEST_MODELS.codex,
       reasoningEffort: "high",
     });
+  });
+  it("refuses a model whose provider is not connected with provider_not_connected", async () => {
+    connectionStatusMocks.getProviderConnections.mockResolvedValueOnce([
+      { id: "openai", apiKey: true, subscription: false },
+    ]);
+    const initFetch = vi.fn(async (_request: Request) => Response.json({ status: "created" }));
+    const response = await createSessionRequestWithBody(createEnv(initFetch), {
+      model: TEST_MODELS.default,
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: expect.stringContaining("Settings › Model Providers"),
+      code: "provider_not_connected",
+      provider: "noop",
+    });
+    expect(initFetch).not.toHaveBeenCalled();
+  });
+
+  it("authenticates a bot's session with its integration's provider selections", async () => {
+    const create = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(SessionIndexStore).mockImplementation(function () {
+      return { create } as never;
+    });
+    const providerSelections = { openai: { mode: "api_key" as const } };
+    vi.spyOn(IntegrationSettingsStore.prototype, "getGlobal").mockImplementation(async (id) =>
+      id === "slack" ? ({ defaults: { providerSelections } } as never) : null
+    );
+    const initFetch = vi.fn(async (_request: Request) => Response.json({ status: "created" }));
+    const response = await createSessionRequestWithBody(createEnv(initFetch), {
+      model: TEST_MODELS.default,
+    });
+    expect(response.status).toBe(201);
+    expect(resolveSessionProviderAuth).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ explicit: providerSelections, unattended: true })
+    );
+  });
+
+  it("prefers a bot request's own provider selections over its integration's", async () => {
+    vi.mocked(SessionIndexStore).mockImplementation(function () {
+      return { create: vi.fn().mockResolvedValue(undefined) } as never;
+    });
+    const getGlobal = vi.spyOn(IntegrationSettingsStore.prototype, "getGlobal");
+    const initFetch = vi.fn(async (_request: Request) => Response.json({ status: "created" }));
+    const own = { xai: { mode: "api_key" as const } };
+    const response = await createSessionRequestWithBody(createEnv(initFetch), {
+      model: TEST_MODELS.default,
+      providerSelections: own,
+    });
+    expect(response.status).toBe(201);
+    expect(getGlobal).not.toHaveBeenCalledWith("slack");
+    expect(resolveSessionProviderAuth).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ explicit: own })
+    );
+  });
+
+  it("refuses a bot session whose integration pins a removed account for the model's provider", async () => {
+    vi.spyOn(IntegrationSettingsStore.prototype, "getGlobal").mockImplementation(async (id) =>
+      id === "slack"
+        ? ({
+            defaults: {
+              providerSelections: {
+                openai: { mode: "provider_account", accountId: "c".repeat(32) },
+              },
+            },
+          } as never)
+        : null
+    );
+    const initFetch = vi.fn(async (_request: Request) => Response.json({ status: "created" }));
+    const response = await createSessionRequestWithBody(createEnv(initFetch), {
+      model: "openai/gpt-5.5",
+    });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({
+      error: expect.stringContaining("Slack integration is set to authenticate with it"),
+      code: "provider_selection_unavailable",
+    });
+    expect(resolveSessionProviderAuth).not.toHaveBeenCalled();
+    expect(initFetch).not.toHaveBeenCalled();
+  });
+
+  it("drops a removed pin for another provider instead of refusing the session", async () => {
+    const create = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(SessionIndexStore).mockImplementation(function () {
+      return { create } as never;
+    });
+    vi.spyOn(IntegrationSettingsStore.prototype, "getGlobal").mockImplementation(async (id) =>
+      id === "slack"
+        ? ({
+            defaults: {
+              providerSelections: {
+                openai: { mode: "provider_account", accountId: "c".repeat(32) },
+                xai: { mode: "api_key" },
+              },
+            },
+          } as never)
+        : null
+    );
+    const initFetch = vi.fn(async (_request: Request) => Response.json({ status: "created" }));
+    const response = await createSessionRequestWithBody(createEnv(initFetch), {
+      model: TEST_MODELS.default,
+    });
+    expect(response.status).toBe(201);
+    // The usable xAI pin is kept; the removed OpenAI pin no longer applies.
+    expect(resolveSessionProviderAuth).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ explicit: { xai: { mode: "api_key" } } })
+    );
   });
 });

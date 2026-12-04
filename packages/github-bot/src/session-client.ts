@@ -9,7 +9,10 @@ import { signedControlPlaneFetch } from "./internal-auth";
 import type { Env } from "./types";
 import type { SessionTargetFields } from "./session-target";
 
-const sessionCreationErrorSchema = z.object({ code: z.string() });
+const sessionCreationErrorSchema = z.object({
+  code: z.string(),
+  error: z.string().optional().catch(undefined),
+});
 const promptErrorSchema = z.object({ code: z.string() });
 
 /** A refused prompt POST. `code` is the control plane's machine-readable reason, when it gave one. */
@@ -36,7 +39,14 @@ function readPromptErrorCode(body: string): string | undefined {
 
 export type SessionCreationResult =
   | { ok: true; sessionId: string }
-  | { ok: false; status: number; code: string | undefined; body: string };
+  | {
+      ok: false;
+      status: number;
+      code: string | undefined;
+      /** The control plane's explanation, for refusals written to be shown to users. */
+      message?: string;
+      body: string;
+    };
 
 export async function createSession(
   env: Env,
@@ -88,6 +98,7 @@ export async function createSession(
       ok: false,
       status: response.status,
       code: parsed.success ? parsed.data.code : undefined,
+      message: parsed.success ? parsed.data.error : undefined,
       body: await response.text(),
     };
   }

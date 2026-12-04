@@ -58,7 +58,14 @@ export type SendPromptResult =
   | { ok: false; reason: "harness_model_incompatible"; message: string };
 
 export interface CreateSessionFailure {
-  error: { status: number; code?: string; reasonCode?: string; repository?: string };
+  error: {
+    status: number;
+    code?: string;
+    reasonCode?: string;
+    repository?: string;
+    /** The control plane's explanation, relayed as is for refusals written for users. */
+    message?: string;
+  };
 }
 
 export async function checkPublicationAccess(
@@ -200,6 +207,7 @@ export async function createSession(
           code: body.code,
           reasonCode: body.reason_code,
           repository: body.repository,
+          message: body.error,
         },
       };
     }

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { SWRConfig, useSWRConfig } from "swr";
-import { DEFAULT_ENABLED_MODELS } from "@open-inspect/shared/models";
+import { DEFAULT_ENABLED_MODELS, TEST_MODELS } from "@open-inspect/shared/models";
 import { MODEL_PREFERENCES_KEY, useEnabledModels } from "./use-enabled-models";
 
 afterEach(() => {
@@ -13,14 +13,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function wrapper(enabledModels: unknown) {
+const NOOP_API_KEY = { id: "noop", apiKey: true, subscription: false };
+
+function wrapper(enabledModels: unknown, providerConnections?: unknown) {
   return function TestWrapper({ children }: { children: ReactNode }) {
     return (
       <SWRConfig
         value={{
           provider: () => new Map(),
           fallback: {
-            [MODEL_PREFERENCES_KEY]: { enabledModels, revision: 1 },
+            [MODEL_PREFERENCES_KEY]: {
+              enabledModels,
+              revision: 1,
+              ...(providerConnections === undefined ? {} : { providerConnections }),
+            },
           },
           revalidateIfStale: false,
         }}
@@ -44,6 +50,77 @@ describe("useEnabledModels", () => {
       wrapper: wrapper(["openai/gpt-5.2"]),
     });
     expect(result.current.enabledModels).toEqual(DEFAULT_ENABLED_MODELS);
+  });
+
+  it("parses provider connections, dropping malformed entries and unknown providers", () => {
+    const { result } = renderHook(() => useEnabledModels(), {
+      wrapper: wrapper(
+        ["openai/gpt-5.4", TEST_MODELS.default],
+        [
+          NOOP_API_KEY,
+          { id: "anthropic", apiKey: false, subscription: true },
+          { id: "not-a-provider", apiKey: true, subscription: false },
+          "openai",
+        ]
+      ),
+    });
+    expect(result.current.providerConnections).toEqual([
+      NOOP_API_KEY,
+      { id: "anthropic", apiKey: false, subscription: true },
+    ]);
+    // The enabled set is not filtered by connection: that depends on the harness.
+    expect(result.current.enabledModels).toEqual(["openai/gpt-5.4", TEST_MODELS.default]);
+  });
+
+  it("leaves the connection status unknown when the response omits it", () => {
+    const { result } = renderHook(() => useEnabledModels(), {
+      wrapper: wrapper(["openai/gpt-5.4"]),
+    });
+    expect(result.current.providerConnections).toBeUndefined();
+  });
+
+  it("ignores the legacy connectedProviders list", () => {
+    const { result } = renderHook(() => useEnabledModels(), {
+      wrapper: function LegacyWrapper({ children }: { children: ReactNode }) {
+        return (
+          <SWRConfig
+            value={{
+              provider: () => new Map(),
+              fallback: {
+                [MODEL_PREFERENCES_KEY]: {
+                  enabledModels: ["openai/gpt-5.4"],
+                  revision: 1,
+                  connectedProviders: ["noop"],
+                },
+              },
+              revalidateIfStale: false,
+            }}
+          >
+            {children}
+          </SWRConfig>
+        );
+      },
+    });
+    expect(result.current.providerConnections).toBeUndefined();
+  });
+
+  it("keeps the connection status when a PATCH response omits it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          Response.json({ enabledModels: ["openai/gpt-5.4", TEST_MODELS.default], revision: 2 })
+        )
+    );
+    const { result } = renderHook(() => useEnabledModels(), {
+      wrapper: wrapper(["openai/gpt-5.4"], [NOOP_API_KEY]),
+    });
+    await act(async () => {
+      await result.current.updateModels([{ modelId: TEST_MODELS.default, enabled: true }]);
+    });
+    expect(result.current.enabledModels).toEqual(["openai/gpt-5.4", TEST_MODELS.default]);
+    expect(result.current.providerConnections).toEqual([NOOP_API_KEY]);
   });
 
   it("stores the authoritative PATCH response", async () => {

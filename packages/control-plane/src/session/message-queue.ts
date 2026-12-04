@@ -916,13 +916,19 @@ export class SessionMessageQueue {
     if (data.clientRequestId) {
       requestFingerprint = await fingerprintWebPrompt(data.participant.id, data);
     }
-    if (strictSelection) {
+    // A legacy harness checks a per-prompt model override here too, so a model whose provider
+    // is not connected is refused to the caller instead of failing later in the queue.
+    const legacyOverride =
+      !strictSelection && data.model && isValidModel(data.model)
+        ? resolveHarnessModel(harness, data.model)
+        : null;
+    if (strictSelection || legacyOverride) {
       // A retry of an accepted request returns its original message before the
       // mutable model/auth policy is consulted: it is not new work.
       const duplicate = this.findDuplicatePrompt(data, requestFingerprint);
       if (duplicate) return duplicate;
       const modelError = await this.getProviderAuthenticationError(
-        data.model || session?.model || DEFAULT_MODEL
+        legacyOverride ?? (data.model || session?.model || DEFAULT_MODEL)
       );
       if (modelError) throw new HarnessModelIncompatibleError(modelError);
     }
