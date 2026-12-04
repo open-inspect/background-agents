@@ -71,6 +71,7 @@ it.each([
   ["mcp_denied", /^Can't connect Example for your account/],
   ["mcp_reconnect_required", /connection to Example needs to be authorized again/],
   ["mcp_unavailable", /^Could not reach Example's authorization service/],
+  ["mcp_registration_rejected", /^Example refused to register this deployment as a client/],
   ["mcp_unsupported", /Example can't be connected with the current setup/],
   ["mcp_connection_required", /Connect Example to your account first/],
   ["mcp_disconnected", /Example is disconnected/],

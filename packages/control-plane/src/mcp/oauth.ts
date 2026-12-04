@@ -57,15 +57,53 @@ export type McpOAuthStep =
   | "client_registration"
   | "token_request";
 
+/** Text from a server is logged without control characters, so it cannot forge a log line. */
+function printable(text: string): string {
+  return [...text].map((c) => (c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? " " : c)).join("");
+}
+
+/** Registration errors (RFC 7591) that mean the server refused this client, not that it is down. */
+const REGISTRATION_REJECTIONS = new Set(["invalid_redirect_uri", "invalid_client_metadata"]);
+
+/**
+ * The OAuth error a failed response names (RFC 6749 `error`, RFC 7591 for registration), so a log
+ * line says why the server refused. The code must look like one and the description is cut short;
+ * anything else in the body is dropped.
+ */
+async function oauthErrorDetail(
+  response: Response
+): Promise<{ error?: string; description?: string }> {
+  try {
+    const body: unknown = JSON.parse((await response.text()).slice(0, 4096));
+    if (typeof body !== "object" || body === null) return {};
+    const { error, error_description: description } = body as Record<string, unknown>;
+    return {
+      ...(typeof error === "string" && /^[a-z_]{1,64}$/.test(error) ? { error } : {}),
+      ...(typeof description === "string"
+        ? { description: printable(description).slice(0, 200) }
+        : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
 async function boundedJson(response: Response, step: McpOAuthStep, url: string): Promise<unknown> {
   if (!response.ok) {
-    await response.body?.cancel();
+    const { error, description } = await oauthErrorDetail(response);
     log.warn("MCP OAuth request failed", {
       event: "mcp_oauth.upstream_failed",
       step,
       upstream_status: response.status,
       upstream_endpoint: loggable(url),
+      ...(error ? { upstream_error: error } : {}),
+      ...(description ? { upstream_error_description: description } : {}),
     });
+    // A server that refuses to register this client (for example, a redirect URI it does not
+    // allow) is a restriction on its side. Say so, rather than reporting it as unavailable.
+    if (step === "client_registration" && error && REGISTRATION_REJECTIONS.has(error)) {
+      throw new McpError("mcp_registration_rejected", 502);
+    }
     throw new McpError("mcp_reconnect_required");
   }
   const reader = response.body?.getReader();

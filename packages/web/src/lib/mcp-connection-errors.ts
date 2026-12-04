@@ -11,6 +11,8 @@ const CODE_MESSAGES: Record<string, (name: string, verb: McpConnectionAction) =>
     `Your connection to ${name} needs to be authorized again. Connect it again, and contact your administrator if it keeps happening.`,
   mcp_unavailable: (name) =>
     `Could not reach ${name}'s authorization service, or it rejected the request. Try again in a moment; if it keeps failing, ask your administrator to check the server.`,
+  mcp_registration_rejected: (name) =>
+    `${name} refused to register this deployment as a client (for example, it does not allow this redirect URL). This is a restriction on ${name}'s side: ask your administrator to check ${name}'s documentation or contact its provider.`,
   mcp_unsupported: (name) =>
     `${name} can't be connected with the current setup, for example because it uses an unsupported authorization method or this deployment does not use HTTPS. Contact your administrator.`,
   mcp_connection_required: (name) => `Connect ${name} to your account first.`,
