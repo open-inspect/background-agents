@@ -69,8 +69,8 @@ async function connectAndGetToast(response: Response): Promise<string> {
 
 it.each([
   ["mcp_denied", /can't connect Example for your account/],
-  ["mcp_reconnect_required", /Example rejected the authorization request/],
-  ["mcp_unavailable", /Example is not responding/],
+  ["mcp_reconnect_required", /connection to Example needs to be authorized again/],
+  ["mcp_unavailable", /could not reach Example's authorization service/],
   ["mcp_unsupported", /Example can't be connected with the current setup/],
   ["mcp_connection_required", /Connect Example to your account first/],
   ["mcp_disconnected", /Example is disconnected/],
@@ -79,7 +79,7 @@ it.each([
     Response.json({ error: code, code }, { status: 403, headers: { "x-request-id": "req-1" } })
   );
   expect(message).toMatch(expected);
-  expect(message).toContain("Request ID: req-1");
+  expect(message).not.toContain("req-1");
 });
 
 it("names an unknown code and its HTTP status", async () => {
@@ -91,12 +91,21 @@ it("names an unknown code and its HTTP status", async () => {
   expect(message).not.toContain("Request ID");
 });
 
-it("falls back to the status and request id when the body is empty", async () => {
+it.each(["__proto__", "toString", "constructor"])(
+  "treats the inherited property name %s as an unknown code",
+  async (code) => {
+    const message = await connectAndGetToast(Response.json({ error: code, code }, { status: 409 }));
+    expect(message).toContain(`unexpected error "${code}"`);
+    expect(message).toContain("HTTP 409 Conflict");
+  }
+);
+
+it("falls back to the status when the body is empty", async () => {
   const message = await connectAndGetToast(
     new Response(null, { status: 403, headers: { "x-request-id": "3cc69483" } })
   );
   expect(message).toContain("Open Inspect refused to connect Example (HTTP 403 Forbidden)");
-  expect(message).toContain("Request ID: 3cc69483");
+  expect(message).not.toContain("3cc69483");
   expect(message).not.toContain("Connection unavailable");
 });
 
@@ -108,7 +117,7 @@ it("falls back to the status when the body is not JSON", async () => {
     })
   );
   expect(message).toContain("HTTP 502 Bad Gateway");
-  expect(message).toContain("Request ID: req-2");
+  expect(message).not.toContain("req-2");
 });
 
 it("ignores a JSON body without a string code", async () => {

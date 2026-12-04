@@ -8,9 +8,9 @@ const CODE_MESSAGES: Record<string, (name: string, verb: McpConnectionAction) =>
   mcp_denied: (name) =>
     `Open Inspect can't connect ${name} for your account. Ask an administrator to check that ${name} is enabled for personal connections.`,
   mcp_reconnect_required: (name) =>
-    `${name} rejected the authorization request, or your connection to it has expired. Try again, and contact your administrator if it keeps happening.`,
+    `Your connection to ${name} needs to be authorized again. Connect it again, and contact your administrator if it keeps happening.`,
   mcp_unavailable: (name) =>
-    `${name} is not responding to Open Inspect right now. Try again in a moment; if it keeps failing, ask your administrator to check the server.`,
+    `Open Inspect could not reach ${name}'s authorization service, or it rejected the request. Try again in a moment; if it keeps failing, ask your administrator to check the server.`,
   mcp_unsupported: (name) =>
     `${name} can't be connected with the current setup, for example because it uses an unsupported authorization method or this deployment does not use HTTPS. Contact your administrator.`,
   mcp_connection_required: (name) => `Connect ${name} to your account first.`,
@@ -48,20 +48,19 @@ async function readErrorCode(response: Response): Promise<string | undefined> {
 /**
  * The user-facing message for a failed MCP connection request. The body is read only for its
  * `code`; an empty or non-JSON body (for example a gateway error page) falls back to the HTTP
- * status. The `x-request-id` header is appended so an administrator can find the request
- * in the control-plane logs.
+ * status. Request and trace IDs are deliberately not shown to the user.
  */
 export async function describeMcpConnectionFailure(
   response: Response,
   { serverName, action }: { serverName: string; action: McpConnectionAction }
 ): Promise<string> {
   const code = await readErrorCode(response);
-  const known = code ? CODE_MESSAGES[code] : undefined;
+  // Own properties only: a code such as "__proto__" or "toString" must reach the unknown-code fallback.
+  const known = code && Object.hasOwn(CODE_MESSAGES, code) ? CODE_MESSAGES[code] : undefined;
   const message = known
     ? known(serverName, action)
     : code
       ? `Could not ${action} ${serverName}: unexpected error "${code}" (${formatHttpStatus(response.status)}).`
       : statusMessage(response.status, serverName, action);
-  const requestId = response.headers.get("x-request-id");
-  return requestId ? `${message} Request ID: ${requestId}` : message;
+  return message;
 }
