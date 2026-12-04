@@ -570,8 +570,8 @@ keys are connected at runtime under **Settings > Model Providers** and stored en
 Providers**. Terraform no longer manages the `llm-api-keys` Modal secret and sandboxes no longer
 mount it; delete the leftover secret with `modal secret delete llm-api-keys` if you want it gone.
 Sandboxes that are already running keep the old key until they terminate, so rotate it if it must be
-revoked immediately. Provider keys saved as scoped secrets can be copied with
-`POST /admin/model-providers/migrate-secrets` (see the changelog).
+revoked immediately. Provider keys saved as scoped secrets can be copied from **Settings >
+Migrations** (see the changelog).
 
 ## Verification
 

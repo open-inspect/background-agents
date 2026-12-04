@@ -188,10 +188,10 @@ permission. The reserved names are `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_A
 repository, and environment secrets can no longer use them: saves are rejected and pre-existing
 values are ignored.
 
-To move existing values, an administrator can call the one-time
-`POST /admin/model-providers/migrate-secrets` endpoint (add `?dryRun=true` to preview). It copies
-secrets with these names into the provider store, preferring the global value, and reports and skips
-scoped values that conflict with it. Originals that migrated are deleted.
+To move existing values, an administrator can run the one-time migration from **Settings >
+Migrations** (**Preview** shows the result first). It copies secrets with these names into the
+provider store, preferring the global value, and reports and skips scoped values that conflict with
+it. Originals that migrated are deleted.
 
 MCP server environment variables and headers (**Settings > MCP Servers**) are encrypted with
 `REPO_SECRETS_ENCRYPTION_KEY` and are not returned after saving. A local server's environment

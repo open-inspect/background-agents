@@ -8,6 +8,7 @@ vi.mock("@/hooks/use-current-user-authorization", () => ({
 import { browserApiFetch } from "@/lib/browser-api-fetch";
 import {
   addProviderApiKey,
+  migrateProviderSecrets,
   removeProviderApiKey,
   renameProviderApiKey,
   updateProviderApiKey,
@@ -85,5 +86,47 @@ describe("model provider API key requests", () => {
       path: `/api/model-providers/deepseek/api-keys/${KEY_ID}/verify`,
       body: {},
     });
+  });
+});
+
+describe("migrateProviderSecrets", () => {
+  beforeEach(() => vi.resetAllMocks());
+  const report = {
+    dryRun: true,
+    migrated: [],
+    skipped: [],
+    conflicts: [],
+    deleted: [],
+    leftovers: [],
+  };
+
+  it("posts a preview with dryRun and returns the parsed report", async () => {
+    vi.mocked(browserApiFetch).mockResolvedValue(Response.json(report));
+    await expect(migrateProviderSecrets({ dryRun: true })).resolves.toEqual(report);
+    expect(lastCall()).toEqual({
+      path: "/api/admin/model-providers/migrate-secrets?dryRun=true",
+      method: "POST",
+      body: undefined,
+    });
+  });
+
+  it("posts a real run without a query", async () => {
+    vi.mocked(browserApiFetch).mockResolvedValue(Response.json({ ...report, dryRun: false }));
+    await migrateProviderSecrets({ dryRun: false });
+    expect(lastCall().path).toBe("/api/admin/model-providers/migrate-secrets");
+  });
+
+  it("surfaces the API error message", async () => {
+    vi.mocked(browserApiFetch).mockResolvedValue(
+      Response.json({ error: "Forbidden" }, { status: 403 })
+    );
+    await expect(migrateProviderSecrets({ dryRun: false })).rejects.toThrow("Forbidden");
+  });
+
+  it("rejects a malformed report", async () => {
+    vi.mocked(browserApiFetch).mockResolvedValue(Response.json({ nope: true }));
+    await expect(migrateProviderSecrets({ dryRun: true })).rejects.toThrow(
+      "Invalid model provider response"
+    );
   });
 });

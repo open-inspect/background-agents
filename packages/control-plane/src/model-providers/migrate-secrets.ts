@@ -8,7 +8,15 @@
  */
 
 import { MODEL_PROVIDERS, type CredentialField } from "@open-inspect/shared/model-providers";
-import type { ApiKeyFieldValue, ModelProviderId } from "@open-inspect/shared/model-providers";
+import type {
+  ApiKeyFieldValue,
+  MigrationConflict,
+  MigrationReport,
+  MigrationScopeRef,
+  MigrationSkip,
+  MigrationSource,
+  ModelProviderId,
+} from "@open-inspect/shared/model-providers";
 import { decryptToken } from "../auth/crypto";
 import type { SqlDatabase } from "../db/sql-database";
 import { PROVIDER_CREDENTIAL_ENV_VARS } from "../db/secrets-validation";
@@ -27,12 +35,6 @@ export type SecretScope =
   | { kind: "team"; id: string }
   | { kind: "repo"; id: string; repoId: number }
   | { kind: "environment"; id: string };
-
-/** A scope reference safe to return from the API. */
-export interface ScopeRef {
-  kind: SecretScope["kind"];
-  id?: string;
-}
 
 export interface SecretCandidate {
   scope: SecretScope;
@@ -61,7 +63,7 @@ function providerTargets(): ProviderTarget[] {
   });
 }
 
-function scopeRef(scope: SecretScope): ScopeRef {
+function scopeRef(scope: SecretScope): MigrationScopeRef {
   return scope.kind === "global" ? { kind: "global" } : { kind: scope.kind, id: scope.id };
 }
 
@@ -69,18 +71,7 @@ export interface PlannedMigration {
   provider: ModelProviderId;
   fields: Record<string, ApiKeyFieldValue>;
   /** Scope each env var's value came from. */
-  sources: Array<{ envVar: string; scope: ScopeRef }>;
-}
-
-export interface MigrationConflict {
-  provider: ModelProviderId;
-  envVar: string;
-  scopes: ScopeRef[];
-}
-
-export interface MigrationSkip {
-  provider: ModelProviderId;
-  reason: "already_configured" | "incomplete";
+  sources: MigrationSource[];
 }
 
 export interface MigrationPlan {
@@ -124,7 +115,7 @@ export function planProviderSecretMigration(
     }
 
     const fields: Record<string, ApiKeyFieldValue> = {};
-    const sources: PlannedMigration["sources"] = [];
+    const sources: MigrationSource[] = [];
     const chosen = new Map<string, string>();
     let conflicted = false;
     for (const { field, envVar } of target.fields) {
@@ -186,10 +177,10 @@ function storedValuesByEnvVar(
 export function selectDeletions(
   plan: MigrationPlan,
   succeeded: ReadonlySet<ModelProviderId>
-): { deletions: PlannedDeletion[]; leftovers: Array<{ scope: ScopeRef; key: string }> } {
+): { deletions: PlannedDeletion[]; leftovers: Array<{ scope: MigrationScopeRef; key: string }> } {
   const targets = providerTargets();
   const deletions: PlannedDeletion[] = [];
-  const leftovers: Array<{ scope: ScopeRef; key: string }> = [];
+  const leftovers: Array<{ scope: MigrationScopeRef; key: string }> = [];
   for (const candidate of plan.candidates) {
     const envVar = candidate.key.toUpperCase();
     const owners = targets.filter((t) => t.fields.some((f) => f.envVar === envVar));
@@ -209,19 +200,6 @@ export function selectDeletions(
     }
   }
   return { deletions, leftovers };
-}
-
-export interface MigrationReport {
-  dryRun: boolean;
-  migrated: Array<{ provider: ModelProviderId; sources: PlannedMigration["sources"] }>;
-  skipped: Array<
-    MigrationSkip | { provider: ModelProviderId; reason: "write_failed" | "decrypt_failed" }
-  >;
-  conflicts: MigrationConflict[];
-  /** Originals removed, or that would be removed in a dry run. */
-  deleted: Array<{ scope: ScopeRef; key: string }>;
-  /** Scoped values that differ from the migrated one; kept, and ignored at runtime. */
-  leftovers: Array<{ scope: ScopeRef; key: string }>;
 }
 
 const ENV_VAR_LIST = [...PROVIDER_CREDENTIAL_ENV_VARS];

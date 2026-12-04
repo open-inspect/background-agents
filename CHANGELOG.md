@@ -26,9 +26,9 @@ release.
 
 **Upgrade note.** Remove `anthropic_api_key` from your `terraform.tfvars` and workflows, then
 re-enter the Anthropic key under **Settings > Model Providers**. For keys saved as scoped secrets,
-an administrator can run `POST /admin/model-providers/migrate-secrets` once (add `?dryRun=true` to
-preview). It copies them into the provider store with the global value winning, reports and skips
-conflicting scoped values, and deletes the originals that migrated.
+an administrator can run the migration once from **Settings > Migrations** (**Preview** shows the
+result first). It copies them into the provider store with the global value winning, reports and
+skips conflicting scoped values, and deletes the originals that migrated.
 
 ## December 3, 2026
 

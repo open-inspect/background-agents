@@ -1,8 +1,10 @@
-import useSWR from "swr";
+import useSWR, { mutate } from "swr";
 import { z } from "zod";
 import {
   modelProviderConnectionStatusSchema,
+  migrationReportSchema,
   type ApiKeyFieldValue,
+  type MigrationReport,
   type ModelProviderConnectionStatus,
   type ModelProviderId,
 } from "@open-inspect/shared/model-providers";
@@ -155,4 +157,20 @@ export async function verifyProviderApiKey(
     method: "POST",
     body: options.fields ? { fields: options.fields } : {},
   });
+}
+
+/**
+ * Runs the one-time move of provider API keys from scoped secrets into Model Providers, or with
+ * `dryRun` only reports what it would do. A real run refreshes the shared provider status.
+ */
+export async function migrateProviderSecrets(options: {
+  dryRun: boolean;
+}): Promise<MigrationReport> {
+  const report = await requestJson(
+    `/api/admin/model-providers/migrate-secrets${options.dryRun ? "?dryRun=true" : ""}`,
+    migrationReportSchema,
+    { method: "POST" }
+  );
+  if (!options.dryRun) await mutate(MODEL_PROVIDERS_KEY);
+  return report;
 }

@@ -60,12 +60,12 @@ Provider API keys can only be connected here, never as scoped secrets:
 
 <Callout type="warn" title="Upgrading from secrets or the Terraform key">
   Keys that used to live as scoped secrets stop working until they are connected here. An
-  administrator can copy them in one step with `POST /admin/model-providers/migrate-secrets` (add
-  `?dryRun=true` to preview). It prefers the global value, reports and skips conflicting scoped
-  values, and deletes the originals it migrated. The `anthropic_api_key` Terraform variable and the
-  Modal `llm-api-keys` secret are no longer used: remove the variable from your tfvars, re-enter the
-  Anthropic key under Model Providers, and delete the leftover `llm-api-keys` secret from Modal
-  yourself (Terraform does not remove an existing one).
+  administrator can copy them in one step from **Settings > Migrations** (use **Preview** first). It
+  prefers the global value, reports and skips conflicting scoped values, and deletes the originals
+  it migrated. The `anthropic_api_key` Terraform variable and the Modal `llm-api-keys` secret are no
+  longer used: remove the variable from your tfvars, re-enter the Anthropic key under Model
+  Providers, and delete the leftover `llm-api-keys` secret from Modal yourself (Terraform does not
+  remove an existing one).
 </Callout>
 
 ## Connect a subscription

@@ -9,6 +9,7 @@ import {
   KeyboardIcon,
   KeyIcon,
   ModelIcon,
+  RefreshIcon,
   SparkleIcon,
   TerminalIcon,
 } from "@/components/ui/icons";
@@ -321,6 +322,17 @@ export const SETTINGS_GROUPS = [
           import("./data-controls-settings").then(
             ({ DataControlsSettings }) => DataControlsSettings
           )
+        ),
+      },
+      {
+        id: "migrations",
+        label: "Migrations",
+        description: "Run one-time data migrations",
+        keywords: "migrate upgrade secrets api keys providers",
+        icon: RefreshIcon,
+        visibility: anyOf(allOf("global_secrets.manage", "provider_accounts.manage")),
+        panel: lazyPanel(() =>
+          import("./migrations-settings").then(({ MigrationsSettings }) => MigrationsSettings)
         ),
       },
     ],

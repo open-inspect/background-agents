@@ -236,6 +236,76 @@ export const modelProviderIdSchema = z.enum(
   MODEL_PROVIDERS.map((provider) => provider.id) as [ModelProviderId, ...ModelProviderId[]]
 );
 
+/** A scope a provider API key secret was defined at, safe to return from the API. */
+export interface MigrationScopeRef {
+  kind: "global" | "team" | "repo" | "environment";
+  id?: string;
+}
+
+/** Where one env var of a migrated provider credential came from. */
+export interface MigrationSource {
+  envVar: string;
+  scope: MigrationScopeRef;
+}
+
+/** An env var with differing values across scopes and no global value to prefer. */
+export interface MigrationConflict {
+  provider: ModelProviderId;
+  envVar: string;
+  scopes: MigrationScopeRef[];
+}
+
+/** Why a provider was left out of the migration. */
+export type MigrationSkipReason =
+  "already_configured" | "incomplete" | "write_failed" | "decrypt_failed";
+
+export interface MigrationSkip {
+  provider: ModelProviderId;
+  reason: MigrationSkipReason;
+}
+
+/** Result of `POST /admin/model-providers/migrate-secrets`. Never carries secret values. */
+export interface MigrationReport {
+  dryRun: boolean;
+  migrated: Array<{ provider: ModelProviderId; sources: MigrationSource[] }>;
+  skipped: MigrationSkip[];
+  conflicts: MigrationConflict[];
+  /** Originals removed, or that would be removed in a dry run. */
+  deleted: Array<{ scope: MigrationScopeRef; key: string }>;
+  /** Scoped values that differ from the migrated one; kept, and ignored at runtime. */
+  leftovers: Array<{ scope: MigrationScopeRef; key: string }>;
+}
+
+const migrationScopeRefSchema = z.object({
+  kind: z.enum(["global", "team", "repo", "environment"]),
+  id: z.string().optional(),
+});
+
+export const migrationReportSchema: z.ZodType<MigrationReport> = z.object({
+  dryRun: z.boolean(),
+  migrated: z.array(
+    z.object({
+      provider: modelProviderIdSchema,
+      sources: z.array(z.object({ envVar: z.string(), scope: migrationScopeRefSchema })),
+    })
+  ),
+  skipped: z.array(
+    z.object({
+      provider: modelProviderIdSchema,
+      reason: z.enum(["already_configured", "incomplete", "write_failed", "decrypt_failed"]),
+    })
+  ),
+  conflicts: z.array(
+    z.object({
+      provider: modelProviderIdSchema,
+      envVar: z.string(),
+      scopes: z.array(migrationScopeRefSchema),
+    })
+  ),
+  deleted: z.array(z.object({ scope: migrationScopeRefSchema, key: z.string() })),
+  leftovers: z.array(z.object({ scope: migrationScopeRefSchema, key: z.string() })),
+});
+
 export const modelProviderConnectionStatusSchema = z.object({
   id: z.enum(
     MODEL_PROVIDERS.map((provider) => provider.id) as [ModelProviderId, ...ModelProviderId[]]

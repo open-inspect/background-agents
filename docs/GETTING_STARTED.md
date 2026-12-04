@@ -1842,8 +1842,8 @@ Earlier releases took the Anthropic key from the `anthropic_api_key` Terraform v
 `llm-api-keys` secret) and provider keys from scoped secrets. Remove `anthropic_api_key` from
 `terraform.tfvars` (and `TF_VAR_anthropic_api_key` from your workflows), then re-enter the key under
 **Settings > Model Providers**. Provider keys saved as global, team, repository, or environment
-secrets are ignored; copy them with the one-time `POST /admin/model-providers/migrate-secrets` admin
-endpoint (add `?dryRun=true` to preview). See the [changelog](../CHANGELOG.md) for details.
+secrets are ignored; an administrator can copy them once from **Settings > Migrations**. See the
+[changelog](../CHANGELOG.md) for details.
 
 ### Vercel provider error when using `web_platform = "cloudflare"`
 
