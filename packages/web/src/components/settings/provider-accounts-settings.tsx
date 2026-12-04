@@ -332,6 +332,8 @@ function LegacyReconnectForm({
 export function ProviderAccountsSettings() {
   const { hasPermission } = useCurrentUserAuthorization();
   const canManage = hasPermission("provider_accounts.manage");
+  // Matches the Migrations page's visibility in the settings registry.
+  const canMigrate = canManage && hasPermission("global_secrets.manage");
   const { providers, accounts, defaults, loading, error, refresh } = useProviderAccounts();
   const {
     providers: statuses,
@@ -905,6 +907,21 @@ export function ProviderAccountsSettings() {
             </ul>
           </div>
         )}
+
+      {canMigrate && statuses.length > 0 && !statuses.some(isProviderConnected) && (
+        <p
+          role="note"
+          className="rounded-md border border-warning/40 bg-warning-muted px-4 py-3 text-sm text-foreground"
+        >
+          <span aria-hidden="true">⚠️ </span>
+          No providers are connected. Provider API keys saved as secrets before this upgrade can be
+          moved here from{" "}
+          <a href="/settings?tab=migrations" className="font-medium underline">
+            Settings &gt; Migrations
+          </a>
+          .
+        </p>
+      )}
 
       {statuses.length === 0 ? (
         <div className="rounded-md border border-border-muted p-4 text-sm text-muted-foreground">

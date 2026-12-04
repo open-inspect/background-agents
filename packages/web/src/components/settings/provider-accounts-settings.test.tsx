@@ -208,6 +208,48 @@ describe("ProviderAccountsSettings", () => {
     };
   });
 
+  describe("migration hint", () => {
+    const disconnected: ModelProviderConnectionStatus[] = [
+      {
+        id: "openai",
+        subscription: { connected: false, accounts: 0 },
+        apiKey: { configured: false },
+      },
+      { id: "xai", subscription: { connected: false, accounts: 0 }, apiKey: { configured: false } },
+    ];
+    const hint = () => screen.queryByRole("link", { name: "Settings > Migrations" });
+
+    it("links admins to Migrations when no provider is connected", () => {
+      modelProvidersResult = disconnected;
+      accountsResult = [];
+
+      render(<ProviderAccountsSettings />);
+
+      expect(hint()).toHaveAttribute("href", "/settings?tab=migrations");
+    });
+
+    it("is hidden once any provider is connected", () => {
+      modelProvidersResult = [
+        disconnected[0],
+        { ...disconnected[1], apiKey: { configured: true } },
+      ];
+
+      render(<ProviderAccountsSettings />);
+
+      expect(hint()).not.toBeInTheDocument();
+    });
+
+    it("is hidden from users who cannot run migrations", () => {
+      modelProvidersResult = disconnected;
+      accountsResult = [];
+      allowedPermissions = new Set(["provider_accounts.read", "provider_accounts.manage"]);
+
+      render(<ProviderAccountsSettings />);
+
+      expect(hint()).not.toBeInTheDocument();
+    });
+  });
+
   it("keeps read-only account details visible without management actions", () => {
     allowedPermissions = new Set(["provider_accounts.read"]);
 
