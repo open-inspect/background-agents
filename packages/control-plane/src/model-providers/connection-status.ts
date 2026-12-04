@@ -19,6 +19,11 @@ interface ConnectionStatusEnv {
  * account counts only while it is `active` and not archived; `disabled` and
  * `reconnect_required` accounts cannot serve a request. API keys are detected
  * by secret name only, and no secret value is read or decrypted.
+ *
+ * A provider whose subscription is signed in by its harness inside the session
+ * (Google) is always connected: each user signs in to their own account there,
+ * so there is nothing to set up first. Its accounts are personal, so they are
+ * not counted here and report 0.
  */
 export async function getModelProviderConnectionStatuses(
   db: SqlDatabase,
@@ -41,10 +46,15 @@ export async function getModelProviderConnectionStatuses(
 
   return MODEL_PROVIDERS.filter((provider) => noopEnabled || provider.id !== "noop").map(
     (provider): ModelProviderConnectionStatus => {
-      const accounts = activeAccounts.get(provider.id) ?? 0;
+      const signsInInSession =
+        "subscription" in provider && provider.subscription.kind === "harness_sign_in";
+      const accounts = signsInInSession ? 0 : (activeAccounts.get(provider.id) ?? 0);
       return {
         id: provider.id,
-        subscription: "subscription" in provider ? { connected: accounts > 0, accounts } : null,
+        subscription:
+          "subscription" in provider
+            ? { connected: signsInInSession || accounts > 0, accounts }
+            : null,
         apiKey:
           "apiKey" in provider
             ? {

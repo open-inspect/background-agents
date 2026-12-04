@@ -5,6 +5,8 @@ import {
   getHarnessCapabilities,
   getHarnessReasoningConfig,
   getValidHarnessOrDefault,
+  harnessRunsOnOwnerSubscription,
+  OWNER_SUBSCRIPTION_PROMPT_MESSAGE,
 } from "@open-inspect/shared/harnesses";
 import { inheritReasoningEffort } from "../harness-admission";
 import { generateId, hashToken } from "../auth/crypto";
@@ -63,6 +65,7 @@ import type {
   EnqueuePromptCoreData,
   PromptMessageData,
 } from "./message-queue-types";
+import { looksLikeSignInCode, SIGN_IN_CODE_PLACEHOLDER } from "./sign-in-code";
 
 const AUTOFIX_ATTEMPT_WINDOW_MS = 24 * 60 * 60 * 1_000;
 const STUCK_PROCESSING_ERROR = "Execution timed out (stuck processing)";
@@ -459,7 +462,9 @@ export class SessionMessageQueue {
       message.reasoning_effort ?? inheritedReasoningEffort
     );
     const authenticationError =
-      harnessIncompatibility?.message ?? (await this.getProviderAuthenticationError(resolvedModel));
+      harnessIncompatibility?.message ??
+      this.ownerSubscriptionPromptError(message.author_canonical_user_id ?? null) ??
+      (await this.getProviderAuthenticationError(resolvedModel));
     if (!this.mayDispatch()) return;
     if (this.repository.getSession()?.budget_exhausted === 1) return;
     if (authenticationError) {
@@ -566,7 +571,7 @@ export class SessionMessageQueue {
     const command: SandboxCommand = {
       type: "prompt",
       messageId: message.id,
-      content: message.content,
+      content: message.sign_in_code ?? message.content,
       model: resolvedModel,
       reasoningEffort: resolvedEffort,
       author: {
@@ -640,6 +645,7 @@ export class SessionMessageQueue {
       await this.sandboxLifecycle.terminateUnresponsiveSandbox("prompt_dispatch_send_failed");
       await this.executionStop.resumeAfterSandboxTermination();
     } else {
+      if (message.sign_in_code) this.messageRepository.clearSignInCode(message.id);
       this.messenger.broadcast({ type: "sandbox_event", event: userMessageEvent });
       this.messenger.broadcast({ type: "processing_status", isProcessing: true });
       try {
@@ -921,6 +927,12 @@ export class SessionMessageQueue {
       // mutable model/auth policy is consulted: it is not new work.
       const duplicate = this.findDuplicatePrompt(data, requestFingerprint);
       if (duplicate) return duplicate;
+      const ownerError = this.ownerSubscriptionPromptError(
+        data.promptAccountUserId !== undefined
+          ? data.promptAccountUserId
+          : (data.canonicalUserId ?? data.participant.canonical_user_id ?? null)
+      );
+      if (ownerError) throw new HarnessModelIncompatibleError(ownerError);
       const modelError = await this.getProviderAuthenticationError(
         data.model || session?.model || DEFAULT_MODEL
       );
@@ -979,10 +991,15 @@ export class SessionMessageQueue {
       this.log,
       getValidHarnessOrDefault(this.repository.getSession()?.harness)
     );
+    // A code answering a pending in-session sign-in never enters the transcript.
+    // The harness reads only the text, so an attachment does not change that.
+    const holdsSignInCode =
+      this.repository.getSession()?.sign_in_pending === 1 && looksLikeSignInCode(data.content);
     try {
       // A failed insert rejects the prompt, so it must not keep the identity either.
       this.repository.transaction(() => {
         const participant = this.storeAdmittedIdentity(data);
+        if (holdsSignInCode) this.repository.setSignInPending(false);
         this.messageRepository.createMessageWithAttachments(
           {
             id: messageId,
@@ -993,7 +1010,8 @@ export class SessionMessageQueue {
                 : (participant.canonical_user_id ?? null),
             admittedCanonicalUserId: data.admittedCanonicalUserId,
             mcpEligible: data.mcpEligible,
-            content: data.content,
+            content: holdsSignInCode ? SIGN_IN_CODE_PLACEHOLDER : data.content,
+            signInCode: holdsSignInCode ? data.content : null,
             source: data.source,
             model: messageModel,
             reasoningEffort: messageReasoningEffort,
@@ -1046,6 +1064,20 @@ export class SessionMessageQueue {
    * Called in the insert's transaction, after the request's last await: a deduplicated
    * or conflicting retry may carry an older snapshot than a later request already stored.
    */
+  /**
+   * On a harness that runs on its owner's personal subscription (Antigravity),
+   * only the session owner may prompt; anyone else would spend the owner's
+   * individual entitlement. Null when the prompt may proceed.
+   */
+  private ownerSubscriptionPromptError(authorCanonicalUserId: string | null): string | null {
+    const harness = getValidHarnessOrDefault(this.repository.getSession()?.harness);
+    if (!harnessRunsOnOwnerSubscription(harness)) return null;
+    const owner = this.participantRepository
+      .listParticipants()
+      .find((participant) => participant.role === "owner")?.canonical_user_id;
+    return owner && authorCanonicalUserId === owner ? null : OWNER_SUBSCRIPTION_PROMPT_MESSAGE;
+  }
+
   private storeAdmittedIdentity(data: EnqueuePromptCoreData): ParticipantRow {
     const { participant, canonicalUserId, scmEnrichment } = data;
     if (!canonicalUserId && scmEnrichment === undefined) return participant;

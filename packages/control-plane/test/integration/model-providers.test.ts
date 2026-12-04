@@ -36,12 +36,15 @@ describe("GET /model-providers", () => {
     expect((await SELF.fetch("https://test.local/model-providers")).status).toBe(401);
   });
 
-  it("lists every catalog provider except hidden noop, all disconnected when empty", async () => {
+  it("lists every catalog provider except hidden noop, only Google connected when empty", async () => {
     const list = await providers();
     expect(list.map((p) => p.id)).toEqual(
       MODEL_PROVIDERS.filter((p) => p.id !== "noop").map((p) => p.id)
     );
-    expect(list.every((p) => !p.subscription?.connected && !p.apiKey?.configured)).toBe(true);
+    // Google is signed in inside the session, so it needs no workspace setup.
+    expect(
+      list.filter((p) => p.subscription?.connected || p.apiKey?.configured).map((p) => p.id)
+    ).toEqual(["google"]);
     expect(list.find((p) => p.id === "deepseek")).toEqual({
       id: "deepseek",
       subscription: null,
@@ -56,6 +59,7 @@ describe("GET /model-providers", () => {
     await insertAccount("a4", "openai", "reconnect_required");
     await insertAccount("a5", "openai", "active", 5);
     await insertAccount("a6", "xai", "disabled");
+    await insertAccount("a7", "google", "active");
 
     const list = await providers();
     expect(list.find((p) => p.id === "openai")?.subscription).toEqual({
@@ -64,6 +68,11 @@ describe("GET /model-providers", () => {
     });
     expect(list.find((p) => p.id === "xai")?.subscription).toEqual({
       connected: false,
+      accounts: 0,
+    });
+    // Personal accounts are not workspace-wide and are not counted.
+    expect(list.find((p) => p.id === "google")?.subscription).toEqual({
+      connected: true,
       accounts: 0,
     });
   });
@@ -90,12 +99,12 @@ describe("GET /model-providers", () => {
 describe("GET /model-preferences connectedProviders", () => {
   beforeEach(cleanD1Tables);
 
-  it("is empty with no connected provider", async () => {
+  it("lists only Google with no workspace provider connected", async () => {
     const response = await serviceFetch("https://test.local/model-preferences");
     expect(await response.json()).toEqual({
       enabledModels: DEFAULT_ENABLED_MODELS,
       revision: 0,
-      connectedProviders: [],
+      connectedProviders: ["google"],
     });
   });
 
@@ -107,6 +116,6 @@ describe("GET /model-preferences connectedProviders", () => {
     const response = await serviceFetch("https://test.local/model-preferences?strict=true");
     expect(response.status).toBe(200);
     const body = await response.json<{ connectedProviders: string[] }>();
-    expect(body.connectedProviders.sort()).toEqual(["deepseek", "openai"]);
+    expect(body.connectedProviders.sort()).toEqual(["deepseek", "google", "openai"]);
   });
 });

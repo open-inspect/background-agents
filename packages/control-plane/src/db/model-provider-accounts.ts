@@ -26,6 +26,8 @@ interface AccountRow {
   updated_at: number;
   archived_at: number | null;
   lifecycle_version: number;
+  pending_confirmation_session_id?: string | null;
+  reported_email?: string | null;
 }
 
 export interface CreateModelProviderAccount {
@@ -36,6 +38,10 @@ export interface CreateModelProviderAccount {
   status?: ModelProviderAccountStatus;
   actorId?: string | null;
   lastVerifiedAt?: number | null;
+  /** The session a sandbox sign-in came from; the account waits for its owner. */
+  pendingConfirmationSessionId?: string | null;
+  /** The Google address a session sign-in reported; unverified. */
+  reportedEmail?: string | null;
   now?: number;
 }
 
@@ -59,6 +65,12 @@ function toAccount(row: AccountRow): ModelProviderAccount {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     archivedAt: row.archived_at,
+    ...(row.pending_confirmation_session_id
+      ? {
+          pendingConfirmation: true,
+          ...(row.reported_email ? { reportedEmail: row.reported_email } : {}),
+        }
+      : {}),
   };
 }
 
@@ -81,8 +93,8 @@ export class ModelProviderAccountStore {
         `INSERT INTO model_provider_accounts (
            id, provider, display_name, external_account_id,
            status, created_by, updated_by, last_verified_at,
-           created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           created_at, updated_at, pending_confirmation_session_id, reported_email
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         input.id,
@@ -94,8 +106,93 @@ export class ModelProviderAccountStore {
         input.actorId ?? null,
         input.lastVerifiedAt ?? null,
         now,
-        now
+        now,
+        input.pendingConfirmationSessionId ?? null,
+        input.reportedEmail ?? null
       );
+  }
+
+  /**
+   * When the owner confirms a session sign-in, archive their other unconfirmed
+   * accounts that reported the same address. Runs before the confirmation in
+   * the same batch, while the confirmed account still carries the address.
+   * Only the owner's own confirmation calls this; an upload never archives.
+   */
+  /**
+   * Archive the unconfirmed sign-ins a session uploaded before, so a session
+   * holds at most one. Only that session's own pending accounts are touched.
+   */
+  bindArchivePendingFromSession(
+    provider: string,
+    sessionId: string,
+    ownerUserId: string,
+    now = Date.now()
+  ): SqlStatement {
+    return this.db
+      .prepare(
+        `UPDATE model_provider_accounts
+         SET archived_at = ?, updated_by = ?, updated_at = ?,
+             lifecycle_version = lifecycle_version + 1
+         WHERE provider = ? AND created_by = ? AND pending_confirmation_session_id = ?
+           AND archived_at IS NULL AND status = 'disabled'`
+      )
+      .bind(now, ownerUserId, now, provider, ownerUserId, sessionId);
+  }
+
+  bindArchiveOtherPendingWithSameReport(
+    confirmedId: string,
+    ownerUserId: string,
+    now = Date.now()
+  ): SqlStatement {
+    return this.db
+      .prepare(
+        `UPDATE model_provider_accounts
+         SET archived_at = ?, updated_by = ?, updated_at = ?,
+             lifecycle_version = lifecycle_version + 1
+         WHERE id != ? AND created_by = ? AND archived_at IS NULL AND status = 'disabled'
+           AND pending_confirmation_session_id IS NOT NULL
+           AND reported_email = (
+             SELECT reported_email FROM model_provider_accounts
+             WHERE id = ? AND created_by = ? AND archived_at IS NULL AND status = 'disabled'
+               AND pending_confirmation_session_id IS NOT NULL
+           )
+           AND provider = (SELECT provider FROM model_provider_accounts WHERE id = ?)`
+      )
+      .bind(now, ownerUserId, now, confirmedId, ownerUserId, confirmedId, ownerUserId, confirmedId);
+  }
+
+  /** The session an unconfirmed sandbox sign-in came from, or null once confirmed. */
+  async getPendingConfirmationSessionId(id: string): Promise<string | null> {
+    const row = await this.db
+      .prepare(
+        `SELECT pending_confirmation_session_id FROM model_provider_accounts
+         WHERE id = ? AND archived_at IS NULL`
+      )
+      .bind(id)
+      .first<{ pending_confirmation_session_id: string | null }>();
+    return row?.pending_confirmation_session_id ?? null;
+  }
+
+  /**
+   * The owner confirms an account a session sign-in saved: it becomes active
+   * and is no longer tied to that session. Only the account's creator can
+   * confirm it, and only while it is still waiting.
+   */
+  /**
+   * Activates an account a session sign-in saved, for its owner only. Run it in
+   * the same batch as any write that depends on the account being active.
+   */
+  bindConfirmPending(id: string, ownerUserId: string, now = Date.now()): SqlStatement {
+    return this.db
+      .prepare(
+        `UPDATE model_provider_accounts
+         SET status = 'active', pending_confirmation_session_id = NULL,
+             display_name = COALESCE(reported_email, display_name), reported_email = NULL,
+             updated_by = ?, updated_at = ?, lifecycle_version = lifecycle_version + 1
+         WHERE id = ? AND created_by = ? AND archived_at IS NULL
+           AND status = 'disabled' AND pending_confirmation_session_id IS NOT NULL`
+      )
+      .bind(ownerUserId, now, id, ownerUserId);
   }
 
   async getById(id: string): Promise<ModelProviderAccount | null> {
@@ -163,7 +260,9 @@ export class ModelProviderAccountStore {
       .prepare(
         `UPDATE model_provider_accounts
          SET external_account_id = ?, status = ?, updated_by = ?, last_verified_at = ?,
-             updated_at = ?, lifecycle_version = lifecycle_version + 1
+             updated_at = ?, lifecycle_version = lifecycle_version + 1,
+             pending_confirmation_session_id = CASE WHEN ? = 'active' THEN NULL
+               ELSE pending_confirmation_session_id END
          WHERE id = ? AND archived_at IS NULL AND EXISTS (
            SELECT 1 FROM model_provider_account_credentials
            WHERE provider_account_id = model_provider_accounts.id
@@ -177,6 +276,7 @@ export class ModelProviderAccountStore {
         input.actorId,
         input.lastVerifiedAt,
         input.now,
+        input.status,
         id,
         input.credentialVersion,
         input.encryptedPayload,
@@ -230,10 +330,12 @@ export class ModelProviderAccountStore {
       .prepare(
         `UPDATE model_provider_accounts
          SET status = ?, updated_by = ?, updated_at = ?,
+             pending_confirmation_session_id = CASE WHEN ? = 'active' THEN NULL
+               ELSE pending_confirmation_session_id END,
              lifecycle_version = lifecycle_version + 1
          WHERE id = ? AND archived_at IS NULL`
       )
-      .bind(status, actorId, now, id)
+      .bind(status, actorId, now, status, id)
       .run();
     return result.meta.changes > 0;
   }

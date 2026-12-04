@@ -58,7 +58,7 @@ describe("Model preferences API", () => {
     expect(await response.json()).toEqual({
       enabledModels: DEFAULT_ENABLED_MODELS,
       revision: 0,
-      connectedProviders: [],
+      connectedProviders: ["google"],
     });
   });
 
@@ -71,7 +71,7 @@ describe("Model preferences API", () => {
     expect(await response.json()).toEqual({
       enabledModels: ["openai/gpt-5.4"],
       revision: 1,
-      connectedProviders: [],
+      connectedProviders: ["google"],
     });
   });
 
@@ -85,7 +85,7 @@ describe("Model preferences API", () => {
     expect(await response.json()).toEqual({
       enabledModels: ["openai/gpt-5.4", "anthropic/claude-sonnet-4-6"],
       revision: 1,
-      connectedProviders: [],
+      connectedProviders: ["google"],
     });
     expect(await getStoredModels()).toEqual(stored);
   });
@@ -98,7 +98,7 @@ describe("Model preferences API", () => {
     expect(await response.json()).toEqual({
       enabledModels: ["openai/gpt-5.4", "anthropic/claude-sonnet-4-6"],
       revision: 1,
-      connectedProviders: [],
+      connectedProviders: ["google"],
     });
   });
 
@@ -110,7 +110,7 @@ describe("Model preferences API", () => {
     expect(await response.json()).toEqual({
       enabledModels: DEFAULT_ENABLED_MODELS,
       revision: 1,
-      connectedProviders: [],
+      connectedProviders: ["google"],
     });
   });
 
@@ -123,7 +123,7 @@ describe("Model preferences API", () => {
     expect(await response.json()).toEqual({
       enabledModels: DEFAULT_ENABLED_MODELS,
       revision: 1,
-      connectedProviders: [],
+      connectedProviders: ["google"],
     });
   });
 

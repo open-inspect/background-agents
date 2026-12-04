@@ -2,14 +2,20 @@
 /// <reference types="@testing-library/jest-dom" />
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import * as matchers from "@testing-library/jest-dom/matchers";
 import { toast } from "sonner";
 import type {
   ModelProviderAccount,
   ModelProviderAccountDefault,
+  SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
-import { ProviderAccountsSettings } from "./provider-accounts-settings";
+import {
+  HARNESS_SIGN_IN_INSTRUCTIONS,
+  PENDING_CONFIRMATION_HINT,
+  reportedEmailHint,
+  ProviderAccountsSettings,
+} from "./provider-accounts-settings";
 import { CHATGPT_DEVICE_AUTHORIZATION_SETTINGS_URL } from "./provider-device-authorization-dialog";
 import { ANTHROPIC_CREDENTIAL_ROTATION_WARNING } from "./provider-authorization-code-dialog";
 
@@ -18,6 +24,9 @@ afterEach(cleanup);
 
 const refresh = vi.fn();
 const runAction = vi.fn();
+const archiveAccount = vi.fn();
+const confirmAccount = vi.fn();
+const clearPersonalDefault = vi.fn();
 const setDefault = vi.fn();
 const startAuthorization = vi.fn();
 const pollAuthorization = vi.fn();
@@ -28,7 +37,11 @@ const startAuthorizationCode = vi.fn();
 const completeAuthorizationCode = vi.fn();
 const cancelAuthorizationCode = vi.fn();
 let legacyCredentialsResult: Record<string, unknown>;
-const providers = [
+const providers: {
+  provider: SubscriptionProviderId;
+  displayName: string;
+  subscriptionName: string;
+}[] = [
   { provider: "openai" as const, displayName: "OpenAI", subscriptionName: "ChatGPT" },
   { provider: "xai" as const, displayName: "xAI", subscriptionName: "SuperGrok" },
   { provider: "anthropic" as const, displayName: "Anthropic", subscriptionName: "Claude" },
@@ -84,7 +97,9 @@ vi.mock("@/hooks/use-provider-accounts", () => ({
   }),
   useLegacyProviderCredentials: () => legacyCredentialsResult,
   runProviderAccountAction: (...args: unknown[]) => runAction(...args),
-  archiveProviderAccount: vi.fn(),
+  archiveProviderAccount: (...args: unknown[]) => archiveAccount(...args),
+  confirmPersonalProviderAccount: (...args: unknown[]) => confirmAccount(...args),
+  clearPersonalProviderAccountDefault: (...args: unknown[]) => clearPersonalDefault(...args),
   connectProviderAccount: (...args: unknown[]) => connectAccount(...args),
   reconnectProviderAccount: (...args: unknown[]) => reconnectAccount(...args),
   renameProviderAccount: vi.fn(),
@@ -731,5 +746,128 @@ describe("ProviderAccountsSettings", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Failed to inspect legacy OAuth credentials."
     );
+  });
+});
+
+describe("ProviderAccountsSettings personal Google accounts", () => {
+  const google = {
+    provider: "google" as const,
+    displayName: "Google",
+    subscriptionName: "Google AI",
+  };
+  const googleAccount = {
+    ...account,
+    id: "c".repeat(32),
+    provider: "google" as const,
+    displayName: "me@example.com",
+    externalAccountId: "me@example.com",
+    createdBy: "user-1",
+  };
+  const secondGoogleAccount = {
+    ...googleAccount,
+    id: "d".repeat(32),
+    displayName: "other@example.com",
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    refresh.mockResolvedValue(undefined);
+    setDefault.mockResolvedValue(undefined);
+    archiveAccount.mockResolvedValue(undefined);
+    confirmAccount.mockResolvedValue(undefined);
+    clearPersonalDefault.mockResolvedValue(undefined);
+    providers.push(google);
+    accountsResult = [googleAccount, secondGoogleAccount];
+    defaultsResult = [
+      {
+        provider: "google",
+        providerAccountId: googleAccount.id,
+        unattendedMode: "provider_account",
+        createdBy: "user-1",
+        updatedBy: "user-1",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    // A member: reads accounts and manages only their own personal ones.
+    allowedPermissions = new Set(["provider_accounts.read", "provider_accounts.manage_own"]);
+    legacyCredentialsResult = { loading: false, legacyKeys: [] };
+  });
+
+  afterEach(() => {
+    providers.splice(providers.indexOf(google), 1);
+  });
+
+  it("shows the sign-in instructions instead of a connect action", () => {
+    render(<ProviderAccountsSettings />);
+    const card = screen.getByRole("region", { name: "Google AI accounts" });
+    expect(card).toHaveTextContent(HARNESS_SIGN_IN_INSTRUCTIONS);
+    expect(HARNESS_SIGN_IN_INSTRUCTIONS).toBe(
+      "Sign in from an Antigravity session: start a session on the Antigravity harness and follow the sign-in link."
+    );
+    expect(card).toHaveTextContent("me@example.com");
+    expect(screen.queryByRole("button", { name: /Add account/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reconnect" })).not.toBeInTheDocument();
+  });
+
+  it("lets the owner set their default and remove an account", async () => {
+    render(<ProviderAccountsSettings />);
+    fireEvent.click(screen.getByRole("button", { name: "Make default" }));
+    await waitFor(() =>
+      expect(setDefault).toHaveBeenCalledWith("google", secondGoogleAccount.id, "provider_account")
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Remove this account?")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(archiveAccount).toHaveBeenCalledWith(googleAccount.id, "google"));
+  });
+
+  it("lets the owner clear their default so the next session signs in", async () => {
+    render(<ProviderAccountsSettings />);
+    // Only the default account offers it.
+    fireEvent.click(screen.getByRole("button", { name: "Clear default" }));
+    await waitFor(() => expect(clearPersonalDefault).toHaveBeenCalledWith("google"));
+    expect(toast.success).toHaveBeenCalledWith("Default cleared");
+  });
+
+  it("asks the owner to confirm an account a session sign-in saved", async () => {
+    accountsResult = [
+      googleAccount,
+      {
+        ...secondGoogleAccount,
+        displayName: "Session abcd1234, 2026-12-04 10:15:32 UTC",
+        status: "disabled",
+        pendingConfirmation: true,
+        reportedEmail: "other@example.com",
+      },
+    ];
+    render(<ProviderAccountsSettings />);
+    const card = screen.getByRole("region", { name: "Google AI accounts" });
+    expect(card).toHaveTextContent("Needs confirmation");
+    expect(card).toHaveTextContent(PENDING_CONFIRMATION_HINT);
+    expect(card).toHaveTextContent("Session abcd1234, 2026-12-04 10:15:32 UTC");
+    expect(card).toHaveTextContent(reportedEmailHint("other@example.com"));
+    // Not usable yet, so it cannot be made the default.
+    expect(screen.queryByRole("button", { name: "Make default" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(confirmAccount).toHaveBeenCalledWith(secondGoogleAccount.id));
+    expect(toast.success).toHaveBeenCalledWith("Account confirmed");
+  });
+
+  it("hides account actions from a caller who cannot manage their own accounts", () => {
+    allowedPermissions = new Set(["provider_accounts.read"]);
+    accountsResult = [
+      googleAccount,
+      { ...secondGoogleAccount, status: "disabled", pendingConfirmation: true },
+    ];
+    render(<ProviderAccountsSettings />);
+    const card = screen.getByRole("region", { name: "Google AI accounts" });
+    expect(card).toHaveTextContent("Needs confirmation");
+    for (const name of ["Confirm", "Make default", "Clear default", "Remove"]) {
+      expect(within(card).queryByRole("button", { name })).not.toBeInTheDocument();
+    }
   });
 });

@@ -16,7 +16,11 @@ export interface LaunchAdmissionOperations {
     targets: ReadonlyMap<string, LaunchTargetSnapshot>;
     teamGrantsVersion: TeamGrantsVersion;
   } | null>;
-  resolveProviderAuth(automation: AutomationRow): Promise<ProviderAuthSnapshot>;
+  /** `executionUserId` is the user the session runs as: the owner, or a manual trigger's requester. */
+  resolveProviderAuth(
+    automation: AutomationRow,
+    executionUserId: string
+  ): Promise<ProviderAuthSnapshot>;
 }
 
 export interface AutomationLaunchAdmissionServiceDeps {
@@ -24,7 +28,8 @@ export interface AutomationLaunchAdmissionServiceDeps {
   grants: Pick<TeamRepositoryGrantStore, "covers">;
   resolveProviderAuth(
     automationId: string,
-    harness: HarnessId
+    harness: HarnessId,
+    ownerUserId: string | null
   ): Promise<SessionModelProviderAuthInput[]>;
   validateHarness(
     input: Parameters<typeof validateHarnessExecution>[1],
@@ -58,10 +63,21 @@ export class AutomationLaunchAdmissionService implements LaunchAdmissionOperatio
   }
 
   /** Freeze provider routing before admission; configuration errors become child launch failures. */
-  async resolveProviderAuth(automation: AutomationRow): Promise<ProviderAuthSnapshot> {
+  async resolveProviderAuth(
+    automation: AutomationRow,
+    executionUserId: string
+  ): Promise<ProviderAuthSnapshot> {
     try {
       const harness = getValidHarnessOrDefault(automation.harness);
-      const providerAuth = await this.deps.resolveProviderAuth(automation.id, harness);
+      // Personal provider accounts come only from the user the session runs as.
+      // A manual trigger by someone else uses that requester's own account, and
+      // is refused like any unattended launch when they have none; it never
+      // picks up the automation owner's.
+      const providerAuth = await this.deps.resolveProviderAuth(
+        automation.id,
+        harness,
+        executionUserId
+      );
       await this.deps.validateHarness(
         { harness, model: automation.model, reasoningEffort: automation.reasoning_effort },
         Object.fromEntries(providerAuth.map((auth) => [auth.provider, auth.authMode]))

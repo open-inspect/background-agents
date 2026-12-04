@@ -18,6 +18,7 @@ const CONTROL_PLANE_OAUTH_KEYS = new Set([
   "XAI_OAUTH_MANAGED",
   "ANTHROPIC_OAUTH_MANAGED",
   "CLAUDE_CODE_OAUTH_TOKEN",
+  "GOOGLE_OAUTH_MANAGED",
 ]);
 
 /**
@@ -36,9 +37,14 @@ interface ManagedProviderEnvOptions {
 
 type LegacyManagedProviderEnvOptions = Omit<ManagedProviderEnvOptions, "providerAuthModes">;
 
-/** The env var carrying a catalog provider's API key. */
-function catalogApiKeyEnvVar(provider: SubscriptionProviderId): string {
-  const envVar = getModelProvider(provider)?.apiKey?.fields.find((field) => field.envVar)?.envVar;
+/**
+ * The env var carrying a catalog provider's API key; null for a provider with
+ * no API-key method (Google runs only on the user's own subscription).
+ */
+function catalogApiKeyEnvVar(provider: SubscriptionProviderId): string | null {
+  const apiKey = getModelProvider(provider)?.apiKey;
+  if (!apiKey) return null;
+  const envVar = apiKey.fields.find((field) => field.envVar)?.envVar;
   if (!envVar) throw new Error(`Catalog provider ${provider} has no API key env var`);
   return envVar;
 }
@@ -81,6 +87,12 @@ const PROVIDER_ENV_LOCAL = {
     strip: ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"],
     apiKeyVisibleInEnv: false,
   },
+  google: {
+    marker: "GOOGLE_OAUTH_MANAGED",
+    legacyRefreshToken: null,
+    strip: [],
+    apiKeyVisibleInEnv: false,
+  },
 } as const satisfies Record<SubscriptionProviderId, ProviderEnvConfig>;
 
 const PROVIDER_ENV = Object.fromEntries(
@@ -89,8 +101,10 @@ const PROVIDER_ENV = Object.fromEntries(
     { ...PROVIDER_ENV_LOCAL[provider], apiKey: catalogApiKeyEnvVar(provider) },
   ])
 ) as {
-  [P in SubscriptionProviderId]: (typeof PROVIDER_ENV_LOCAL)[P] & { apiKey: string };
+  [P in SubscriptionProviderId]: (typeof PROVIDER_ENV_LOCAL)[P] & { apiKey: string | null };
 };
+
+type ResolvedProviderEnvConfig = ProviderEnvConfig & { apiKey: string | null };
 
 const PROVIDER_AUTH_ERROR = {
   openai:
@@ -98,6 +112,8 @@ const PROVIDER_AUTH_ERROR = {
   xai: "No xAI authentication is configured for this session. Select a connected SuperGrok account, configure an xAI default, or provide XAI_API_KEY, then create a new session.",
   anthropic:
     "No Anthropic authentication is configured for this session. Select a connected Claude account, configure an Anthropic default, or provide ANTHROPIC_API_KEY, then create a new session.",
+  google:
+    "No Google AI subscription is connected for this session. Start a new Antigravity session and follow the sign-in link.",
 } as const satisfies Record<SubscriptionProviderId, string>;
 
 function isSubscriptionProvider(provider: string): provider is SubscriptionProviderId {
@@ -112,15 +128,19 @@ export function getProviderAuthenticationError(
   const provider = model.split("/", 1)[0];
   if (!isSubscriptionProvider(provider)) return null;
 
-  const config = PROVIDER_ENV[provider];
+  const config: ResolvedProviderEnvConfig = PROVIDER_ENV[provider];
   const mode = providerAuthModes[provider];
-  if (mode !== "provider_account" && !config.apiKeyVisibleInEnv) return null;
+  // The harness signs in inside the session; the runtime asks the user, not the gate.
+  if (mode === "harness_sign_in") return null;
+  const apiKey = config.apiKey ? sandboxEnv[config.apiKey] : undefined;
+  if (mode !== "provider_account" && config.apiKey !== null && !config.apiKeyVisibleInEnv)
+    return null;
   const available =
     mode === "provider_account"
       ? Boolean(sandboxEnv[config.marker])
       : mode === "api_key"
-        ? Boolean(sandboxEnv[config.apiKey])
-        : Boolean(sandboxEnv[config.apiKey] || sandboxEnv[config.marker]);
+        ? Boolean(apiKey)
+        : Boolean(apiKey || sandboxEnv[config.marker]);
   return available ? null : { provider, message: PROVIDER_AUTH_ERROR[provider] };
 }
 
@@ -142,7 +162,7 @@ export function prepareManagedProviderEnv({
   );
 
   for (const provider of SUBSCRIPTION_PROVIDER_IDS) {
-    const config = PROVIDER_ENV[provider];
+    const config: ResolvedProviderEnvConfig = PROVIDER_ENV[provider];
     const mode = providerAuthModes[provider];
     const managed =
       mode === "provider_account" ||
@@ -150,8 +170,8 @@ export function prepareManagedProviderEnv({
         config.legacyRefreshToken !== null &&
         Boolean(brokerSecrets[config.legacyRefreshToken]));
     if (managed) {
-      const withheldApiKey = env[config.apiKey];
-      delete env[config.apiKey];
+      const withheldApiKey = config.apiKey ? env[config.apiKey] : undefined;
+      if (config.apiKey) delete env[config.apiKey];
       if (withheldApiKey) {
         // A secret the user stored under the prefixed name is their explicit choice and wins.
         env[`${WITHHELD_PROVIDER_API_KEY_PREFIX}${config.apiKey}`] ??= withheldApiKey;
