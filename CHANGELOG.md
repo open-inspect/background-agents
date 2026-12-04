@@ -2,19 +2,7 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
-## December 3, 2026
-
-**Simplified MCP server setup.** A remote MCP server that uses each user's OAuth connection now
-needs only its URL. OpenInspect reads the OAuth issuer and resource from the server's own metadata
-when you save, shows the issuer read-only, and rejects the save with an explanation if the metadata
-is missing or names a different resource. See
-[MCP servers](packages/docs/content/docs/configure/mcp-servers.mdx).
-
-**agent-browser 0.45.0 in sandboxes.** Sandboxes move from agent-browser 0.37.0 to 0.45.0, which no
-longer reports "✓ Done" for a dropdown choice that never took effect or for a command given no
-target.
-
-## December 1, 2026
+## December 4, 2026
 
 **Connect LLM providers in Settings.** Connect each model provider with a subscription or an API key
 under **Settings > Model Providers**. See
@@ -24,7 +12,7 @@ under **Settings > Model Providers**. See
 default connection (a subscription account or an API key); providers that used the API key for
 unattended sessions keep using it once a key is connected.
 
-**Provider API keys are no longer scoped secrets.**. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+**Provider API keys are no longer scoped secrets.** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
 `XAI_API_KEY`, `OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `ZHIPU_API_KEY`, and `KIMI_API_KEY` are
 reserved: global, team, repository, and environment secrets can no longer use them, and existing
 ones are ignored.
@@ -41,6 +29,18 @@ re-enter the Anthropic key under **Settings > Model Providers**. For keys saved 
 an administrator can run `POST /admin/model-providers/migrate-secrets` once (add `?dryRun=true` to
 preview). It copies them into the provider store with the global value winning, reports and skips
 conflicting scoped values, and deletes the originals that migrated.
+
+## December 3, 2026
+
+**Simplified MCP server setup.** A remote MCP server that uses each user's OAuth connection now
+needs only its URL. OpenInspect reads the OAuth issuer and resource from the server's own metadata
+when you save, shows the issuer read-only, and rejects the save with an explanation if the metadata
+is missing or names a different resource. See
+[MCP servers](packages/docs/content/docs/configure/mcp-servers.mdx).
+
+**agent-browser 0.45.0 in sandboxes.** Sandboxes move from agent-browser 0.37.0 to 0.45.0, which no
+longer reports "✓ Done" for a dropdown choice that never took effect or for a command given no
+target.
 
 ## November 30, 2026
 
