@@ -48,7 +48,7 @@ export function McpConnectionsSettings() {
       }
       if (disconnect) {
         await mutate();
-        toast.success("Disconnected from Open Inspect");
+        toast.success("Disconnected");
       } else {
         const { authorizationUrl } = (await response.json()) as { authorizationUrl: string };
         const url = new URL(authorizationUrl);
