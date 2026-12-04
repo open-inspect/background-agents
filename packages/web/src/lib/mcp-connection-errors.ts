@@ -47,8 +47,8 @@ async function readErrorCode(response: Response): Promise<string | undefined> {
 
 /**
  * The user-facing message for a failed MCP connection request. The body is read only for its
- * `code`; an empty or non-JSON body (a proxy or edge layer can drop or replace it) falls back to
- * the HTTP status. The `x-request-id` header is appended so an administrator can find the request
+ * `code`; an empty or non-JSON body (for example a gateway error page) falls back to the HTTP
+ * status. The `x-request-id` header is appended so an administrator can find the request
  * in the control-plane logs.
  */
 export async function describeMcpConnectionFailure(

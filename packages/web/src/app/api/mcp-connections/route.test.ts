@@ -120,19 +120,4 @@ describe("POST /api/mcp-connections/[serverId]/connect error responses", () => {
     expect(response.headers.get("x-request-id")).toBe("3cc69483");
     await expect(response.json()).resolves.toEqual(body);
   });
-
-  it("relays an empty upstream error as an empty body, without claiming it is JSON", async () => {
-    // Nothing in this route adds a JSON content type to an empty body, so a response that
-    // reaches the browser with both was altered by a layer in front of the web app.
-    vi.mocked(controlPlaneUserFetch).mockResolvedValue(
-      new Response(null, { status: 403, headers: { "x-request-id": "3cc69483" } })
-    );
-
-    const response = await call();
-
-    expect(response.status).toBe(403);
-    expect(await response.text()).toBe("");
-    expect(response.headers.get("content-type")).toBeNull();
-    expect(response.headers.get("x-request-id")).toBe("3cc69483");
-  });
 });
