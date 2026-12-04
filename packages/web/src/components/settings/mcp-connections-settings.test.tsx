@@ -68,9 +68,9 @@ async function connectAndGetToast(response: Response): Promise<string> {
 }
 
 it.each([
-  ["mcp_denied", /can't connect Example for your account/],
+  ["mcp_denied", /^Can't connect Example for your account/],
   ["mcp_reconnect_required", /connection to Example needs to be authorized again/],
-  ["mcp_unavailable", /could not reach Example's authorization service/],
+  ["mcp_unavailable", /^Could not reach Example's authorization service/],
   ["mcp_unsupported", /Example can't be connected with the current setup/],
   ["mcp_connection_required", /Connect Example to your account first/],
   ["mcp_disconnected", /Example is disconnected/],
@@ -104,7 +104,7 @@ it("falls back to the status when the body is empty", async () => {
   const message = await connectAndGetToast(
     new Response(null, { status: 403, headers: { "x-request-id": "3cc69483" } })
   );
-  expect(message).toContain("Open Inspect refused to connect Example (HTTP 403 Forbidden)");
+  expect(message).toContain("Could not connect Example: access was refused (HTTP 403 Forbidden)");
   expect(message).not.toContain("3cc69483");
   expect(message).not.toContain("Connection unavailable");
 });

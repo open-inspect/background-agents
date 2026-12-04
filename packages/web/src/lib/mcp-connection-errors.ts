@@ -6,11 +6,11 @@ type McpConnectionAction = "connect" | "disconnect";
 
 const CODE_MESSAGES: Record<string, (name: string, verb: McpConnectionAction) => string> = {
   mcp_denied: (name) =>
-    `Open Inspect can't connect ${name} for your account. Ask an administrator to check that ${name} is enabled for personal connections.`,
+    `Can't connect ${name} for your account. Ask an administrator to check that ${name} is enabled for personal connections.`,
   mcp_reconnect_required: (name) =>
     `Your connection to ${name} needs to be authorized again. Connect it again, and contact your administrator if it keeps happening.`,
   mcp_unavailable: (name) =>
-    `Open Inspect could not reach ${name}'s authorization service, or it rejected the request. Try again in a moment; if it keeps failing, ask your administrator to check the server.`,
+    `Could not reach ${name}'s authorization service, or it rejected the request. Try again in a moment; if it keeps failing, ask your administrator to check the server.`,
   mcp_unsupported: (name) =>
     `${name} can't be connected with the current setup, for example because it uses an unsupported authorization method or this deployment does not use HTTPS. Contact your administrator.`,
   mcp_connection_required: (name) => `Connect ${name} to your account first.`,
@@ -20,9 +20,9 @@ const CODE_MESSAGES: Record<string, (name: string, verb: McpConnectionAction) =>
 function statusMessage(status: number, name: string, verb: McpConnectionAction): string {
   switch (status) {
     case 401:
-      return "Your Open Inspect session has expired. Sign in again and retry.";
+      return "Your session has expired. Sign in again and retry.";
     case 403:
-      return `Open Inspect refused to ${verb} ${name} (${formatHttpStatus(status)}). Contact your administrator.`;
+      return `Could not ${verb} ${name}: access was refused (${formatHttpStatus(status)}). Contact your administrator.`;
     case 404:
       return `${name} was not found. It may have been removed; refresh the page and try again.`;
     case 429:
