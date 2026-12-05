@@ -2,6 +2,10 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## December 5, 2026
+
+**Chrome DevTools CLI in sandboxes.** Agents can profile pages and run Lighthouse.
+
 ## December 4, 2026
 
 **Connect LLM providers in Settings.** Connect each model provider with a subscription or an API key
