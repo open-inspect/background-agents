@@ -372,7 +372,11 @@ function GlobalSettingsSection({
         agentNotificationsEnabled,
         harness: harness === DEFAULT_HARNESS ? undefined : harness,
         model: model || undefined,
-        providerSelections: savedProviderSelections(harness, providerSelections),
+        providerSelections: savedProviderSelections(
+          harness,
+          providerSelections,
+          classificationModel
+        ),
         mentionsPolicy,
         sessionInstructions: sessionInstructions || undefined,
         unboundChannels,
@@ -436,7 +440,7 @@ function GlobalSettingsSection({
         value={classificationModel}
         providerConnections={providerConnections}
         loading={modelsLoading}
-        disabled={!canManageGlobal}
+        disabled={!canManageGlobal || saving}
         error={saveError}
         onChange={(next) => {
           setClassificationModel(next);
@@ -501,6 +505,7 @@ function GlobalSettingsSection({
               reconcileProviderSelectionsForHarness(nextHarness, current)
             );
             if (shouldClearModelForHarness(nextHarness, model)) setModel("");
+            setSaveError(null);
             setDirty(true);
           }}
         />
@@ -515,6 +520,7 @@ function GlobalSettingsSection({
           value={model}
           onValueChange={(value) => {
             setModel(value);
+            setSaveError(null);
             setDirty(true);
           }}
           disabled={modelsLoading}
@@ -546,6 +552,7 @@ function GlobalSettingsSection({
             className="mt-2 h-auto px-0 text-xs"
             onClick={() => {
               setModel("");
+              setSaveError(null);
               setDirty(true);
             }}
           >
@@ -586,10 +593,12 @@ function GlobalSettingsSection({
         <IntegrationProviderAuthFields
           harness={harness}
           value={providerSelections}
+          classificationModel={classificationModel}
           disabled={!canManageGlobal || saving}
           description="How each provider authenticates Slack sessions. Default follows the provider's Default connection in Model Providers. A pin the session's harness cannot use, such as when a user picks another harness in App Home, falls back to Default."
           onChange={(next) => {
             setProviderSelections(next);
+            setSaveError(null);
             setDirty(true);
           }}
         />

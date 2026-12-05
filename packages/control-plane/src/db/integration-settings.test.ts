@@ -2137,6 +2137,44 @@ describe("IntegrationSettingsStore classificationModel", () => {
     ).rejects.toMatchObject({ code: "classification_model_unsupported" });
   });
 
+  it("keeps an unchanged stored model that became unsupported saveable (Reset sends it back)", async () => {
+    const noopDisabled = { ...required, noopProviderEnabled: false };
+    // Saved while noop was enabled; noop was disabled afterwards.
+    await store.setGlobal("slack", {
+      defaults: { classificationModel: TEST_MODELS.default, mentionsPolicy: "strip" },
+    });
+    await expect(
+      store.setGlobal(
+        "slack",
+        { defaults: { classificationModel: TEST_MODELS.default } },
+        noopDisabled
+      )
+    ).resolves.toBeUndefined();
+    expect((await store.getGlobal("slack"))?.defaults).toEqual({
+      classificationModel: TEST_MODELS.default,
+    });
+    // A stored id that left the catalog also saves unchanged, but is never newly accepted.
+    (db as unknown as { globalRows: Map<string, GlobalRow> }).globalRows.set("linear", {
+      integration_id: "linear",
+      settings: JSON.stringify({ defaults: { classificationModel: "gpt-5.4-mini" } }),
+      created_at: 1,
+      updated_at: 1,
+    });
+    await expect(
+      store.setGlobal("linear", { defaults: { classificationModel: "gpt-5.4-mini" } }, required)
+    ).resolves.toBeUndefined();
+    await expect(
+      store.setGlobal("slack", { defaults: { classificationModel: "gpt-5.4-mini" } }, required)
+    ).rejects.toMatchObject({ code: "classification_model_unsupported" });
+    await expect(
+      store.setGlobal(
+        "linear",
+        { defaults: { classificationModel: TEST_MODELS.default } },
+        noopDisabled
+      )
+    ).rejects.toMatchObject({ code: "classification_model_unsupported" });
+  });
+
   it("is global-only", async () => {
     await expect(
       store.setRepoSettings("slack", "acme/app", {

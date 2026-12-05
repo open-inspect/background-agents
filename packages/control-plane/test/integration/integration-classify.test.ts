@@ -156,6 +156,34 @@ describe("classify routes", () => {
       provider: "anthropic",
     });
   });
+
+  it("reports a pin to the provider's last, deleted key as the pin on both surfaces", async () => {
+    const pinned = await createProviderApiKey(
+      env.DB,
+      env,
+      "anthropic",
+      { ANTHROPIC_API_KEY: "sk-ant-pinned" },
+      { userId: null }
+    );
+    await putSettings("linear", {
+      defaults: {
+        classificationModel: "anthropic/claude-haiku-5-5",
+        providerSelections: { anthropic: { mode: "api_key", accountId: pinned } },
+      },
+    });
+    await deleteProviderApiKey(env.DB, env, "anthropic", pinned);
+
+    const response = await classify("linear", { prompt: "p" });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({
+      code: "provider_selection_unavailable",
+      provider: "anthropic",
+    });
+    expect((await getSettings("linear")).status).toMatchObject({
+      configured: false,
+      issues: [{ code: "provider_selection_unavailable", provider: "anthropic" }],
+    });
+  });
 });
 
 describe("classificationModel in integration settings", () => {
@@ -232,6 +260,33 @@ describe("classificationModel in integration settings", () => {
         })
       ).status
     ).toBe(200);
+  });
+
+  it("keeps a stored model that became unsupported through a reset, refusing it only when new", async () => {
+    // Stored directly: e.g. a noop model saved before ENABLE_NOOP_PROVIDER was turned off.
+    await env.DB.prepare(
+      "INSERT INTO integration_settings (integration_id, settings, created_at, updated_at) VALUES (?, ?, 1, 1)"
+    )
+      .bind(
+        "slack",
+        JSON.stringify({
+          defaults: { classificationModel: "deepseek/deepseek-flash", mentionsPolicy: "strip" },
+        })
+      )
+      .run();
+    const reset = await putSettings("slack", {
+      defaults: { classificationModel: "deepseek/deepseek-flash" },
+    });
+    expect(reset.status).toBe(200);
+    expect((await getSettings("slack")).status).toMatchObject({
+      configured: false,
+      issues: [{ code: "classification_model_unsupported" }],
+    });
+    const fresh = await putSettings("linear", {
+      defaults: { classificationModel: "deepseek/deepseek-flash" },
+    });
+    expect(fresh.status).toBe(400);
+    expect(await fresh.json()).toMatchObject({ code: "classification_model_unsupported" });
   });
 
   it("keeps it through a Slack reset that keeps the routing rules", async () => {
@@ -331,6 +386,43 @@ describe("classificationModel in integration settings", () => {
     await deleteProviderApiKey(env.DB, env, "anthropic", pinned);
     expect((await getSettings("slack")).status).toMatchObject({
       configured: false,
+      issues: [{ code: "provider_selection_unavailable", provider: "anthropic" }],
+    });
+  });
+
+  it("keeps the classifier's API-key pin when the session harness cannot run its provider", async () => {
+    const pinned = await createProviderApiKey(
+      env.DB,
+      env,
+      "anthropic",
+      { ANTHROPIC_API_KEY: "sk-ant-pinned" },
+      { userId: null }
+    );
+    await createProviderApiKey(
+      env.DB,
+      env,
+      "anthropic",
+      { ANTHROPIC_API_KEY: "sk-ant-other" },
+      { userId: null }
+    );
+    await connectProviderApiKey("openai", { OPENAI_API_KEY: "sk-openai" });
+    const defaults = (harness: "codex" | "claude") => ({
+      harness,
+      model: harness === "codex" ? "openai/gpt-6-sol" : "anthropic/claude-sonnet-5-5",
+      classificationModel: "anthropic/claude-haiku-5-5",
+      providerSelections: { anthropic: { mode: "api_key", accountId: pinned } },
+    });
+    // Codex runs only OpenAI, yet the Anthropic pin is saved: classification uses it.
+    expect((await putSettings("slack", { defaults: defaults("codex") })).status).toBe(200);
+    // A harness change revalidates the pins and keeps it, in both directions.
+    expect((await putSettings("slack", { defaults: defaults("claude") })).status).toBe(200);
+    expect((await putSettings("slack", { defaults: defaults("codex") })).status).toBe(200);
+    expect((await getSettings("slack")).settings).toMatchObject({ defaults: defaults("codex") });
+    expect((await getSettings("slack")).status).toMatchObject({ configured: true });
+
+    // Classification reads that pin: deleting the key refuses classification.
+    await deleteProviderApiKey(env.DB, env, "anthropic", pinned);
+    expect((await getSettings("slack")).status).toMatchObject({
       issues: [{ code: "provider_selection_unavailable", provider: "anthropic" }],
     });
   });

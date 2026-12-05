@@ -130,11 +130,15 @@ const nullableTargetSchema = z
   .union([z.string(), z.null()])
   .transform((value) => (typeof value === "string" && value.trim() ? value.trim() : null));
 
-const alternativesSchema = z.array(trimmedNonEmpty).transform((values) => [...new Set(values)]);
+/** Blank alternatives are dropped rather than failing an otherwise usable answer. */
+const alternativesSchema = z
+  .array(z.string().transform((value) => value.trim()))
+  .transform((values) => [...new Set(values.filter(Boolean))]);
 
 /**
  * Slack tool output, normalized: ids and text trimmed, a blank target is null, confidence
- * lowercased, alternatives de-duplicated. Parsing an already parsed value returns it unchanged.
+ * lowercased, blank alternatives dropped and the rest de-duplicated. Parsing an already parsed
+ * value returns it unchanged. The reasoning must not be blank: Slack shows it to the requester.
  */
 export const slackClassificationOutputSchema = z.object({
   targetId: nullableTargetSchema,
@@ -144,11 +148,14 @@ export const slackClassificationOutputSchema = z.object({
 });
 export type SlackClassificationOutput = z.output<typeof slackClassificationOutputSchema>;
 
-/** Linear tool output, normalized like {@link slackClassificationOutputSchema}. */
+/**
+ * Linear tool output, normalized like {@link slackClassificationOutputSchema}, except that a blank
+ * reasoning is accepted (trimmed to ""): it is only logged, so it must not discard a usable target.
+ */
 export const linearClassificationOutputSchema = z.object({
   repoId: nullableTargetSchema,
   confidence: confidenceSchema,
-  reasoning: trimmedNonEmpty,
+  reasoning: z.string().transform((value) => value.trim()),
   alternatives: alternativesSchema,
 });
 export type LinearClassificationOutput = z.output<typeof linearClassificationOutputSchema>;
@@ -321,6 +328,35 @@ export function pinnedClassificationApiKeyId(
   return selection?.mode === "api_key" ? selection.accountId : undefined;
 }
 
+/**
+ * {@link checkClassificationModel} for an integration's stored settings. When the model's provider
+ * has no API key and the integration pins one, the pin is reported instead
+ * ({@link pinnedApiKeyUnavailableIssue}): adding another key would not restore classification,
+ * because the pinned key is still the one used. The classify route and the settings status both
+ * use this, so they give the same recovery instructions. A pin whose key is gone while other keys
+ * exist is not detected here (the connections don't list keys); callers check it separately.
+ */
+export function checkClassificationSettings(
+  settings:
+    | {
+        classificationModel?: string | null;
+        providerSelections?: Parameters<typeof pinnedClassificationApiKeyId>[1];
+      }
+    | undefined,
+  connections: readonly ProviderConnection[],
+  options: { noopEnabled?: boolean } = {}
+): ClassificationConfigurationIssue | null {
+  const issue = checkClassificationModel(settings?.classificationModel, connections, options);
+  if (
+    issue?.code === "provider_not_connected" &&
+    isClassificationProvider(issue.provider) &&
+    pinnedClassificationApiKeyId(issue.provider, settings?.providerSelections)
+  ) {
+    return pinnedApiKeyUnavailableIssue(issue.provider);
+  }
+  return issue;
+}
+
 export function isClassificationModelSelectable(
   model: string,
   connections: readonly ProviderConnection[]
@@ -399,6 +435,7 @@ export const CLASSIFY_ERROR_CODES = [
   "provider_not_connected", // 409
   "provider_selection_unavailable", // 409
   "provider_auth_failed", // 409: the provider rejected the stored API key (HTTP 401/403)
+  "classification_model_unavailable", // 409: the provider has no such model for the key (HTTP 404)
   "classification_failed", // 502: upstream error, timeout, refusal, or malformed output
   "classification_unavailable", // 503: settings or credential storage failure
 ] as const;
@@ -410,6 +447,7 @@ export const CLASSIFY_CONFIGURATION_ERROR_CODES = [
   "provider_not_connected",
   "provider_selection_unavailable",
   "provider_auth_failed",
+  "classification_model_unavailable",
 ] as const satisfies readonly ClassifyErrorCode[];
 export type ClassifyConfigurationErrorCode = (typeof CLASSIFY_CONFIGURATION_ERROR_CODES)[number];
 
@@ -426,6 +464,7 @@ export const CLASSIFY_ERROR_STATUS: Record<ClassifyErrorCode, 400 | 409 | 502 | 
   provider_not_connected: 409,
   provider_selection_unavailable: 409,
   provider_auth_failed: 409,
+  classification_model_unavailable: 409,
   classification_failed: 502,
   classification_unavailable: 503,
 };

@@ -119,6 +119,23 @@ describe("classifyForIntegration", () => {
     });
   });
 
+  it("reports a pin to the provider's last, deleted key as the pin, not as a missing key", async () => {
+    settings({
+      classificationModel: "anthropic/claude-haiku-5-5",
+      providerSelections: { anthropic: { mode: "api_key", accountId: PINNED_KEY } },
+    });
+    mocks.getProviderConnections.mockResolvedValue([]);
+    const d = deps();
+    expect(await classifyForIntegration(d, "linear", "p")).toMatchObject({
+      ok: false,
+      status: 409,
+      code: "provider_selection_unavailable",
+      provider: "anthropic",
+    });
+    expect(mocks.readProviderApiKey).not.toHaveBeenCalled();
+    expect(d.clients.anthropic).not.toHaveBeenCalled();
+  });
+
   it("refuses when no key can be read though one was listed", async () => {
     settings({ classificationModel: "anthropic/claude-haiku-5-5" });
     mocks.readProviderApiKey.mockResolvedValue(null);
@@ -180,8 +197,36 @@ describe("classifyForIntegration", () => {
       status: 409,
       code: "provider_auth_failed",
       provider: "anthropic",
-      error: `Anthropic rejected the API key (HTTP ${status}); add a new key under Settings › Model Providers.`,
+      error: `Anthropic rejected the API key (HTTP ${status}). Replace it under Settings › Model Providers, or choose another key in this integration's Authentication settings.`,
     });
+  });
+
+  it("maps a provider HTTP 404 (unknown or inaccessible model) to a 409 configuration error", async () => {
+    settings({ classificationModel: "openai/gpt-6-sol" });
+    mocks.getProviderConnections.mockResolvedValue([
+      { id: "openai", apiKey: true, subscription: false },
+    ]);
+    mocks.readProviderApiKey.mockResolvedValue({
+      id: "k",
+      displayName: "API key",
+      fields: { OPENAI_API_KEY: "sk-proj-wxyz" },
+    });
+    const clients = createClassificationClients({
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: { message: "model_not_found: secret detail" } }), {
+          status: 404,
+        }),
+    });
+    const result = await classifyForIntegration({ ...deps(), clients }, "slack", "p");
+    expect(result).toEqual({
+      ok: false,
+      status: 409,
+      code: "classification_model_unavailable",
+      provider: "openai",
+      error:
+        'OpenAI has no model "openai/gpt-6-sol" for this API key (HTTP 404). Choose another classification model in the integration\'s settings, or use a key with access to it.',
+    });
+    expect(JSON.stringify(result)).not.toContain("secret detail");
   });
 
   it("keeps the provider's 401 body out of the auth failure", async () => {

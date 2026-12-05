@@ -12,6 +12,7 @@ import {
   CLASSIFICATION_OUTPUT_SCHEMAS,
   MAX_CLASSIFICATION_PROMPT_CHARS,
   checkClassificationModel,
+  checkClassificationSettings,
   classificationConfigurationIssueSchema,
   pinnedApiKeyUnavailableIssue,
   pinnedClassificationApiKeyId,
@@ -126,6 +127,48 @@ describe("pinned classification API keys", () => {
   });
 });
 
+describe("checkClassificationSettings", () => {
+  const KEY = "c".repeat(32);
+  const model = "anthropic/claude-haiku-5-5";
+
+  it("reports a pinned key when the provider has no API key left", () => {
+    // Adding a key would not help: the pinned (deleted) key is still the one used.
+    const pinned = { anthropic: { mode: "api_key" as const, accountId: KEY } };
+    expect(
+      checkClassificationSettings({ classificationModel: model, providerSelections: pinned }, [])
+    ).toEqual(pinnedApiKeyUnavailableIssue("anthropic"));
+    expect(
+      checkClassificationSettings({ classificationModel: model, providerSelections: pinned }, [
+        ANTHROPIC_SUBSCRIPTION,
+      ])
+    ).toMatchObject({ code: "provider_selection_unavailable" });
+  });
+
+  it("keeps the no-key error for the provider default and subscription pins", () => {
+    for (const providerSelections of [
+      undefined,
+      { anthropic: { mode: "api_key" as const } },
+      { anthropic: { mode: "provider_account" as const, accountId: KEY } },
+    ]) {
+      expect(
+        checkClassificationSettings({ classificationModel: model, providerSelections }, [])
+      ).toMatchObject({ code: "provider_not_connected", provider: "anthropic" });
+    }
+  });
+
+  it("matches checkClassificationModel otherwise", () => {
+    const pinned = { anthropic: { mode: "api_key" as const, accountId: KEY } };
+    expect(
+      checkClassificationSettings({ classificationModel: model, providerSelections: pinned }, [
+        ANTHROPIC_KEY,
+      ])
+    ).toBeNull();
+    expect(checkClassificationSettings(undefined, [ANTHROPIC_KEY])).toMatchObject({
+      code: "classification_not_configured",
+    });
+  });
+});
+
 describe("classification model pickers", () => {
   it("offer only models of classification providers connected by API key", () => {
     const options = filterClassificationModelOptions(getModelOptions({ includeHidden: true }), [
@@ -181,6 +224,47 @@ describe("classification tools and output schemas", () => {
         alternatives: [],
       }).targetId
     ).toBeNull();
+  });
+
+  it("drop blank alternatives instead of rejecting the answer", () => {
+    for (const schema of [slackClassificationOutputSchema, linearClassificationOutputSchema]) {
+      const key = schema === slackClassificationOutputSchema ? "targetId" : "repoId";
+      expect(
+        schema.parse({
+          [key]: "acme/api",
+          confidence: "high",
+          reasoning: "named it",
+          alternatives: ["", "  ", "acme/web"],
+        }).alternatives
+      ).toEqual(["acme/web"]);
+      expect(
+        schema.safeParse({
+          [key]: "acme/api",
+          confidence: "high",
+          reasoning: "named it",
+          alternatives: [1],
+        }).success
+      ).toBe(false);
+    }
+  });
+
+  it("accept a blank Linear reasoning, but not a blank Slack one (Slack shows it)", () => {
+    expect(
+      linearClassificationOutputSchema.parse({
+        repoId: "acme/api",
+        confidence: "high",
+        reasoning: "  ",
+        alternatives: [],
+      })
+    ).toEqual({ repoId: "acme/api", confidence: "high", reasoning: "", alternatives: [] });
+    expect(
+      slackClassificationOutputSchema.safeParse({
+        targetId: "acme/api",
+        confidence: "high",
+        reasoning: "  ",
+        alternatives: [],
+      }).success
+    ).toBe(false);
   });
 
   it("reject malformed output", () => {
@@ -271,8 +355,9 @@ describe("classify route contract", () => {
     for (const code of CLASSIFY_ERROR_CODES) {
       expect(CLASSIFY_ERROR_STATUS[code] === 409).toBe(isClassifyConfigurationErrorCode(code));
     }
-    expect(CLASSIFY_CONFIGURATION_ERROR_CODES).toHaveLength(5);
+    expect(CLASSIFY_CONFIGURATION_ERROR_CODES).toHaveLength(6);
     expect(isClassifyConfigurationErrorCode("provider_auth_failed")).toBe(true);
+    expect(isClassifyConfigurationErrorCode("classification_model_unavailable")).toBe(true);
     expect(isClassifyConfigurationErrorCode("classification_failed")).toBe(false);
   });
 

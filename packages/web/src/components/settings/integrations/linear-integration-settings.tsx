@@ -335,7 +335,7 @@ function GlobalSettingsSection({
     if (harness !== DEFAULT_HARNESS) defaults.harness = harness;
     if (model) defaults.model = model;
     if (effort) defaults.reasoningEffort = effort;
-    const pins = savedProviderSelections(harness, providerSelections);
+    const pins = savedProviderSelections(harness, providerSelections, classificationModel);
     if (pins) defaults.providerSelections = pins;
     if (issueSessionInstructions) defaults.issueSessionInstructions = issueSessionInstructions;
 
@@ -469,6 +469,7 @@ function GlobalSettingsSection({
               ) {
                 setEffort("");
               }
+              setClassificationError(null);
               setDirty(true);
               setError("");
             }}
@@ -485,6 +486,7 @@ function GlobalSettingsSection({
           onChange={(nextModel, nextEffort) => {
             setModel(nextModel);
             setEffort(nextEffort);
+            setClassificationError(null);
             setDirty(true);
             setError("");
           }}
@@ -500,10 +502,12 @@ function GlobalSettingsSection({
           <IntegrationProviderAuthFields
             harness={harness}
             value={providerSelections}
+            classificationModel={classificationModel}
             disabled={!canManageGlobal || saving}
             description="How each provider authenticates Linear sessions. Default follows the provider's Default connection in Model Providers. A pin the session's harness cannot use, such as after a model label picks another harness, falls back to Default."
             onChange={(next) => {
               setProviderSelections(next);
+              setClassificationError(null);
               setDirty(true);
               setError("");
             }}

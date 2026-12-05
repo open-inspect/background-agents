@@ -285,7 +285,8 @@ The **Classification model** is the model the classifier uses to pick a target f
 
 - The list offers Anthropic and OpenAI models whose provider has an **API key** connected under [Model providers](/models/provider-accounts). A Claude or ChatGPT subscription does not count, because classification calls the provider's API directly.
 - Saving the Slack settings requires a classification model. **Save routing rules** also needs a saved classification model first. **Reset** puts the Defaults back and keeps both the routing rules and the classification model.
-- Until one is picked, or while its provider has no API key or the provider rejects the key, the settings page marks Slack as not configured, the bot asks the requester to pick a target, and the thread gets a notice asking an administrator to finish the setup.
+- Until one is picked, or while its provider has no API key, the settings page marks Slack as not configured, the bot asks the requester to pick a target, and the thread gets a notice asking an administrator to finish the setup.
+- "Not configured" does not cover a key the provider rejects or a model the key cannot access, because the settings page cannot know about those until a classification runs. They show up as the admin notice on the next message the bot classifies, and the bot asks the requester to pick a target.
 - Classification through Amazon Bedrock is not available yet.
 
 ### Team channel bindings
@@ -379,9 +380,18 @@ An automation can start a session when someone posts a matching message in a wat
   <Accordion title="The bot always asks you to pick a target">
     The classifier is not set up. In Settings › Integrations › Slack, pick a **Classification
     model**, and connect an API key for its provider under Settings › Model Providers; a
-    subscription is not enough. If the notice says the provider rejected the key, it was revoked or
-    expired: add a new key under Model Providers. The notice in the thread names what is missing.
-    See [Classification model](#classification-model).
+    subscription is not enough. The notice in the thread names what is missing. See
+    [Classification model](#classification-model).
+
+    If the notice says the provider rejected the key, it was revoked or expired. Adding another key
+    is not enough on its own: classification uses the key selected under **Authentication** in the
+    Slack settings, or the provider's default API key when none is selected. Replace the secret of
+    that key with **Edit** under Model Providers, or add a new key and then select it under
+    **Authentication** (or make it the [default API
+    key](/models/provider-accounts#default-connection-and-default-api-key) when Slack uses the
+    default). If the notice says the provider has no such model for this API key (HTTP 404), the
+    model is unknown to the provider or the key cannot access it: pick another **Classification
+    model**, or use a key that can access it.
 
 </Accordion>
   <Accordion title="DMs do not start sessions">

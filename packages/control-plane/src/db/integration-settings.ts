@@ -593,9 +593,10 @@ export class IntegrationSettingsStore {
 
   /**
    * The classification model of global Slack or Linear settings: present when required, a catalog
-   * model of a provider with a classification client (always checked), and connected by API key.
-   * Like the agent connection checks, the connection is checked only when the value changed, so
-   * other edits still save after a disconnect; the classify route reports it instead.
+   * model of a provider with a classification client, and connected by API key. Like the agent
+   * connection checks, these are checked only when the value changed, so other edits (and Reset,
+   * which sends the stored model back) still save after a disconnect, or after noop is disabled
+   * under a stored noop model; the settings status and the classify route report it instead.
    */
   private async validateClassificationModel(
     integrationId: ClassificationIntegrationId,
@@ -618,31 +619,33 @@ export class IntegrationSettingsStore {
     // A retired id with a replacement is accepted, as the classify route and the settings status
     // run it as its replacement. It is stored as given, not swapped (saved models are never
     // swapped), so a save that only sends the stored value back never fails because of it.
-    if (!getValidModelOrReplacement(value)) {
-      throw new IntegrationSettingsValidationError(
-        `Invalid classification model ID: ${value}`,
-        "classification_model_unsupported"
-      );
-    }
     const model = normalizeModelId(value);
-    const issue = checkClassificationModel(model, options.providerConnections ?? [], {
-      noopEnabled: options.noopProviderEnabled,
-    });
-    if (issue?.code === "classification_model_unsupported") {
-      throw new IntegrationSettingsValidationError(issue.message, issue.code);
+    const issue = getValidModelOrReplacement(value)
+      ? checkClassificationModel(model, options.providerConnections ?? [], {
+          noopEnabled: options.noopProviderEnabled,
+        })
+      : {
+          code: "classification_model_unsupported" as const,
+          message: `Invalid classification model ID: ${value}`,
+        };
+    const unsupported = issue?.code === "classification_model_unsupported";
+    // Without connections the connection check is skipped (no connection list to check against).
+    if (!issue || (!unsupported && !options.providerConnections)) {
+      return { ...defaults, classificationModel: model };
     }
-    if (issue && options.providerConnections) {
-      let stored: string | undefined;
-      try {
-        stored = ((await this.getGlobal(integrationId))?.defaults as ClassificationSettings)
-          ?.classificationModel;
-      } catch (e) {
-        // Unreadable stored settings are replaced by this write; check the new value.
-        if (!(e instanceof IntegrationSettingsValidationError)) throw e;
-      }
-      if (normalizeModelIdForCompare(stored) !== model) {
-        throw new IntegrationSettingsValidationError(issue.message, "provider_not_connected");
-      }
+    let stored: string | undefined;
+    try {
+      stored = ((await this.getGlobal(integrationId))?.defaults as ClassificationSettings)
+        ?.classificationModel;
+    } catch (e) {
+      // Unreadable stored settings are replaced by this write; check the new value.
+      if (!(e instanceof IntegrationSettingsValidationError)) throw e;
+    }
+    if (normalizeModelIdForCompare(stored) !== model) {
+      throw new IntegrationSettingsValidationError(
+        issue.message,
+        unsupported ? "classification_model_unsupported" : "provider_not_connected"
+      );
     }
     return { ...defaults, classificationModel: model };
   }

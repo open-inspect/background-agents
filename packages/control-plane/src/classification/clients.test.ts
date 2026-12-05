@@ -134,9 +134,37 @@ describe("openai classification client", () => {
     [{ choices: [] }, "No choices"],
     [{ choices: [{ message: { content: "not json" } }] }, "not JSON"],
     [{ unexpected: true }, "Malformed"],
+    [{ choices: [{ finish_reason: "length", message: { content: '{"targetId":' } }] }, "cap"],
   ])("fails on %j", async (body, message) => {
     const { openai } = createClassificationClients({ fetchImpl: fetchReturning(body) });
     await expect(openai(request())).rejects.toThrow(message);
+  });
+});
+
+describe("output cap", () => {
+  it("leaves OpenAI room for default reasoning and the decision", () => {
+    expect(OPENAI_CLASSIFICATION_MAX_COMPLETION_TOKENS).toBeGreaterThanOrEqual(16_000);
+  });
+
+  it("reports a reached cap as output_truncated, not as malformed JSON", async () => {
+    const openAiFailure = await createClassificationClients({
+      fetchImpl: fetchReturning({
+        choices: [{ finish_reason: "length", message: { content: "" } }],
+      }),
+    })
+      .openai(request())
+      .catch((e: ClassificationUpstreamError) => e);
+    expect(openAiFailure).toMatchObject({ kind: "output_truncated" });
+
+    const anthropicFailure = await createClassificationClients({
+      fetchImpl: fetchReturning({
+        stop_reason: "max_tokens",
+        content: [{ type: "text", text: "thinking" }],
+      }),
+    })
+      .anthropic(request())
+      .catch((e: ClassificationUpstreamError) => e);
+    expect(anthropicFailure).toMatchObject({ kind: "output_truncated" });
   });
 });
 
@@ -170,6 +198,22 @@ describe("transport failures", () => {
     const failure = openai(request());
     await expect(failure).rejects.toBeInstanceOf(ClassificationUpstreamError);
     await expect(failure).rejects.toThrow(`${CLASSIFICATION_REQUEST_TIMEOUT_MS} ms`);
+  });
+
+  it("maps a timeout while reading the body to timeout, not non_json", async () => {
+    const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    const stalled = new Response("{}", { status: 200 });
+    vi.spyOn(stalled, "json").mockRejectedValue(timeout);
+    const failure = await createClassificationClients({ fetchImpl: vi.fn(async () => stalled) })
+      .anthropic(request())
+      .catch((e: ClassificationUpstreamError) => e);
+    expect(failure).toMatchObject({ kind: "timeout" });
+    expect((failure as Error).message).toContain(`${CLASSIFICATION_REQUEST_TIMEOUT_MS} ms`);
+
+    const garbage = await createClassificationClients({ fetchImpl: fetchReturning("not json") })
+      .anthropic(request())
+      .catch((e: ClassificationUpstreamError) => e);
+    expect(garbage).toMatchObject({ kind: "non_json" });
   });
 
   it("maps a network error to an upstream error", async () => {

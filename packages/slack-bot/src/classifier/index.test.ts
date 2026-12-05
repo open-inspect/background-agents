@@ -723,7 +723,7 @@ describe("RepoClassifier", () => {
       { field: "targetId", value: 123 },
       { field: "confidence", value: "certain" },
       { field: "reasoning", value: " \n " },
-      { field: "alternatives", value: [" "] },
+      { field: "alternatives", value: [1] },
       { field: "alternatives", value: undefined },
     ])("falls back silently on invalid output $field: $value", async ({ field, value }) => {
       mockClassifyOutput({
@@ -737,6 +737,21 @@ describe("RepoClassifier", () => {
       const result = await createClassifier(TEST_ENV).classify("please fix prod");
 
       expect(result).toEqual(PICKER_FALLBACK);
+    });
+
+    it("keeps a usable target when an alternative is blank", async () => {
+      mockClassifyOutput({
+        targetId: "acme/web",
+        confidence: "high",
+        reasoning: "Mentions the web app.",
+        alternatives: [" "],
+      });
+
+      const result = await createClassifier(TEST_ENV).classify("web app issue");
+
+      expect(result.target).toMatchObject({ kind: "repository", repo: { id: "acme/web" } });
+      expect(result.confidence).toBe("high");
+      expect(result.alternatives).toBeUndefined();
     });
 
     it("falls back silently when the 200 body lacks the response envelope", async () => {

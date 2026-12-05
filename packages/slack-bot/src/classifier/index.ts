@@ -7,100 +7,18 @@
  */
 
 import type { Env, ThreadContext, ClassificationResult } from "../types";
-import { buildRepoDescriptions } from "./repos";
-import { buildEnvironmentDescriptions } from "./environments";
 import { loadTargetCatalog, type TargetCatalog } from "./catalog";
 import { matchTargetId, resolveChannelTargets, resolveRoutingRuleTargets } from "./routing";
 import { requestSlackClassification, type ClassifyRouteOutcome } from "./classify-route";
+import { buildClassificationPrompt } from "./prompt";
 import { escapeMrkdwnText } from "@open-inspect/shared/slack";
-import {
-  NO_REPOSITORY_TARGET_VALUE,
-  targetId,
-  targetLabel,
-  targetValue,
-  type SlackSessionTarget,
-} from "../targets";
+import { targetId, targetLabel, targetValue, type SlackSessionTarget } from "../targets";
 import { createLogger } from "../logger";
 
 const log = createLogger("classifier");
 
 /** Sends a prompt to the classification model; the control plane in production. */
 export type ClassifyPrompt = (prompt: string, traceId?: string) => Promise<ClassifyRouteOutcome>;
-
-/**
- * Build the classification prompt for the LLM over the target catalog.
- */
-function buildClassificationPrompt(
-  message: string,
-  catalog: TargetCatalog,
-  context?: ThreadContext
-): string {
-  const repoDescriptions = buildRepoDescriptions(catalog.repos);
-
-  const environmentSection =
-    catalog.environments.length > 0
-      ? `
-## Available Environments
-
-Environments are saved multi-repository workspaces. Prefer an environment over a
-single repository when the message names it, or when the work spans several of
-its repositories.
-${buildEnvironmentDescriptions(catalog.environments)}
-`
-      : "";
-
-  let contextSection = "";
-
-  if (context) {
-    contextSection = `
-## Context
-
-**Channel**: ${context.channelName ? `#${context.channelName}` : context.channelId}
-${context.channelDescription ? `**Channel Description**: ${context.channelDescription}` : ""}
-${context.threadTs ? `**In Thread**: Yes` : "**In Thread**: No"}
-${
-  context.previousMessages?.length
-    ? `**Previous Messages in Thread**:
-${context.previousMessages.map((m) => `- ${m}`).join("\n")}`
-    : ""
-}`;
-  }
-
-  return `You are a target classifier for a coding agent. Your job is to determine which repository, environment, or repository-less sandbox a Slack message needs.
-
-## Available Repositories
-${repoDescriptions}
-${environmentSection}
-
-## No Repository Target
-
-Use targetId "${NO_REPOSITORY_TARGET_VALUE}" when the task should run in an empty sandbox without cloning a repository.
-Choose this target when the task does not require any available repository or environment. Include likely repository targets as alternatives when applicable.
-${contextSection}
-
-## User's Message
-${message}
-
-## Your Task
-
-Analyze the message and context to determine which target the user needs.
-
-Consider:
-1. Explicit mentions of repository or environment names or aliases
-2. Technical keywords that match repository technologies
-3. File paths or code patterns mentioned
-4. Channel associations (some channels are associated with specific repos)
-5. Context from previous messages in the thread
-6. Whether the task requires any repository at all
-
-## Response Format
-
-Respond with a JSON object with these fields:
-- targetId: a repository "owner/name", an environment id ("env_…"), "${NO_REPOSITORY_TARGET_VALUE}", or null if unclear
-- confidence: "high" | "medium" | "low"
-- reasoning: brief explanation
-- alternatives: other reasonable targets, especially whenever clarification may be required`;
-}
 
 /**
  * Routes over one target catalog, then validates and resolves model output.

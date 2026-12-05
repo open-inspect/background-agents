@@ -16,11 +16,13 @@ import { z } from "zod";
 export const ANTHROPIC_CLASSIFICATION_MAX_TOKENS = 500;
 
 /**
- * Cap on an OpenAI classification response. Four times the Anthropic budget because gpt-5-family
- * reasoning tokens count against `max_completion_tokens`: a tighter cap can be spent on reasoning
- * before the structured JSON is emitted.
+ * Cap on an OpenAI classification response. Every catalog OpenAI model reasons, and its reasoning
+ * tokens count against `max_completion_tokens`. The request omits `reasoning_effort`, so the
+ * model's default effort (medium for most) applies, and the cap must leave room for that reasoning
+ * and the JSON decision after it. Usage is billed, not the cap, and the request timeout still
+ * bounds the call; a cap that is reached is reported as `output_truncated`.
  */
-export const OPENAI_CLASSIFICATION_MAX_COMPLETION_TOKENS = 2000;
+export const OPENAI_CLASSIFICATION_MAX_COMPLETION_TOKENS = 16_000;
 
 export const ANTHROPIC_API_BASE_URL = "https://api.anthropic.com";
 export const OPENAI_API_BASE_URL = "https://api.openai.com";
@@ -46,7 +48,8 @@ export type ClassificationUpstreamErrorKind =
   | "malformed_response"
   | "no_tool_call"
   | "refusal"
-  | "empty_content";
+  | "empty_content"
+  | "output_truncated";
 
 /**
  * A provider call that failed: a non-2xx status, a timeout, a refusal, or a malformed reply. The
@@ -81,12 +84,8 @@ async function post(
       signal: AbortSignal.timeout(CLASSIFICATION_REQUEST_TIMEOUT_MS),
     });
   } catch (e) {
-    const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
-    throw timedOut
-      ? new ClassificationUpstreamError(
-          `${providerLabel} did not answer within ${CLASSIFICATION_REQUEST_TIMEOUT_MS} ms`,
-          "timeout"
-        )
+    throw isTimeout(e)
+      ? timeoutError(providerLabel)
       : new ClassificationUpstreamError(`Could not reach ${providerLabel}`, "network");
   }
   if (!response.ok) {
@@ -99,12 +98,26 @@ async function post(
   }
   try {
     return await response.json();
-  } catch {
+  } catch (e) {
+    // The timeout also covers reading the body: a provider that stalls mid-body timed out.
+    if (isTimeout(e)) throw timeoutError(providerLabel);
     throw new ClassificationUpstreamError(`${providerLabel} returned a non-JSON body`, "non_json");
   }
 }
 
+function isTimeout(e: unknown): boolean {
+  return e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+}
+
+function timeoutError(providerLabel: string): ClassificationUpstreamError {
+  return new ClassificationUpstreamError(
+    `${providerLabel} did not answer within ${CLASSIFICATION_REQUEST_TIMEOUT_MS} ms`,
+    "timeout"
+  );
+}
+
 const messagesEnvelopeSchema = z.object({
+  stop_reason: z.string().nullable().optional(),
   content: z.array(
     z.object({ type: z.string(), name: z.string().optional(), input: z.unknown().optional() })
   ),
@@ -137,6 +150,12 @@ function anthropicClient(fetchImpl: typeof fetch, baseUrl: string): ClassifierCl
       (block) => block.type === "tool_use" && block.name === tool.name
     );
     if (!call) {
+      if (envelope.data.stop_reason === "max_tokens") {
+        throw new ClassificationUpstreamError(
+          "Anthropic reached the output cap before calling the tool",
+          "output_truncated"
+        );
+      }
       throw new ClassificationUpstreamError(
         "Anthropic replied without calling the tool",
         "no_tool_call"
@@ -149,6 +168,7 @@ function anthropicClient(fetchImpl: typeof fetch, baseUrl: string): ClassifierCl
 const chatCompletionEnvelopeSchema = z.object({
   choices: z.array(
     z.object({
+      finish_reason: z.string().nullable().optional(),
       message: z.object({
         content: z.string().nullable(),
         refusal: z.string().nullable().optional(),
@@ -181,11 +201,19 @@ function openAiClient(fetchImpl: typeof fetch, baseUrl: string): ClassifierClien
     const envelope = chatCompletionEnvelopeSchema.safeParse(body);
     if (!envelope.success)
       throw new ClassificationUpstreamError("Malformed OpenAI response", "malformed_response");
-    const message = envelope.data.choices[0]?.message;
-    if (!message)
+    const choice = envelope.data.choices[0];
+    if (!choice)
       throw new ClassificationUpstreamError("No choices in OpenAI response", "malformed_response");
+    const { message } = choice;
     if (message.refusal) {
       throw new ClassificationUpstreamError("OpenAI refused to classify", "refusal");
+    }
+    if (choice.finish_reason === "length") {
+      // Reasoning and output shared the cap; whatever content came back is incomplete JSON.
+      throw new ClassificationUpstreamError(
+        "OpenAI reached the output cap before finishing the decision",
+        "output_truncated"
+      );
     }
     if (!message.content)
       throw new ClassificationUpstreamError("Empty OpenAI response content", "empty_content");

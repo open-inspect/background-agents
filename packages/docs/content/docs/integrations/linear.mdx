@@ -174,7 +174,7 @@ OpenInspect does not change labels, assignee, priority, or project; pull request
 
 With no settings configured, all accessible repositories are in scope, user preferences and model labels are allowed, and tool progress is on.
 
-The **Classification model** is separate from the **Default model** and does not need to be enabled under Settings › Models. It needs an **API key** for its provider under [Model providers](/models/provider-accounts); a Claude or ChatGPT subscription does not count. Until one is picked, or while its provider has no API key, the settings page marks Linear as not configured, and OpenInspect asks for the repository on every issue it cannot map, with a note asking an administrator to finish the setup. The same note appears when the provider rejects the key. Classification through Amazon Bedrock is not available yet. **Reset** keeps the classification model and puts the other settings back to their defaults.
+The **Classification model** is separate from the **Default model** and does not need to be enabled under Settings › Models. It needs an **API key** for its provider under [Model providers](/models/provider-accounts); a Claude or ChatGPT subscription does not count. Until one is picked, or while its provider has no API key, the settings page marks Linear as not configured, and OpenInspect asks for the repository on every issue it cannot map, with a note asking an administrator to finish the setup. "Not configured" does not cover a key the provider rejects or a model the key cannot access, because the settings page cannot know about those until a classification runs. They show up as the note on the next issue OpenInspect classifies, with the same request for the repository. Classification through Amazon Bedrock is not available yet. **Reset** keeps the classification model and puts the other settings back to their defaults.
 
 Model selection uses this priority, highest first:
 
@@ -205,8 +205,17 @@ Claude Agent sessions started from Linear are automated sessions: they use the d
   <Accordion title="OpenInspect always asks for the repository">
     The classifier is not set up. In Settings › Integrations › Linear, pick a **Classification
     model**, and connect an API key for its provider under Settings › Model Providers; a
-    subscription is not enough. If the note says the provider rejected the key, it was revoked or
-    expired: add a new key under Model Providers.
+    subscription is not enough. The note names what is missing.
+
+    If the note says the provider rejected the key, it was revoked or expired. Adding another key is
+    not enough on its own: classification uses the key selected under the global **Authentication**
+    in the Linear settings (repository overrides do not apply), or the provider's default API key
+    when none is selected. Replace the secret of that key with **Edit** under Model Providers, or
+    add a new key and then select it under **Authentication** (or make it the [default API
+    key](/models/provider-accounts#default-connection-and-default-api-key) when Linear uses the
+    default). If the note says the provider has no such model for this API key (HTTP 404), the model
+    is unknown to the provider or the key cannot access it: pick another **Classification model**,
+    or use a key that can access it.
 
 </Accordion>
   <Accordion title="The agent does not appear in Linear">

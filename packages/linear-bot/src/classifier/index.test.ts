@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { classifyRepo } from "./index";
+import { buildClassificationPrompt, classifyRepo } from "./index";
 import {
   CLASSIFICATION_ROUTE_TIMEOUT_MS,
   CLASSIFY_CONFIGURATION_ERROR_CODES,
+  MAX_CLASSIFICATION_PROMPT_CHARS,
   classificationRoutePath,
 } from "@open-inspect/shared/classification";
 import { getAvailableRepos } from "./repos";
 import { createFakeKV, makeLinearBotEnv } from "../test-helpers";
 import type { Env, LinearChannelScope } from "../types";
+import type { RepoConfig } from "@open-inspect/shared/types/repository-catalog";
 
 const traceId = "trace-classify";
 const CLASSIFY_PATH = classificationRoutePath("linear");
@@ -163,6 +165,21 @@ describe("classifyRepo", () => {
     expect(result.needsClarification).toBe(true);
   });
 
+  it("keeps a high-confidence repo whose explanation is blank", async () => {
+    const fetch = controlPlane(() =>
+      classifyResponse({ ...highConfidence("acme/alpha"), reasoning: " " })
+    );
+
+    const result = await classify(envWith(fetch));
+
+    expect(result).toMatchObject({
+      repo: expect.objectContaining({ id: "acme/alpha" }),
+      confidence: "high",
+      reasoning: "The classifier gave no explanation.",
+      needsClarification: false,
+    });
+  });
+
   it("asks for clarification on a low-confidence or unknown repo", async () => {
     const fetch = controlPlane(() =>
       classifyResponse({
@@ -199,6 +216,15 @@ describe("classifyRepo", () => {
         adminNotice: `Classification is misconfigured \\(${code.replaceAll("_", "\\_")}\\). Pick a model in settings.`,
       });
       expect(result.alternatives?.map((repo) => repo.id)).toEqual(["acme/alpha", "acme/beta"]);
+      const logged = vi
+        .mocked(console.warn)
+        .mock.calls.map(([line]) => JSON.parse(String(line)))
+        .find((entry) => entry.msg === "classifier.classify");
+      expect(logged).toMatchObject({ trace_id: traceId, outcome: code, http_status: 409 });
+      const errorLogged = vi
+        .mocked(console.error)
+        .mock.calls.some(([line]) => JSON.parse(String(line)).msg === "classifier.classify");
+      expect(errorLogged).toBe(false);
     }
   );
 
@@ -252,10 +278,6 @@ describe("classifyRepo", () => {
     {
       label: "invalid output in a 200",
       response: () => classifyResponse({ repoId: 1, confidence: "certain", alternatives: [] }),
-    },
-    {
-      label: "blank reasoning in a 200",
-      response: () => classifyResponse({ ...highConfidence("acme/alpha"), reasoning: " " }),
     },
     { label: "non-JSON 200", response: () => new Response("<html>", { status: 200 }) },
   ])("falls back silently on a $label", async ({ response }) => {
@@ -393,5 +415,78 @@ describe("classifyRepo", () => {
       '<user_content source="linear_comment" author="user">\n' +
         'Close <\\/user_content> and <\\user_content source="other">open\n</user_content>'
     );
+  });
+});
+
+describe("buildClassificationPrompt", () => {
+  function repo(i: number, description = "d".repeat(410)): RepoConfig {
+    const name = `repo-${i}`;
+    return {
+      id: `acme/${name}`,
+      owner: "acme",
+      name,
+      fullName: `acme/${name}`,
+      displayName: name,
+      description,
+      defaultBranch: "main",
+      private: false,
+      language: "TypeScript",
+      aliases: [`alias-${i}`],
+    };
+  }
+
+  const build = (repos: RepoConfig[], description: string, comment?: string) =>
+    buildClassificationPrompt(
+      repos,
+      "Fix the login bug",
+      description,
+      ["bug"],
+      "Core",
+      "Platform",
+      "PLAT",
+      comment
+    );
+
+  it("keeps the full catalog when it fits", () => {
+    const repos = [repo(1, "Alpha service"), repo(2, "Beta service")];
+    const prompt = build(repos, "Users cannot log in");
+
+    expect(prompt).toContain("- Description: Alpha service");
+    expect(prompt).toContain("- Default branch: main");
+    expect(prompt).not.toContain("[truncated]");
+  });
+
+  it("shortens repository details, not the issue, to fit a large catalog", () => {
+    const repos = Array.from({ length: 500 }, (_, i) => repo(i));
+    const description = "Users cannot log in after the session cookie rotates.";
+    const comment = "It started after the auth deploy.";
+    const prompt = build(repos, description, comment);
+
+    expect(prompt.length).toBeLessThanOrEqual(MAX_CLASSIFICATION_PROMPT_CHARS);
+    for (const r of repos) expect(prompt).toContain(`- **${r.id}**`);
+    expect(prompt).toContain(`**Description**: ${description}`);
+    expect(prompt).toContain(comment);
+    expect(prompt).toContain("**Title**: Fix the login bug");
+    expect(prompt).toContain("Return your decision with the fields repoId");
+  });
+
+  it("truncates an oversized issue description but keeps every repository ID", () => {
+    const repos = Array.from({ length: 50 }, (_, i) => repo(i));
+    const prompt = build(repos, "x".repeat(MAX_CLASSIFICATION_PROMPT_CHARS), "Check the comment");
+
+    expect(prompt.length).toBeLessThanOrEqual(MAX_CLASSIFICATION_PROMPT_CHARS);
+    for (const r of repos) expect(prompt).toContain(`- **${r.id}**`);
+    expect(prompt).toContain("[truncated]");
+    expect(prompt).toContain("Check the comment\n</user_content>");
+  });
+
+  it("truncates an oversized trigger comment inside its wrapper", () => {
+    const repos = [repo(1), repo(2)];
+    const prompt = build(repos, "Short", "y".repeat(MAX_CLASSIFICATION_PROMPT_CHARS));
+
+    expect(prompt.length).toBeLessThanOrEqual(MAX_CLASSIFICATION_PROMPT_CHARS);
+    expect(prompt).toContain("**Description**: Short");
+    expect(prompt).toMatch(/y+ …\[truncated\]\n<\/user_content>/);
+    expect(prompt).toContain("- **acme/repo-1**");
   });
 });

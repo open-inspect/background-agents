@@ -12,7 +12,7 @@ import {
 } from "@open-inspect/shared/types/integrations";
 import { getValidHarnessOrDefault } from "@open-inspect/shared/harnesses";
 import {
-  checkClassificationModel,
+  checkClassificationSettings,
   isClassificationIntegrationId,
   isClassificationProvider,
   pinnedApiKeyUnavailableIssue,
@@ -113,12 +113,11 @@ async function configurationStatus(
 ): Promise<IntegrationConfigurationStatus | undefined> {
   let issue: ClassificationConfigurationIssue | null;
   try {
-    issue = checkClassificationModel(
-      defaults?.classificationModel,
-      await getProviderConnections(ctx.db, env),
-      { noopEnabled: isNoopProviderEnabled(env) }
-    );
-    // A pinned API key that is gone refuses classification, so it is an issue here too.
+    // Same order as the classify route: a pin whose provider has no key left reports the pin.
+    issue = checkClassificationSettings(defaults, await getProviderConnections(ctx.db, env), {
+      noopEnabled: isNoopProviderEnabled(env),
+    });
+    // A pinned API key that is gone while others remain refuses classification too.
     const model = getValidModelOrReplacement(defaults?.classificationModel);
     const provider = model ? getModelProviderId(model) : undefined;
     const pinnedKeyId =

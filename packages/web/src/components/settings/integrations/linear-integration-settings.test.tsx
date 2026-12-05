@@ -517,6 +517,65 @@ describe("LinearIntegrationSettings harness", () => {
     ).toEqual({ anthropic: { mode: "api_key" } });
   });
 
+  it("keeps an API-key pin for the classifier's provider on Codex and drops a subscription pin", async () => {
+    const user = userEvent.setup();
+    const keyPin = { mode: "api_key" as const, accountId: "k".repeat(32) };
+    setupSWR({
+      settings: {
+        defaults: {
+          harness: "codex",
+          model: "openai/gpt-6-sol",
+          providerSelections: { anthropic: keyPin },
+        },
+      },
+    });
+    vi.mocked(browserApiFetch).mockImplementation(async () => Response.json({ ok: true }));
+    render(<LinearIntegrationSettings />);
+    expect(screen.getByText(/Used for classification only/)).toBeVisible();
+
+    const savedPins = (call: number) =>
+      JSON.parse(String(vi.mocked(browserApiFetch).mock.calls[call][1]?.body)).settings.defaults
+        .providerSelections;
+
+    await user.click(screen.getByRole("checkbox", { name: "Allow user model preferences" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(browserApiFetch).toHaveBeenCalledTimes(1));
+    expect(savedPins(0)).toEqual({ anthropic: keyPin });
+
+    const harness = screen.getByRole("combobox", { name: "Agent harness" });
+    await user.click(harness);
+    await user.click(await screen.findByRole("option", { name: "OpenCode" }));
+    await user.click(harness);
+    await user.click(await screen.findByRole("option", { name: "Codex" }));
+    await user.click(screen.getByRole("checkbox", { name: "Allow user model preferences" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(browserApiFetch).toHaveBeenCalledTimes(2));
+    expect(savedPins(1)).toEqual({ anthropic: keyPin });
+  });
+
+  it("drops a subscription pin for the classifier's provider on Codex", async () => {
+    const user = userEvent.setup();
+    setupSWR({
+      settings: {
+        defaults: {
+          harness: "codex",
+          model: "openai/gpt-6-sol",
+          providerSelections: {
+            anthropic: { mode: "provider_account", accountId: "a".repeat(32) },
+          },
+        },
+      },
+    });
+    vi.mocked(browserApiFetch).mockResolvedValueOnce(Response.json({ ok: true }));
+    render(<LinearIntegrationSettings />);
+
+    await user.click(screen.getByRole("checkbox", { name: "Allow user model preferences" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(browserApiFetch).toHaveBeenCalledTimes(1));
+    const body = JSON.parse(String(vi.mocked(browserApiFetch).mock.calls[0][1]?.body));
+    expect(body.settings.defaults).not.toHaveProperty("providerSelections");
+  });
+
   it("offers Codex reasoning efforts for global defaults", async () => {
     const user = userEvent.setup();
     setupSWR({
@@ -941,6 +1000,32 @@ describe("LinearIntegrationSettings classification model", () => {
     expect(toastError).toHaveBeenCalledWith(error);
   });
 
+  it("clears a provider save error when the session model or harness changes", async () => {
+    const user = userEvent.setup();
+    const error = 'Model "openai/gpt-6-sol" needs a connection for OpenAI.';
+    setupSWR({ settings: { defaults: { model: "openai/gpt-6-sol" } } });
+    vi.mocked(browserApiFetch).mockImplementation(async () =>
+      Response.json({ error, code: "provider_not_connected" }, { status: 400 })
+    );
+    render(<LinearIntegrationSettings />);
+
+    const failSave = async () => {
+      await user.click(screen.getByRole("checkbox", { name: "Emit tool progress activities" }));
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(error);
+    };
+
+    await failSave();
+    await user.click(screen.getByRole("combobox", { name: "Default model" }));
+    await user.click(await screen.findByRole("option", { name: "Claude Sonnet 4.6" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await failSave();
+    await user.click(screen.getByRole("combobox", { name: "Agent harness" }));
+    await user.click(await screen.findByRole("option", { name: "Claude Agent" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("reset keeps the saved classification model and restores the other defaults", async () => {
     const user = userEvent.setup();
     setupSWR({
@@ -976,6 +1061,40 @@ describe("LinearIntegrationSettings classification model", () => {
       "Create workspace-level sessions"
     );
     expect(screen.getByRole("textbox", { name: "Issue Session Instructions" })).toHaveValue("");
+  });
+
+  it("reset resends an unsupported saved model unchanged and keeps the status issue", async () => {
+    const user = userEvent.setup();
+    const status: IntegrationConfigurationStatus = {
+      configured: false,
+      botDeployed: true,
+      issues: [
+        {
+          code: "classification_model_unsupported",
+          message: "Noop cannot be used for classification.",
+        },
+      ],
+    };
+    modelState.providerConnections = [{ id: "anthropic", apiKey: true, subscription: false }];
+    setupSWR({
+      settings: { defaults: { unboundChannels: "reject" } },
+      classificationModel: "noop/default",
+      status,
+    });
+    vi.mocked(browserApiFetch).mockResolvedValueOnce(Response.json({ ok: true }));
+    render(<LinearIntegrationSettings />);
+    expect(screen.getByRole("status", { name: "Not configured" })).toHaveTextContent(
+      "Noop cannot be used for classification."
+    );
+
+    await user.click(screen.getByRole("button", { name: "Reset to defaults" }));
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+
+    await waitFor(() => expect(browserApiFetch).toHaveBeenCalled());
+    expect(JSON.parse(String(vi.mocked(browserApiFetch).mock.calls[0][1]?.body))).toEqual({
+      settings: { defaults: { classificationModel: "noop/default" } },
+    });
+    await waitFor(() => expect(lastSeeded(globalKey)?.status).toEqual(status));
   });
 
   it("shows the not-configured notice only while the bot is deployed", () => {

@@ -7,7 +7,7 @@ import {
   CLASSIFICATION_OUTPUT_SCHEMAS,
   CLASSIFICATION_TOOLS,
   CLASSIFY_ERROR_STATUS,
-  checkClassificationModel,
+  checkClassificationSettings,
   pinnedApiKeyUnavailableIssue,
   pinnedClassificationApiKeyId,
   type ClassificationIntegrationId,
@@ -123,7 +123,8 @@ async function classifyUnlogged(
     return failure("classification_unavailable", "Classification settings are unavailable.");
   }
   const defaults = settings?.defaults;
-  const issue = checkClassificationModel(defaults?.classificationModel, connections, {
+  // A pin whose provider has no key left reports the pin, not the missing key.
+  const issue = checkClassificationSettings(defaults, connections, {
     noopEnabled: isNoopProviderEnabled(deps.env),
   });
   if (issue) return failure(issue.code, issue.message, issue.provider);
@@ -158,12 +159,21 @@ async function classifyUnlogged(
     if (e instanceof ClassificationUpstreamError) {
       log.upstream_status = e.upstreamStatus;
       log.error_type = e.kind;
+      const name = getModelProvider(provider)?.displayName ?? provider;
       if (e.upstreamStatus === 401 || e.upstreamStatus === 403) {
         // A revoked or invalid key is for an admin to fix, so it is a configuration error.
-        const name = getModelProvider(provider)?.displayName ?? provider;
         return failure(
           "provider_auth_failed",
-          `${name} rejected the API key (HTTP ${e.upstreamStatus}); add a new key under Settings › Model Providers.`,
+          `${name} rejected the API key (HTTP ${e.upstreamStatus}). Replace it under Settings › Model Providers, or choose another key in this integration's Authentication settings.`,
+          provider
+        );
+      }
+      if (e.upstreamStatus === 404) {
+        // The provider does not know the model, or the key has no access to it: retrying never
+        // helps, so an admin must pick another model. Fixed text; the body is never read.
+        return failure(
+          "classification_model_unavailable",
+          `${name} has no model "${model}" for this API key (HTTP 404). Choose another classification model in the integration's settings, or use a key with access to it.`,
           provider
         );
       }
