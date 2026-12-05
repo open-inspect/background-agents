@@ -281,6 +281,12 @@ timestamp.
 | `vercel_sandbox.request` | info  | `endpoint`, `session_id`, `http_status`, `duration_ms`, `outcome`               | One per control-plane -> Vercel API call  |
 | `daytona.create_sandbox` | info  | `sandbox_id`, `target`, `duration_ms`, `outcome`                                | Daytona sandbox create/restore API result |
 
+#### Classification (`component: "classification"`)
+
+| Event                    | Level      | Key Fields                                                                                           | Description                                                                                                                                                                                                                                                                                                                |
+| ------------------------ | ---------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `classification.request` | info, warn | `integration`, `provider`, `model`, `outcome`, `duration_ms`, `upstream_status`, `error`, `trace_id` | One per Slack or Linear classify call (`POST /integrations/{slack,linear}/classify`). `outcome` is `success` or an error code; configuration errors (409, such as `classification_not_configured` or `provider_not_connected`) log at info, provider and storage failures at warn. The prompt and the key are never logged |
+
 ---
 
 ### Modal Infra (`service: "modal-infra"`)
@@ -415,9 +421,11 @@ phase completes, then attaches the harness and sends `ready`.
 
 #### Classifier (`component: "classifier"`)
 
-| Event                 | Level | Key Fields                                    | Description               |
-| --------------------- | ----- | --------------------------------------------- | ------------------------- |
-| `classifier.classify` | error | `trace_id`, `method`, `channel_id`, `outcome` | LLM classification failed |
+| Event                                  | Level             | Key Fields                                                                                                    | Description                                                                                                                                                                                                                                           |
+| -------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `classifier.routing_rule_match`        | info              | `trace_id`, `target_id`, `keyword`                                                                            | A routing rule chose the target                                                                                                                                                                                                                       |
+| `classifier.channel_association_match` | info              | `trace_id`, `channel_id`, `target_id`                                                                         | A channel association chose the target                                                                                                                                                                                                                |
+| `classifier.classify`                  | info, warn, error | `trace_id`, `method`, `outcome`, `error_code`, `http_status`, `provider`, `model`, `confidence`, `channel_id` | Result of the control-plane classify call. info on success; warn for a configuration error (409, the thread gets an admin notice); error for any other failure, which falls back to the picker. The linear-bot logs the same event (warn on fallback) |
 
 ---
 
@@ -598,8 +606,9 @@ service="slack-bot" msg="http.request" http_path="/events"
 # 2. Was it a duplicate?
 service="slack-bot" msg="slack.event.duplicate"
 
-# 3. Did classification succeed?
+# 3. Did classification succeed? (the control plane logs the provider call itself)
 service="slack-bot" msg="classifier.classify"
+service="control-plane" msg="classification.request" integration="slack"
 
 # 4. Was a session created?
 service="slack-bot" msg="control_plane.create_session" trace_id="<TRACE_ID>"

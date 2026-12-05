@@ -1,7 +1,8 @@
 /**
  * Repository classifier for the Linear bot.
- * Calls the Messages API (Anthropic or Claude in Amazon Bedrock) or OpenAI to
- * classify which repo an issue belongs to.
+ * Builds the classification prompt and asks the control plane to classify it
+ * through `POST /integrations/linear/classify`, which owns the model choice,
+ * the provider credential, and the provider call.
  */
 
 import type {
@@ -9,68 +10,40 @@ import type {
   RepoConfig,
 } from "@open-inspect/shared/types/repository-catalog";
 import type { Env } from "../types";
-import { z } from "zod";
 import {
-  CLASSIFICATION_REQUEST_TIMEOUT_MS,
-  buildClassificationMessagesRequest,
-  callOpenAIStructured,
-  extractClassificationToolInput,
-  resolveClassificationTarget,
-  type AnthropicMessagesTarget,
-  type ClassificationTarget,
+  CLASSIFICATION_ROUTE_TIMEOUT_MS,
+  CLASSIFY_RESPONSE_SCHEMAS,
+  classificationRoutePath,
+  classifyErrorResponseSchema,
+  isClassifyConfigurationErrorCode,
+  type ClassifyConfigurationErrorCode,
+  type ClassifyResponse,
 } from "@open-inspect/shared/classification";
+import { signedControlPlaneFetch } from "../internal-auth";
 import { buildRepoDescriptions } from "./repos";
 import { createLogger } from "../logger";
 
 const log = createLogger("classifier");
 
-const CLASSIFY_REPO_TOOL_NAME = "classify_repository";
-
-export const classifyToolInputSchema = z.object({
-  repoId: z.string().nullable(),
-  confidence: z.enum(["high", "medium", "low"]),
-  reasoning: z.string(),
-  alternatives: z.array(z.string()),
-});
+/**
+ * Backslash-escape the Markdown punctuation that could format or link text in a
+ * Linear activity body, so server text shows literally. Whitespace collapses to
+ * one line.
+ */
+function escapeLinearMarkdown(text: string): string {
+  return text
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[\\`*_{}[\]()<>#!|~]/g, "\\$&");
+}
 
 /**
- * JSON schema for the classification result, shared by the Anthropic tool
- * definition and the OpenAI strict structured-output schema.
- *
- * Anthropic's tool `input_schema` omits `additionalProperties`, so it stays a
- * base schema here and the OpenAI side spreads the flag on: `strict: true`
- * requires it, and keeping it off the base leaves the Anthropic request bytes
- * unchanged.
+ * A classification result plus, when classification is not configured, the
+ * control plane's admin-facing explanation to show alongside the clarification.
  */
-const classifyRepoJsonSchema = {
-  type: "object",
-  properties: {
-    repoId: {
-      type: ["string", "null"],
-      description: "Repository ID (owner/name) if confident, otherwise null.",
-    },
-    confidence: {
-      type: "string",
-      enum: ["high", "medium", "low"],
-    },
-    reasoning: {
-      type: "string",
-      description: "Brief explanation.",
-    },
-    alternatives: {
-      type: "array",
-      items: { type: "string" },
-      description: "Alternative repo IDs when not confident.",
-    },
-  },
-  required: ["repoId", "confidence", "reasoning", "alternatives"],
-} as const;
-
-/** OpenAI's strict structured-output mode requires `additionalProperties: false`. */
-const classifyRepoStrictJsonSchema = {
-  ...classifyRepoJsonSchema,
-  additionalProperties: false,
-} as const;
+export interface LinearClassificationResult extends ClassificationResult {
+  adminNotice?: string;
+}
 
 /**
  * Build classification prompt from Linear issue context.
@@ -125,33 +98,65 @@ Return your decision with the fields repoId, confidence, reasoning, and alternat
 }
 
 /**
- * Call the Messages API (Anthropic or Claude in Amazon Bedrock) with raw
- * `fetch`, since the Linear bot has no Anthropic SDK dependency.
+ * The outcome of one classify-route call: a validated result, a configuration
+ * error an admin must fix (409), or any other failure (fallback, log only).
  */
-async function callMessages(target: AnthropicMessagesTarget, prompt: string): Promise<unknown> {
-  const response = await fetch(`${target.baseUrl}/v1/messages`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": target.apiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify(
-      buildClassificationMessagesRequest(target.model, prompt, {
-        name: CLASSIFY_REPO_TOOL_NAME,
-        description: "Classify which repository an issue belongs to.",
-        input_schema: classifyRepoJsonSchema,
-      })
-    ),
-    signal: AbortSignal.timeout(CLASSIFICATION_REQUEST_TIMEOUT_MS),
-  });
+type ClassifyRouteOutcome =
+  | { kind: "success"; response: ClassifyResponse<"linear"> }
+  | { kind: "configuration"; code: ClassifyConfigurationErrorCode; error: string }
+  | { kind: "failed"; status?: number; error: string };
 
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Messages API error ${response.status}: ${errText}`);
+async function requestClassification(
+  env: Env,
+  prompt: string,
+  traceId?: string
+): Promise<ClassifyRouteOutcome> {
+  let response: Response;
+  try {
+    response = await signedControlPlaneFetch(
+      env,
+      {
+        method: "POST",
+        url: `https://internal${classificationRoutePath("linear")}`,
+        body: JSON.stringify({ prompt }),
+        traceId,
+      },
+      {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(CLASSIFICATION_ROUTE_TIMEOUT_MS),
+      }
+    );
+  } catch (e) {
+    return { kind: "failed", error: e instanceof Error ? e.message : String(e) };
   }
 
-  return extractClassificationToolInput(await response.json(), CLASSIFY_REPO_TOOL_NAME);
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    body = undefined;
+  }
+
+  if (response.ok) {
+    const parsed = CLASSIFY_RESPONSE_SCHEMAS.linear.safeParse(body);
+    return parsed.success
+      ? { kind: "success", response: parsed.data }
+      : { kind: "failed", status: response.status, error: "Invalid classify response" };
+  }
+
+  const error = classifyErrorResponseSchema.safeParse(body);
+  if (
+    response.status === 409 &&
+    error.success &&
+    isClassifyConfigurationErrorCode(error.data.code)
+  ) {
+    return { kind: "configuration", code: error.data.code, error: error.data.error };
+  }
+  return {
+    kind: "failed",
+    status: response.status,
+    error: error.success ? `${error.data.code}: ${error.data.error}` : `HTTP ${response.status}`,
+  };
 }
 
 /**
@@ -169,7 +174,7 @@ export async function classifyRepo(
   teamKey: string | null | undefined,
   triggerComment: string | null | undefined,
   traceId?: string
-): Promise<ClassificationResult> {
+): Promise<LinearClassificationResult> {
   if (repos.length === 0) {
     return {
       repo: null,
@@ -199,15 +204,18 @@ export async function classifyRepo(
     triggerComment
   );
 
-  const askForRepo = (
-    e: unknown,
-    provider?: ClassificationTarget["provider"]
-  ): ClassificationResult => {
+  const startedAt = Date.now();
+  const outcome = await requestClassification(env, prompt, traceId);
+  const durationMs = Date.now() - startedAt;
+
+  if (outcome.kind !== "success") {
+    const configuration = outcome.kind === "configuration";
     log.error("classifier.classify", {
       trace_id: traceId,
-      provider,
-      outcome: "error",
-      error: e instanceof Error ? e : new Error(String(e)),
+      outcome: configuration ? outcome.code : "error",
+      http_status: configuration ? 409 : outcome.status,
+      error_message: outcome.error,
+      duration_ms: durationMs,
     });
 
     return {
@@ -217,55 +225,42 @@ export async function classifyRepo(
         "Could not classify repository automatically. Please reply with the repository name (e.g., `owner/repo`).",
       alternatives: repos.slice(0, 5),
       needsClarification: true,
+      ...(configuration && { adminNotice: escapeLinearMarkdown(outcome.error) }),
     };
+  }
+
+  const { output, provider, model } = outcome.response;
+  log.info("classifier.classify", {
+    trace_id: traceId,
+    outcome: "success",
+    provider,
+    model,
+    confidence: output.confidence,
+    duration_ms: durationMs,
+  });
+
+  const findRepo = (id: string) =>
+    repos.find(
+      (repo) =>
+        repo.id.toLowerCase() === id.toLowerCase() ||
+        repo.fullName.toLowerCase() === id.toLowerCase()
+    ) ?? null;
+  const matchedRepo = output.repoId ? findRepo(output.repoId) : null;
+
+  const alternatives: RepoConfig[] = [];
+  for (const altId of output.alternatives) {
+    const alt = findRepo(altId);
+    if (alt && alt.id !== matchedRepo?.id && !alternatives.includes(alt)) alternatives.push(alt);
+  }
+
+  return {
+    repo: matchedRepo,
+    confidence: output.confidence,
+    reasoning: output.reasoning,
+    alternatives: alternatives.length > 0 ? alternatives : undefined,
+    needsClarification:
+      !matchedRepo ||
+      output.confidence === "low" ||
+      (output.confidence === "medium" && alternatives.length > 0),
   };
-
-  let target: ClassificationTarget;
-  try {
-    target = resolveClassificationTarget(env);
-  } catch (e) {
-    return askForRepo(e);
-  }
-
-  try {
-    const payload =
-      target.protocol === "anthropic-messages"
-        ? await callMessages(target, prompt)
-        : await callOpenAIStructured(
-            target,
-            prompt,
-            { name: CLASSIFY_REPO_TOOL_NAME, schema: classifyRepoStrictJsonSchema },
-            env.CLASSIFICATION_REASONING_EFFORT
-          );
-    const input = classifyToolInputSchema.safeParse(payload);
-    if (!input.success) throw new Error("Invalid classification result");
-    const result = input.data;
-
-    const findRepo = (id: string) =>
-      repos.find(
-        (repo) =>
-          repo.id.toLowerCase() === id.toLowerCase() ||
-          repo.fullName.toLowerCase() === id.toLowerCase()
-      ) ?? null;
-    const matchedRepo = result.repoId ? findRepo(result.repoId) : null;
-
-    const alternatives: RepoConfig[] = [];
-    for (const altId of result.alternatives) {
-      const alt = findRepo(altId);
-      if (alt && alt.id !== matchedRepo?.id) alternatives.push(alt);
-    }
-
-    return {
-      repo: matchedRepo,
-      confidence: result.confidence,
-      reasoning: result.reasoning,
-      alternatives: alternatives.length > 0 ? alternatives : undefined,
-      needsClarification:
-        !matchedRepo ||
-        result.confidence === "low" ||
-        (result.confidence === "medium" && alternatives.length > 0),
-    };
-  } catch (e) {
-    return askForRepo(e, target.provider);
-  }
 }

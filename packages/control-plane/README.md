@@ -264,6 +264,22 @@ from the environment and to its image builds. Only the session-scoped integratio
 | ----------------------------------------------- | -------------- | ----------------------------------- |
 | `/integration-settings/:id/environments/:envId` | GET/PUT/DELETE | Environment-level setting overrides |
 
+### Target classification (Slack, Linear)
+
+The Slack and Linear bots pick a launch target with a model chosen in their global integration
+settings (`defaults.classificationModel`, required on every global save). The control plane makes
+the call with the provider's stored API key; subscriptions cannot be used.
+`GET /integration-settings/{slack,linear}` adds `status: { configured, botDeployed, issues }`.
+
+| Endpoint                        | Method | Description                                              |
+| ------------------------------- | ------ | -------------------------------------------------------- |
+| `/integrations/slack/classify`  | POST   | Classify a Slack prompt (`{ prompt }`); slack-bot only   |
+| `/integrations/linear/classify` | POST   | Classify a Linear prompt (`{ prompt }`); linear-bot only |
+
+Configuration errors answer 409 with a `code` (`classification_not_configured`,
+`classification_model_unsupported`, `provider_not_connected`, `provider_selection_unavailable`);
+provider failures answer 502 `classification_failed`. See `@open-inspect/shared/classification`.
+
 ### Image Builds
 
 One scope-generic route family manages prebuilt images for both scope kinds — `repo` (a

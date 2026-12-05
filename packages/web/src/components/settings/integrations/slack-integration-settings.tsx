@@ -21,6 +21,7 @@ import {
   type SlackGlobalSettings,
   type SlackMentionsPolicy,
   type SlackRepoSettings,
+  type IntegrationConfigurationStatus,
   type SlackRoutingRule,
 } from "@open-inspect/shared/types/integrations";
 import { MODEL_OPTIONS } from "@open-inspect/shared/models";
@@ -84,6 +85,12 @@ import {
   NoSelectableModelsNotice,
   UnconnectedModelNotice,
 } from "@/components/model-provider-connection-notice";
+import {
+  ClassificationModelField,
+  IntegrationNotConfiguredNotice,
+  seedSavedSettings,
+  settingsSaveValidationError,
+} from "./classification-model-field";
 
 const GLOBAL_SETTINGS_KEY = "/api/integration-settings/slack";
 const REPO_SETTINGS_KEY = "/api/integration-settings/slack/repos";
@@ -114,6 +121,8 @@ const MENTIONS_POLICY_OPTIONS: {
 
 interface GlobalResponse {
   settings: SlackGlobalConfig | null;
+  /** Classification status; absent from older control planes or when it cannot be read. */
+  status?: IntegrationConfigurationStatus;
 }
 
 interface RepoSettingsEntry {
@@ -181,6 +190,8 @@ export function SlackIntegrationSettings() {
         Let agents post Slack notifications when the user explicitly asks for them. Posts go through
         the control plane — the Slack token never enters the sandbox.
       </p>
+
+      <IntegrationNotConfiguredNotice status={globalData?.status} />
 
       <SettingsCardSection
         title="Channel access"
@@ -254,12 +265,17 @@ function GlobalSettingsSection({
   const [unboundChannels, setUnboundChannels] = useState<"workspace" | "reject">(
     settings?.defaults?.unboundChannels ?? DEFAULT_SLACK_UNBOUND_CHANNELS
   );
+  const [classificationModel, setClassificationModel] = useState(
+    settings?.defaults?.classificationModel ?? ""
+  );
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [showResetDialog, setShowResetDialog] = useState(false);
 
   useEffect(() => {
     if (settings === undefined || dirty || saving) return;
+    setClassificationModel(settings?.defaults?.classificationModel ?? "");
     setAgentNotificationsEnabled(settings?.defaults?.agentNotificationsEnabled ?? false);
     setHarness(getValidHarnessOrDefault(settings?.defaults?.harness));
     setModel(settings?.defaults?.model ?? "");
@@ -283,15 +299,35 @@ function GlobalSettingsSection({
   const isConfigured = settings !== null && settings !== undefined;
 
   const handleConfirmReset = async () => {
+    // Reset the defaults edited in this section, keeping the routing rules and
+    // the classification model: write a blob with just those (rather than
+    // deleting the whole row), or clear the row when neither is set. The API
+    // rejects a PUT without a classification model, so a row saved before it
+    // was required keeps its rules only once a model is picked.
+    const existingRules = settings?.defaults?.routingRules;
+    // An unsaved pick is used only where Reset needs one to keep the rules; otherwise Reset
+    // never saves a value the admin hasn't saved.
+    const keptClassificationModel =
+      settings?.defaults?.classificationModel ||
+      (existingRules?.length ? classificationModel : "") ||
+      undefined;
+    if (existingRules?.length && !keptClassificationModel) {
+      const message =
+        "Choose a classification model before resetting: it is kept with the routing rules.";
+      setSaveError(message);
+      toast.error(message);
+      return;
+    }
+    const resetBody: SlackGlobalConfig | null = keptClassificationModel
+      ? {
+          defaults: {
+            ...(existingRules?.length ? { routingRules: existingRules } : {}),
+            classificationModel: keptClassificationModel,
+          },
+        }
+      : null;
     setSaving(true);
     try {
-      // Reset the defaults edited in this section. If routing rules exist,
-      // preserve them by writing a blob that keeps just the rules (rather than
-      // deleting the whole row); otherwise clear the row entirely.
-      const existingRules = settings?.defaults?.routingRules;
-      const resetBody: SlackGlobalConfig | null = existingRules?.length
-        ? { defaults: { routingRules: existingRules } }
-        : null;
       const res = resetBody
         ? await browserApiFetch(GLOBAL_SETTINGS_KEY, {
             method: "PUT",
@@ -302,7 +338,7 @@ function GlobalSettingsSection({
       if (res.ok) {
         // Seed the cache with the post-reset blob before revalidation (see
         // handleSave for why).
-        mutate(GLOBAL_SETTINGS_KEY, { settings: resetBody });
+        mutate(GLOBAL_SETTINGS_KEY, seedSavedSettings<GlobalResponse>(resetBody));
         setAgentNotificationsEnabled(false);
         setHarness(DEFAULT_HARNESS);
         setModel("");
@@ -310,10 +346,13 @@ function GlobalSettingsSection({
         setMentionsPolicy(DEFAULT_MENTIONS_POLICY);
         setSessionInstructions("");
         setUnboundChannels(DEFAULT_SLACK_UNBOUND_CHANNELS);
+        setClassificationModel(keptClassificationModel ?? "");
+        setSaveError(null);
         setDirty(false);
         toast.success("Settings reset to defaults.");
       } else {
         const data = await res.json();
+        setSaveError(settingsSaveValidationError(data));
         toast.error(data.error || "Failed to reset settings");
       }
     } catch {
@@ -324,9 +363,12 @@ function GlobalSettingsSection({
   };
 
   const handleSave = async () => {
+    if (!classificationModel) return;
     setSaving(true);
+    setSaveError(null);
     const body: SlackGlobalConfig = {
       defaults: mergedGlobalDefaults(settings, {
+        classificationModel,
         agentNotificationsEnabled,
         harness: harness === DEFAULT_HARNESS ? undefined : harness,
         model: model || undefined,
@@ -347,11 +389,12 @@ function GlobalSettingsSection({
         // Seed the cache with the saved blob before revalidation: the other
         // global sections merge against this snapshot, so a stale one would
         // let a back-to-back save resurrect pre-save defaults.
-        mutate(GLOBAL_SETTINGS_KEY, { settings: body });
+        mutate(GLOBAL_SETTINGS_KEY, seedSavedSettings<GlobalResponse>(body));
         toast.success("Settings saved.");
         setDirty(false);
       } else {
         const data = await res.json();
+        setSaveError(settingsSaveValidationError(data));
         toast.error(data.error || "Failed to save settings");
       }
     } catch {
@@ -385,6 +428,22 @@ function GlobalSettingsSection({
           }}
         />
       </label>
+
+      <ClassificationModelField
+        id="slack-classification-model"
+        integrationName="Slack"
+        purpose="which repository or environment a message is about"
+        value={classificationModel}
+        providerConnections={providerConnections}
+        loading={modelsLoading}
+        disabled={!canManageGlobal}
+        error={saveError}
+        onChange={(next) => {
+          setClassificationModel(next);
+          setSaveError(null);
+          setDirty(true);
+        }}
+      />
 
       <div className="mb-4">
         <label
@@ -587,7 +646,10 @@ function GlobalSettingsSection({
       </div>
 
       <div className="flex items-center gap-2">
-        <Button onClick={handleSave} disabled={saving || !dirty || (harnessNeedsModel && !model)}>
+        <Button
+          onClick={handleSave}
+          disabled={saving || !dirty || !classificationModel || (harnessNeedsModel && !model)}
+        >
           {saving ? "Saving..." : "Save"}
         </Button>
 
@@ -606,8 +668,8 @@ function GlobalSettingsSection({
               Reset Slack defaults? New sessions will run on {DEFAULT_HARNESS_LABEL}, the master
               switch will turn off, the default model will use the system default, mentions policy
               will return to <strong>allow</strong>, and session instructions will be cleared.
-              Unbound channels will create workspace-level sessions. Per-repository overrides and
-              routing rules are not affected.
+              Unbound channels will create workspace-level sessions. Per-repository overrides,
+              routing rules and the saved classification model are not affected.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -842,6 +904,8 @@ function RoutingRulesSection({
   const [rules, setRules] = useState<DraftRoutingRule[]>(() =>
     toDraftRoutingRules(settings?.defaults?.routingRules)
   );
+  // Every global save must carry a classification model; this section sends the saved one.
+  const classificationModelSaved = Boolean(settings?.defaults?.classificationModel);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
 
@@ -905,7 +969,7 @@ function RoutingRulesSection({
       if (res.ok) {
         // Seed the cache with the saved blob before revalidation (see the
         // Defaults section save for why).
-        mutate(GLOBAL_SETTINGS_KEY, { settings: body });
+        mutate(GLOBAL_SETTINGS_KEY, seedSavedSettings<GlobalResponse>(body));
         toast.success("Routing rules saved.");
         setDirty(false);
       } else {
@@ -1046,10 +1110,15 @@ function RoutingRulesSection({
         <Button variant="outline" onClick={addRule}>
           Add rule
         </Button>
-        <Button onClick={handleSave} disabled={saving || !dirty}>
+        <Button onClick={handleSave} disabled={saving || !dirty || !classificationModelSaved}>
           {saving ? "Saving..." : "Save routing rules"}
         </Button>
       </div>
+      {!classificationModelSaved && (
+        <p className="mt-2 text-xs text-destructive">
+          Save a classification model under Defaults before saving routing rules.
+        </p>
+      )}
 
       <p className="mt-3 text-xs text-muted-foreground">
         Keywords match whole words, case-insensitively. Point each keyword at one repository or
