@@ -42,7 +42,10 @@ import { createSessionMemorySelector } from "../memory/session-memory-selector-f
 import type { Env } from "../types";
 import { resolveSessionProviderAuth } from "../session/provider-account-resolution";
 import { ProviderAccountSelectionPolicyError } from "../model-provider-accounts/selection-policy";
-import { selectSessionProviderSelections } from "../model-provider-accounts/provider-selections";
+import {
+  assertModelProviderSelectionUsable,
+  selectSessionProviderSelections,
+} from "../model-provider-accounts/provider-selections";
 import { getModelProviderId } from "@open-inspect/shared/models";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
 import { authorizeEnvironmentTarget, authorizeSessionTarget } from "./session-target-authorization";
@@ -353,6 +356,14 @@ export async function handleCreateSession(
   }
   let providerAuth;
   try {
+    // An integration's pins were checked above; the request's own are checked here.
+    if (body.providerSelections) {
+      await assertModelProviderSelectionUsable(
+        ctx.db,
+        body.providerSelections,
+        getModelProviderId(model)
+      );
+    }
     providerAuth = await resolveSessionProviderAuth(ctx.db, {
       explicit: body.providerSelections ?? integrationExplicit,
       // A token cannot establish that a person is present; like bot and automation sessions,

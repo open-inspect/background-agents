@@ -2,6 +2,7 @@ import { TEST_MODELS } from "@open-inspect/shared/models";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateEncryptionKey } from "./auth/crypto";
 import { ModelPreferencesStore } from "./db/model-preferences";
+import type * as ProviderApiKeys from "./db/provider-api-keys";
 import { SessionIndexStore } from "./db/session-index";
 import { UserStore } from "./db/user-store";
 import {
@@ -33,6 +34,19 @@ vi.mock("./model-providers/connection-status", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getProviderConnections: connectionStatusMocks.getProviderConnections,
 }));
+
+// Every provider has a stored API key (so keyless API-key pins resolve) unless a test says otherwise.
+const apiKeyMocks = vi.hoisted(() => ({ hasAny: vi.fn(async (_provider: string) => true) }));
+vi.mock("./db/provider-api-keys", async (importOriginal) => {
+  const actual = await importOriginal<typeof ProviderApiKeys>();
+  return {
+    ...actual,
+    providerApiKeyLookup: (db: Parameters<typeof actual.providerApiKeyLookup>[0]) => ({
+      ...actual.providerApiKeyLookup(db),
+      hasAny: apiKeyMocks.hasAny,
+    }),
+  };
+});
 
 const { getAccessToken } = vi.hoisted(() => ({
   getAccessToken: vi.fn(async () => ({
@@ -117,6 +131,7 @@ describe("Codex public session creation", () => {
   afterEach(() => vi.restoreAllMocks());
   beforeEach(() => {
     vi.clearAllMocks();
+    apiKeyMocks.hasAny.mockImplementation(async () => true);
     vi.spyOn(TeamStore.prototype, "isActive").mockResolvedValue(true);
     environmentMocks.getById.mockResolvedValue({ id: "env_1", owner_team_id: null });
     vi.mocked(resolveManagedSkills).mockResolvedValue({
@@ -355,6 +370,40 @@ describe("Codex public session creation", () => {
     });
     expect(resolveSessionProviderAuth).not.toHaveBeenCalled();
     expect(initFetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a bot session whose integration pins a keyless API key for a provider with none", async () => {
+    apiKeyMocks.hasAny.mockImplementation(async (provider) => provider !== "openai");
+    vi.spyOn(IntegrationSettingsStore.prototype, "getGlobal").mockImplementation(async (id) =>
+      id === "slack"
+        ? ({ defaults: { providerSelections: { openai: { mode: "api_key" } } } } as never)
+        : null
+    );
+    const initFetch = vi.fn(async (_request: Request) => Response.json({ status: "created" }));
+    const response = await createSessionRequestWithBody(createEnv(initFetch), {
+      model: "openai/gpt-5.5",
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: expect.stringContaining("no openai API key is connected"),
+      code: "provider_selection_unavailable",
+    });
+    expect(initFetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a request's own keyless API-key selection for a model provider with no API key", async () => {
+    apiKeyMocks.hasAny.mockImplementation(async (provider) => provider !== "openai");
+    const initFetch = vi.fn(async (_request: Request) => Response.json({ status: "created" }));
+    const refused = await createSessionRequestWithBody(createEnv(initFetch), {
+      model: "openai/gpt-5.5",
+      providerSelections: { openai: { mode: "api_key" } },
+    });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({
+      error: "Selected openai authentication is an API key, but no openai API key is connected",
+    });
+    expect(initFetch).not.toHaveBeenCalled();
+    expect(resolveSessionProviderAuth).not.toHaveBeenCalled();
   });
 
   it("drops a removed pin for another provider instead of refusing the session", async () => {

@@ -559,6 +559,40 @@ describe("SessionMessageQueue", () => {
     expect(h.repository.createMessageWithAttachments).not.toHaveBeenCalled();
   });
 
+  it("returns a concurrently accepted original instead of refusing its retry after the policy await", async () => {
+    const h = buildQueue();
+    const request = { clientRequestId: "request-1", content: "same", model: "claude-sonnet-5-5" };
+    const original = createMessage({
+      id: "msg-original",
+      client_request_id: "request-1",
+      request_fingerprint: await fingerprintWebPrompt("part-1", {
+        content: request.content,
+        model: request.model,
+      }),
+    });
+    h.getProviderAuthenticationError.mockImplementationOnce(async () => {
+      // The identical request is inserted while this one awaits, then credentials change.
+      h.repository.getMessageByClientRequestId.mockReturnValue(original);
+      return 'Model "anthropic/claude-sonnet-5-5" needs Anthropic, which is not connected.';
+    });
+
+    await h.queue.handlePromptMessage({} as WebSocket, createClientInfo(), request);
+
+    expect(h.repository.createMessageWithAttachments).not.toHaveBeenCalled();
+    expect(h.wsManager.send).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        type: "prompt_queued",
+        clientRequestId: "request-1",
+        messageId: "msg-original",
+      })
+    );
+    expect(h.wsManager.send).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ type: "error" })
+    );
+  });
+
   it("does not consult provider auth for a legacy prompt without a model override", async () => {
     const h = buildQueue();
     await h.queue.enqueuePromptFromApi({ content: "next", authorId: "user-1", source: "agent" });

@@ -930,7 +930,13 @@ export class SessionMessageQueue {
       const modelError = await this.getProviderAuthenticationError(
         legacyOverride ?? (data.model || session?.model || DEFAULT_MODEL)
       );
-      if (modelError) throw new HarnessModelIncompatibleError(modelError);
+      if (modelError) {
+        // An identical request may have been accepted while this one awaited the policy;
+        // its retry gets the original message, not a refusal of work already queued.
+        const inserted = this.findDuplicatePrompt(data, requestFingerprint);
+        if (inserted) return inserted;
+        throw new HarnessModelIncompatibleError(modelError);
+      }
     }
 
     // Keep the promptability check, idempotency lookup, budget and capacity

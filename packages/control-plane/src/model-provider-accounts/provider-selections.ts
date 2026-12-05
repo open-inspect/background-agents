@@ -14,7 +14,7 @@ import {
 import { modelProviderAccountAdapterRegistry } from "../auth/model-provider-account-default-adapters";
 import { ModelProviderAccountStore } from "../db/model-provider-accounts";
 import type { SqlDatabase } from "../db/sql-database";
-import { apiKeyExists } from "../db/provider-api-keys";
+import { providerApiKeyLookup } from "../db/provider-api-keys";
 import {
   ProviderAccountSelectionPolicy,
   ProviderAccountSelectionPolicyError,
@@ -57,7 +57,7 @@ function selectionPolicy(db: SqlDatabase): ProviderAccountSelectionPolicy {
   return new ProviderAccountSelectionPolicy(
     new ModelProviderAccountStore(db),
     modelProviderAccountAdapterRegistry,
-    { exists: (provider, keyId) => apiKeyExists(db, provider, keyId) }
+    providerApiKeyLookup(db)
   );
 }
 
@@ -69,6 +69,8 @@ async function validateSelection(
   if (selection.mode === "api_key") {
     if (selection.accountId) {
       await policy.validateApiKeyUse({ provider }, selection.accountId, "Selected");
+    } else {
+      await policy.validateKeylessApiKeyUse({ provider }, "Selected");
     }
     return;
   }
@@ -105,6 +107,24 @@ export async function selectSessionProviderSelections(
     kept[provider] = selection;
   }
   return { selections: kept, dropped };
+}
+
+/**
+ * A session's own explicit selection for its model's provider must give it a credential. A
+ * keyless API-key selection runs on the provider's stored API key, so with none stored every turn
+ * would fail at launch: it is refused now (`ProviderAccountSelectionPolicyError`). Selections for
+ * other providers are not checked here, since they matter only if the session switches models.
+ */
+export async function assertModelProviderSelectionUsable(
+  db: SqlDatabase,
+  selections: ModelProviderSelections,
+  modelProvider: string | undefined
+): Promise<void> {
+  const provider = SUBSCRIPTION_PROVIDER_IDS.find((id) => id === modelProvider);
+  const selection = provider ? selections[provider] : undefined;
+  if (provider && selection?.mode === "api_key" && !selection.accountId) {
+    await selectionPolicy(db).validateKeylessApiKeyUse({ provider }, "Selected");
+  }
 }
 
 /**

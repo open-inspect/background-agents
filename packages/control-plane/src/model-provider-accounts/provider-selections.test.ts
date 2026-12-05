@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { SqlDatabase, SqlStatement } from "../db/sql-database";
 import {
+  assertModelProviderSelectionUsable,
   assertProviderSelectionsFitHarness,
+  parseAndValidateProviderSelections,
   ProviderSelectionError,
   selectSessionProviderSelections,
 } from "./provider-selections";
@@ -17,6 +19,33 @@ function emptyDatabase(): SqlDatabase {
         all: async () => ({ results: [], meta: { changes: 0 } }),
         run: async () => ({ results: [], meta: { changes: 0 } }),
       };
+      return statement;
+    },
+    batch: async () => [],
+  } as unknown as SqlDatabase;
+}
+
+/**
+ * Like emptyDatabase, except that each provider in `keyProviders` has an active API key with an
+ * id nobody pins: a keyless API-key selection for it runs on that key.
+ */
+function databaseWithKeysFor(keyProviders: string[]): SqlDatabase {
+  return {
+    prepare(sql: string): SqlStatement {
+      let bound: unknown[] = [];
+      const statement: SqlStatement = {
+        bind: (...values: unknown[]) => {
+          bound = values;
+          return statement;
+        },
+        first: async () =>
+          sql.includes("WHERE provider = ? AND auth_kind = 'api_key'") &&
+          keyProviders.includes(String(bound[0]))
+            ? { ok: 1 }
+            : null,
+        all: async () => ({ results: [], meta: { changes: 0 } }),
+        run: async () => ({ results: [], meta: { changes: 0 } }),
+      } as unknown as SqlStatement;
       return statement;
     },
     batch: async () => [],
@@ -74,7 +103,7 @@ describe("selectSessionProviderSelections", () => {
   it("drops a removed pin for another provider and keeps usable pins", async () => {
     await expect(
       selectSessionProviderSelections(
-        emptyDatabase(),
+        databaseWithKeysFor(["xai"]),
         { ...removedOpenAI, xai: { mode: "api_key" } },
         "anthropic"
       )
@@ -82,5 +111,72 @@ describe("selectSessionProviderSelections", () => {
     await expect(
       selectSessionProviderSelections(emptyDatabase(), removedOpenAI, "noop")
     ).resolves.toEqual({ selections: {}, dropped: ["openai"] });
+  });
+
+  it("refuses a keyless API-key pin for the model's provider when it has no API key", async () => {
+    const refusal = await selectSessionProviderSelections(
+      emptyDatabase(),
+      { openai: { mode: "api_key" } },
+      "openai"
+    ).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(ProviderAccountSelectionPolicyError);
+    expect(refusal).toMatchObject({ status: 409 });
+  });
+
+  it("drops a keyless API-key pin for another provider with no API key", async () => {
+    await expect(
+      selectSessionProviderSelections(emptyDatabase(), { xai: { mode: "api_key" } }, "openai")
+    ).resolves.toEqual({ selections: {}, dropped: ["xai"] });
+  });
+});
+
+describe("parseAndValidateProviderSelections", () => {
+  it("refuses to save a keyless API-key pin when the provider has no API key", async () => {
+    const refusal = await parseAndValidateProviderSelections(emptyDatabase(), {
+      anthropic: { mode: "api_key" },
+    }).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(ProviderAccountSelectionPolicyError);
+    expect((refusal as Error).message).toBe(
+      "Selected anthropic authentication is an API key, but no anthropic API key is connected"
+    );
+  });
+
+  it("saves a keyless API-key pin when the provider has an API key", async () => {
+    await expect(
+      parseAndValidateProviderSelections(databaseWithKeysFor(["anthropic"]), {
+        anthropic: { mode: "api_key" },
+      })
+    ).resolves.toEqual({ anthropic: { mode: "api_key" } });
+  });
+});
+
+describe("assertModelProviderSelectionUsable", () => {
+  it("refuses a keyless API-key selection for the model's provider when it has no API key", async () => {
+    await expect(
+      assertModelProviderSelectionUsable(emptyDatabase(), { openai: { mode: "api_key" } }, "openai")
+    ).rejects.toMatchObject({
+      status: 409,
+      message: "Selected openai authentication is an API key, but no openai API key is connected",
+    });
+  });
+
+  it("accepts it when the provider has an API key", async () => {
+    await expect(
+      assertModelProviderSelectionUsable(
+        databaseWithKeysFor(["openai"]),
+        { openai: { mode: "api_key" } },
+        "openai"
+      )
+    ).resolves.toBeUndefined();
+  });
+
+  it("leaves other providers' selections and non-subscription models alone", async () => {
+    const selections = { xai: { mode: "api_key" as const } };
+    await expect(
+      assertModelProviderSelectionUsable(emptyDatabase(), selections, "openai")
+    ).resolves.toBeUndefined();
+    await expect(
+      assertModelProviderSelectionUsable(emptyDatabase(), selections, "noop")
+    ).resolves.toBeUndefined();
   });
 });

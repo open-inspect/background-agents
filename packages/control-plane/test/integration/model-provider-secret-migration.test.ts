@@ -173,6 +173,15 @@ describe("legacy OAuth secrets in the provider secret migration", () => {
     new XaiModelProviderAccountAdapter(async (refreshToken) => {
       refreshes.push(refreshToken);
       if (refreshToken === "rt-revoked") throw new Error("invalid_grant");
+      // A legacy token refresh lands while the account is being connected.
+      if (refreshToken === "rt-raced") {
+        await env.DB.prepare("UPDATE global_secrets SET encrypted_value = ? WHERE key = ?")
+          .bind(
+            await encryptToken("rt-newer", env.REPO_SECRETS_ENCRYPTION_KEY as string),
+            "XAI_OAUTH_REFRESH_TOKEN"
+          )
+          .run();
+      }
       return { access_token: "xai-access", refresh_token: `${refreshToken}-rotated` };
     }),
   ]);
@@ -251,5 +260,64 @@ describe("legacy OAuth secrets in the provider secret migration", () => {
     expect(report.subscriptions).toEqual([{ provider: "xai", outcome: "already_connected" }]);
     expect(refreshes).toEqual(["rt-first"]);
     expect(await globalKeys()).toEqual(["XAI_OAUTH_REFRESH_TOKEN"]);
+  });
+
+  it("keeps a global secret that changed while the account was being connected", async () => {
+    await seedGlobalSecret("XAI_OAUTH_REFRESH_TOKEN", "rt-raced");
+    await seedGlobalSecret("XAI_OAUTH_ACCESS_TOKEN", "xai-access-old");
+    const report = await run(false);
+    expect(report.subscriptions).toEqual([{ provider: "xai", outcome: "migrated" }]);
+    expect(report.deleted).toEqual([{ scope: { kind: "global" }, key: "XAI_OAUTH_ACCESS_TOKEN" }]);
+    expect(report.leftovers).toEqual([
+      { scope: { kind: "global" }, key: "XAI_OAUTH_REFRESH_TOKEN" },
+    ]);
+    expect(await globalKeys()).toEqual(["XAI_OAUTH_REFRESH_TOKEN"]);
+  });
+
+  describe("scoped legacy OAuth secrets", () => {
+    const scopedLeftovers = [
+      { scope: { kind: "environment", id: "env-1" }, key: "XAI_OAUTH_REFRESH_TOKEN" },
+      { scope: { kind: "repo", id: "acme/platform/repo" }, key: "OPENAI_OAUTH_REFRESH_TOKEN" },
+    ];
+
+    beforeEach(async () => {
+      const now = Date.now();
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO repo_secrets
+           (repo_id, repo_owner, repo_name, key, encrypted_value, created_at, updated_at)
+           VALUES (7, 'acme/platform', 'repo', 'OPENAI_OAUTH_REFRESH_TOKEN', 'ciphertext', ?, ?)`
+        ).bind(now, now),
+        env.DB.prepare(
+          `INSERT INTO environments (id, name, created_at, updated_at)
+           VALUES ('env-1', 'Environment', ?, ?)`
+        ).bind(now, now),
+        env.DB.prepare(
+          `INSERT INTO environment_secrets
+           (environment_id, key, encrypted_value, created_at, updated_at)
+           VALUES ('env-1', 'XAI_OAUTH_REFRESH_TOKEN', 'ciphertext', ?, ?)`
+        ).bind(now, now),
+      ]);
+    });
+
+    it("are reported when there is no global legacy secret", async () => {
+      for (const dryRun of [true, false]) {
+        const report = await run(dryRun);
+        expect(report.subscriptions).toEqual([]);
+        expect(report.leftovers).toEqual(scopedLeftovers);
+      }
+    });
+
+    it("are reported for both providers whatever the global outcome", async () => {
+      // OpenAI incomplete (no account identity); xAI refused by the provider.
+      await seedGlobalSecret("OPENAI_OAUTH_REFRESH_TOKEN", "rt-openai");
+      await seedGlobalSecret("XAI_OAUTH_REFRESH_TOKEN", "rt-revoked");
+      const report = await run(false);
+      expect(report.subscriptions).toEqual([
+        { provider: "openai", outcome: "incomplete" },
+        { provider: "xai", outcome: "connect_failed" },
+      ]);
+      expect(report.leftovers).toEqual(scopedLeftovers);
+    });
   });
 });

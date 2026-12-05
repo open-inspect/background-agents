@@ -62,7 +62,7 @@ export interface LegacyOAuthPlanEntry {
   outcome: LegacyOAuthMigrationOutcome;
   /** Set when the outcome is "migrated": the connect request to make. */
   request?: ConnectModelProviderAccountRequest;
-  /** Global keys of this provider that exist, deleted once the account is connected. */
+  /** Global keys of this provider that exist, deleted once the account is connected if unchanged. */
   keys: string[];
 }
 
@@ -135,10 +135,18 @@ function accountService(
   );
 }
 
+interface GlobalLegacySecrets {
+  /** Decrypted non-empty values by key. */
+  secrets: Map<string, string>;
+  undecryptable: Set<string>;
+  /** The stored ciphertext of every row read, so a delete removes only what was read. */
+  stored: Map<string, string>;
+}
+
 async function loadGlobalLegacySecrets(
   db: SqlDatabase,
   encryptionKey: string
-): Promise<{ secrets: Map<string, string>; undecryptable: Set<string> }> {
+): Promise<GlobalLegacySecrets> {
   const keys = LEGACY_OAUTH_PROVIDERS.flatMap((provider) => LEGACY_OAUTH_KEYS[provider]);
   const result = await db
     .prepare(
@@ -148,7 +156,9 @@ async function loadGlobalLegacySecrets(
     .all<{ key: string; encrypted_value: string }>();
   const secrets = new Map<string, string>();
   const undecryptable = new Set<string>();
+  const stored = new Map<string, string>();
   for (const row of result.results ?? []) {
+    stored.set(row.key, row.encrypted_value);
     try {
       const value = await decryptToken(row.encrypted_value, encryptionKey);
       if (value !== "") secrets.set(row.key, value);
@@ -156,16 +166,23 @@ async function loadGlobalLegacySecrets(
       undecryptable.add(row.key);
     }
   }
-  return { secrets, undecryptable };
+  return { secrets, undecryptable, stored };
 }
 
-function scopedLeftovers(
-  locations: Awaited<ReturnType<typeof listLegacyProviderCredentials>>,
-  provider: LegacyOAuthProvider
-): Array<{ scope: MigrationScopeRef; key: string }> {
+const LEGACY_OAUTH_KEY_SET: ReadonlySet<string> = new Set(
+  LEGACY_OAUTH_PROVIDERS.flatMap((provider) => LEGACY_OAUTH_KEYS[provider])
+);
+
+/**
+ * Every repository or environment scoped legacy OAuth secret, whatever happened to the global
+ * ones: none of them is migrated, and sessions that relied on one need a connected account.
+ */
+async function scopedLeftovers(
+  db: SqlDatabase
+): Promise<Array<{ scope: MigrationScopeRef; key: string }>> {
+  const locations = await listLegacyProviderCredentials(db);
   return locations.flatMap((location) => {
-    if (location.scope === "global" || !LEGACY_OAUTH_KEYS[provider].includes(location.key))
-      return [];
+    if (location.scope === "global" || !LEGACY_OAUTH_KEY_SET.has(location.key)) return [];
     return [
       {
         scope:
@@ -176,6 +193,40 @@ function scopedLeftovers(
       },
     ];
   });
+}
+
+const GLOBAL_SCOPE: MigrationScopeRef = { kind: "global" };
+
+/**
+ * Delete each global secret only if it still holds the ciphertext that was read. A value written
+ * meanwhile (a token refresh while the account was being connected) is not the token that was
+ * migrated, so it is kept and reported rather than silently removed.
+ */
+async function deleteUnchangedGlobalSecrets(
+  db: SqlDatabase,
+  keys: readonly string[],
+  stored: ReadonlyMap<string, string>
+): Promise<{ deleted: string[]; kept: string[] }> {
+  const readKeys = keys.filter((key) => stored.has(key));
+  if (readKeys.length === 0) return { deleted: [], kept: [] };
+  const results = await db.batch(
+    readKeys.map((key) =>
+      db
+        .prepare("DELETE FROM global_secrets WHERE key = ? AND encrypted_value = ?")
+        .bind(key, stored.get(key))
+    )
+  );
+  const deleted: string[] = [];
+  const kept: string[] = [];
+  readKeys.forEach((key, index) => {
+    if ((results[index]?.meta.changes ?? 0) > 0) {
+      deleted.push(key);
+    } else {
+      kept.push(key);
+      logger.warn("legacy_oauth_migration.secret_changed", { key });
+    }
+  });
+  return { deleted, kept };
 }
 
 /** Migrate global legacy OAuth secrets, or with `dryRun` only report what would happen. */
@@ -190,8 +241,12 @@ export async function migrateLegacyOAuthSecrets(
   deps: LegacyOAuthMigrationDeps = {}
 ): Promise<LegacyOAuthMigrationResult> {
   const { db, env, encryptionKey, actor, dryRun } = options;
-  const { secrets, undecryptable } = await loadGlobalLegacySecrets(db, encryptionKey);
-  const result: LegacyOAuthMigrationResult = { subscriptions: [], deleted: [], leftovers: [] };
+  const { secrets, undecryptable, stored } = await loadGlobalLegacySecrets(db, encryptionKey);
+  const result: LegacyOAuthMigrationResult = {
+    subscriptions: [],
+    deleted: [],
+    leftovers: await scopedLeftovers(db),
+  };
   if (secrets.size === 0 && undecryptable.size === 0) return result;
 
   const statuses = await getModelProviderConnectionStatuses(db, env);
@@ -199,9 +254,6 @@ export async function migrateLegacyOAuthSecrets(
     statuses.filter((status) => status.subscription?.connected).map((status) => status.id)
   );
   const plan = planLegacyOAuthMigration(secrets, undecryptable, subscribed);
-  const locations = plan.some((entry) => entry.outcome === "migrated")
-    ? await listLegacyProviderCredentials(db)
-    : [];
   const accounts = accountService(db, env, deps.adapters ?? modelProviderAccountAdapterRegistry);
 
   for (const entry of plan) {
@@ -222,13 +274,11 @@ export async function migrateLegacyOAuthSecrets(
     }
     result.subscriptions.push({ provider: entry.provider, outcome });
     if (outcome !== "migrated") continue;
-    result.deleted.push(...entry.keys.map((key) => ({ scope: { kind: "global" as const }, key })));
-    result.leftovers.push(...scopedLeftovers(locations, entry.provider));
-    if (!dryRun && entry.keys.length > 0) {
-      await db.batch(
-        entry.keys.map((key) => db.prepare("DELETE FROM global_secrets WHERE key = ?").bind(key))
-      );
-    }
+    const removal = dryRun
+      ? { deleted: entry.keys, kept: [] }
+      : await deleteUnchangedGlobalSecrets(db, entry.keys, stored);
+    result.deleted.push(...removal.deleted.map((key) => ({ scope: GLOBAL_SCOPE, key })));
+    result.leftovers.push(...removal.kept.map((key) => ({ scope: GLOBAL_SCOPE, key })));
   }
   logger.info("legacy_oauth_migration.completed", {
     dry_run: dryRun,
