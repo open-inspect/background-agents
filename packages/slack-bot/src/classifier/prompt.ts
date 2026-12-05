@@ -1,19 +1,31 @@
 /**
- * The Slack classification prompt, fitted to MAX_CLASSIFICATION_PROMPT_CHARS so a
- * large catalog never makes the classify route reject it.
+ * The Slack classification prompt. It is bounded whatever the catalog size: the
+ * message and thread context each get a small slice, and the targets listed are the
+ * ones most relevant to them, so the classify route never sees an oversized prompt.
  */
 
 import type { Environment } from "@open-inspect/shared/types/environments";
 import type { RepoConfig } from "@open-inspect/shared/types/repository-catalog";
-import { MAX_CLASSIFICATION_PROMPT_CHARS } from "@open-inspect/shared/classification";
+import {
+  CLASSIFICATION_CONTEXT_BUDGET_CHARS,
+  CLASSIFICATION_MAX_CANDIDATES,
+  CLASSIFICATION_PROMPT_BUDGET_CHARS,
+  selectRelevantCandidates,
+} from "@open-inspect/shared/classification";
 import type { ThreadContext } from "../types";
 import { NO_REPOSITORY_TARGET_VALUE } from "../targets";
 import type { TargetCatalog } from "./catalog";
 import { buildRepoDescriptions } from "./repos";
 import { buildEnvironmentDescriptions } from "./environments";
+import { createLogger } from "../logger";
+
+const log = createLogger("classifier-prompt");
 
 /** Room for the environments heading, which renders only when environments exist. */
 const SECTION_HEADER_ALLOWANCE = 512;
+
+/** Room for the prompt's instructions and the note that the list is a subset. */
+const TEMPLATE_ALLOWANCE = 4096;
 
 const TRUNCATION_MARKER = " …[truncated]";
 
@@ -40,28 +52,38 @@ interface TargetSections {
   environments: string;
 }
 
-function fullSections(catalog: TargetCatalog): TargetSections {
-  return {
-    repos: buildRepoDescriptions(catalog.repos),
-    environments: buildEnvironmentDescriptions(catalog.environments),
-  };
+/** A catalog cut to its most relevant targets, with the note that says so. */
+type PromptCatalog = TargetCatalog & { subsetNote?: string };
+
+/** Put the subset note, if any, ahead of the repository list. */
+function withNote(catalog: PromptCatalog, sections: TargetSections): TargetSections {
+  return catalog.subsetNote
+    ? { ...sections, repos: `${catalog.subsetNote}\n${sections.repos}` }
+    : sections;
 }
 
-function idOnlySections(catalog: TargetCatalog): TargetSections {
-  return {
+function fullSections(catalog: PromptCatalog): TargetSections {
+  return withNote(catalog, {
+    repos: buildRepoDescriptions(catalog.repos),
+    environments: buildEnvironmentDescriptions(catalog.environments),
+  });
+}
+
+function idOnlySections(catalog: PromptCatalog): TargetSections {
+  return withNote(catalog, {
     repos:
       catalog.repos.length > 0
         ? catalog.repos.map((repo) => `- **${repo.id}**`).join("\n")
         : buildRepoDescriptions([]),
     environments: catalog.environments.map((env) => `- **${env.id}**`).join("\n"),
-  };
+  });
 }
 
 /** Every target ID whole, with the room left shared evenly among their details. */
-function compactSections(catalog: TargetCatalog, maxChars: number): TargetSections {
+function compactSections(catalog: PromptCatalog, maxChars: number): TargetSections {
   const count = catalog.repos.length + catalog.environments.length;
   const perTarget = Math.floor((maxChars - count) / Math.max(1, count));
-  return {
+  return withNote(catalog, {
     repos:
       catalog.repos.length > 0
         ? catalog.repos
@@ -91,7 +113,7 @@ function compactSections(catalog: TargetCatalog, maxChars: number): TargetSectio
         )
       )
       .join("\n"),
-  };
+  });
 }
 
 function renderContext(context: ThreadContext | undefined): string {
@@ -159,49 +181,99 @@ Respond with a JSON object with these fields:
 }
 
 /**
- * Build the classification prompt over the target catalog, within
- * MAX_CLASSIFICATION_PROMPT_CHARS. Every target ID is always listed. When the
- * prompt is too long, target details are shortened first; if the IDs alone still
- * leave no room, the thread context gives way (oldest messages first, then the
- * channel description), and the user's message is cut only as a last resort.
+ * The thread context cut to its slice: the oldest messages go first, then the
+ * channel description.
+ */
+function fitContext(context: ThreadContext | undefined): ThreadContext | undefined {
+  if (!context) return undefined;
+  const previous = [...(context.previousMessages ?? [])];
+  let ctx: ThreadContext = { ...context, previousMessages: previous };
+  const fits = () => renderContext(ctx).length <= CLASSIFICATION_CONTEXT_BUDGET_CHARS;
+  while (previous.length > 1 && !fits()) previous.shift();
+  if (previous.length === 1 && !fits()) {
+    previous[0] = truncate(previous[0], CLASSIFICATION_CONTEXT_BUDGET_CHARS / 2);
+  }
+  if (!fits()) ctx = { ...ctx, channelDescription: undefined };
+  return ctx;
+}
+
+/**
+ * The targets most relevant to the request, at most CLASSIFICATION_MAX_CANDIDATES
+ * and within the room the request leaves for their IDs. A catalog that is already
+ * short enough comes back whole.
+ */
+function relevantCatalog(
+  catalog: TargetCatalog,
+  request: string,
+  idsMaxChars: number
+): PromptCatalog {
+  type Candidate = { repo: RepoConfig } | { environment: Environment };
+  const candidates: Candidate[] = [
+    ...catalog.repos.map((repo) => ({ repo })),
+    ...catalog.environments.map((environment) => ({ environment })),
+  ];
+  const idOf = (c: Candidate) => ("repo" in c ? c.repo.id : c.environment.id);
+  const { selected, total } = selectRelevantCandidates(
+    candidates,
+    request,
+    (c) =>
+      "repo" in c
+        ? [c.repo.id, c.repo.description, ...(c.repo.aliases ?? []), ...(c.repo.keywords ?? [])]
+            .filter(Boolean)
+            .join(" ")
+        : [
+            c.environment.id,
+            c.environment.name,
+            c.environment.description,
+            ...c.environment.repositories.map((r) => `${r.repoOwner} ${r.repoName}`),
+          ].join(" "),
+    (c) => `- **${idOf(c)}**`.length,
+    { maxCount: CLASSIFICATION_MAX_CANDIDATES, maxChars: idsMaxChars }
+  );
+  if (selected.length === total) return catalog;
+
+  log.info("classifier.catalog_truncated", { targets_kept: selected.length, targets_total: total });
+  return {
+    repos: selected.flatMap((c) => ("repo" in c ? [c.repo] : [])),
+    environments: selected.flatMap((c) => ("environment" in c ? [c.environment] : [])),
+    subsetNote: `(This list is a subset: the ${selected.length} targets most relevant to the message, out of ${total}. If none fits, use null or "${NO_REPOSITORY_TARGET_VALUE}".)`,
+  };
+}
+
+/**
+ * Build the classification prompt, bounded by CLASSIFICATION_PROMPT_BUDGET_CHARS.
+ * The message and the thread context are cut to their own slices, the catalog is
+ * cut to the targets most relevant to them (all of it when it is short), and the
+ * listed targets get their details when those fit, shortened evenly when they do
+ * not, and are bare IDs as a last resort.
  */
 export function buildClassificationPrompt(
   message: string,
-  catalog: TargetCatalog,
+  fullCatalog: TargetCatalog,
   context?: ThreadContext
 ): string {
-  const full = render(message, fullSections(catalog), renderContext(context));
-  if (full.length <= MAX_CLASSIFICATION_PROMPT_CHARS) return full;
-
-  // Make the message and context fit beside a bare list of target IDs.
-  const ids = idOnlySections(catalog);
-  const fits = (msg: string, ctx: ThreadContext | undefined) =>
-    render(msg, ids, renderContext(ctx)).length <= MAX_CLASSIFICATION_PROMPT_CHARS;
-  let ctx = context;
-  if (ctx && !fits(message, ctx)) {
-    const previous = [...(ctx.previousMessages ?? [])];
-    while (previous.length > 0 && !fits(message, { ...ctx, previousMessages: previous })) {
-      previous.shift();
-    }
-    ctx = { ...ctx, previousMessages: previous };
-    if (!fits(message, ctx)) ctx = { ...ctx, channelDescription: undefined };
-  }
+  const msg = truncate(message, CLASSIFICATION_CONTEXT_BUDGET_CHARS);
+  const ctx = fitContext(context);
   const contextSection = renderContext(ctx);
-  let msg = message;
-  const overflow = render(msg, ids, contextSection).length - MAX_CLASSIFICATION_PROMPT_CHARS;
-  if (overflow > 0) msg = truncate(msg, Math.max(0, msg.length - overflow));
+  const catalog = relevantCatalog(
+    fullCatalog,
+    [msg, ctx?.channelName, ctx?.channelDescription, ...(ctx?.previousMessages ?? [])]
+      .filter(Boolean)
+      .join(" "),
+    CLASSIFICATION_PROMPT_BUDGET_CHARS -
+      2 * CLASSIFICATION_CONTEXT_BUDGET_CHARS -
+      TEMPLATE_ALLOWANCE
+  );
 
-  // Then share what is left among the targets' details.
   const emptySections = { repos: "", environments: "" };
-  const budget =
-    MAX_CLASSIFICATION_PROMPT_CHARS - render(msg, emptySections, contextSection).length;
-  const sectionsLength = (s: TargetSections) =>
-    render(msg, s, contextSection).length - render(msg, emptySections, contextSection).length;
+  const emptyLength = render(msg, emptySections, contextSection).length;
+  const budget = CLASSIFICATION_PROMPT_BUDGET_CHARS - emptyLength;
+  const sectionsLength = (s: TargetSections) => render(msg, s, contextSection).length - emptyLength;
   for (const sections of [
     fullSections(catalog),
     compactSections(catalog, budget - SECTION_HEADER_ALLOWANCE),
   ]) {
     if (sectionsLength(sections) <= budget) return render(msg, sections, contextSection);
   }
-  return render(msg, ids, contextSection);
+  return render(msg, idOnlySections(catalog), contextSection);
 }

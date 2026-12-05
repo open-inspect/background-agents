@@ -13,9 +13,12 @@ import type { Env } from "../types";
 import {
   CLASSIFICATION_ROUTE_TIMEOUT_MS,
   CLASSIFY_RESPONSE_SCHEMAS,
-  MAX_CLASSIFICATION_PROMPT_CHARS,
+  CLASSIFICATION_CONTEXT_BUDGET_CHARS,
+  CLASSIFICATION_MAX_CANDIDATES,
+  CLASSIFICATION_PROMPT_BUDGET_CHARS,
   classificationRoutePath,
   classifyErrorResponseSchema,
+  selectRelevantCandidates,
   isClassifyConfigurationErrorCode,
   type ClassifyConfigurationErrorCode,
   type ClassifyResponse,
@@ -48,8 +51,8 @@ export interface LinearClassificationResult extends ClassificationResult {
 
 const BLANK_REASONING = "The classifier gave no explanation.";
 
-/** Room for the description and comment headings, which render only when the text is present. */
-const TEXT_LABEL_ALLOWANCE = 512;
+/** Room for the prompt's instructions, the issue metadata and the note that the list is a subset. */
+const TEMPLATE_ALLOWANCE = 4096;
 
 const TRUNCATION_MARKER = " …[truncated]";
 
@@ -90,12 +93,14 @@ const escapeUntrusted = (s: string) =>
     .replaceAll("</user_content>", "<\\/user_content>");
 
 /**
- * Build classification prompt from Linear issue context, fitted to
- * MAX_CLASSIFICATION_PROMPT_CHARS: the issue text keeps priority over repository
- * details, and every repository ID is always listed.
+ * Build classification prompt from Linear issue context, bounded by
+ * CLASSIFICATION_PROMPT_BUDGET_CHARS whatever the catalog size: the issue text is
+ * cut to its own slice, the repositories listed are the ones most relevant to the
+ * issue (all of them when the list is short), and their details are shortened to
+ * fit, down to bare IDs.
  */
 export function buildClassificationPrompt(
-  repos: RepoConfig[],
+  allRepos: RepoConfig[],
   issueTitle: string,
   issueDescription: string | null | undefined,
   labels: string[],
@@ -111,11 +116,12 @@ export function buildClassificationPrompt(
     contextSection += `\n**Labels**: ${labels.map(escapeUntrusted).join(", ")}`;
   if (projectName) contextSection += `\n**Project**: ${escapeUntrusted(projectName)}`;
 
+  let subsetNote = "";
   const render = (repoDescriptions: string, description: string, comment: string) =>
     `You are a repository classifier for a coding agent. Your job is to determine which code repository a Linear issue belongs to.
 
 ## Available Repositories
-${repoDescriptions}
+${subsetNote}${repoDescriptions}
 
 ## Issue
 **Title**: ${escapeUntrusted(issueTitle)}
@@ -138,27 +144,51 @@ Return your decision with the fields repoId, confidence, reasoning, and alternat
 
   let description = issueDescription ? escapeUntrusted(issueDescription) : "";
   let comment = triggerComment ? escapeUntrusted(triggerComment) : "";
-  const full = render(buildRepoDescriptions(repos), description, comment);
-  if (full.length <= MAX_CLASSIFICATION_PROMPT_CHARS) return full;
-
-  // Over budget: first make the issue text fit beside a bare list of repository IDs.
-  // The description and the trigger comment share the room; a short one leaves the
-  // rest to the other.
-  const idsOnly = repos.map((repo) => `- **${repo.id}**`).join("\n");
-  const textBudget =
-    MAX_CLASSIFICATION_PROMPT_CHARS - render(idsOnly, "", "").length - TEXT_LABEL_ALLOWANCE;
-  if (description.length + comment.length > textBudget) {
-    const half = Math.max(0, Math.floor(textBudget / 2));
-    const descriptionRoom = Math.max(half, textBudget - comment.length);
+  // The issue text shares its slice; a short description or comment leaves the rest to the other.
+  const half = CLASSIFICATION_CONTEXT_BUDGET_CHARS / 2;
+  if (description.length + comment.length > CLASSIFICATION_CONTEXT_BUDGET_CHARS) {
+    const descriptionRoom = Math.max(half, CLASSIFICATION_CONTEXT_BUDGET_CHARS - comment.length);
     description = truncate(description, descriptionRoom);
-    comment = truncate(comment, Math.max(0, textBudget - description.length));
+    comment = truncate(comment, CLASSIFICATION_CONTEXT_BUDGET_CHARS - description.length);
+  }
+
+  // The repositories most relevant to the issue, all of them when the list is short.
+  const idLine = (repo: RepoConfig) => `- **${repo.id}**`;
+  const { selected, total } = selectRelevantCandidates(
+    allRepos,
+    [issueTitle, description, comment, teamName, projectName, ...labels].filter(Boolean).join(" "),
+    (repo) =>
+      [
+        repo.id,
+        repo.description,
+        repo.language,
+        ...(repo.aliases ?? []),
+        ...(repo.keywords ?? []),
+        ...(repo.topics ?? []),
+      ]
+        .filter(Boolean)
+        .join(" "),
+    (repo) => idLine(repo).length,
+    {
+      maxCount: CLASSIFICATION_MAX_CANDIDATES,
+      maxChars:
+        CLASSIFICATION_PROMPT_BUDGET_CHARS -
+        2 * CLASSIFICATION_CONTEXT_BUDGET_CHARS -
+        TEMPLATE_ALLOWANCE,
+    }
+  );
+  const repos = selected.length === total ? allRepos : selected;
+  if (repos !== allRepos) {
+    log.info("classifier.catalog_truncated", { repos_kept: selected.length, repos_total: total });
+    subsetNote = `(This list is a subset: the ${selected.length} repositories most relevant to the issue, out of ${total}. If none fits, answer with a null repoId.)\n`;
   }
 
   // Then share what is left among the repositories.
-  const repoBudget = MAX_CLASSIFICATION_PROMPT_CHARS - render("", description, comment).length;
+  const repoBudget = CLASSIFICATION_PROMPT_BUDGET_CHARS - render("", description, comment).length;
   const fullRepos = buildRepoDescriptions(repos);
   if (fullRepos.length <= repoBudget) return render(fullRepos, description, comment);
   const compact = buildCompactRepoDescriptions(repos, repoBudget);
+  const idsOnly = repos.map(idLine).join("\n");
   return render(compact.length <= repoBudget ? compact : idsOnly, description, comment);
 }
 

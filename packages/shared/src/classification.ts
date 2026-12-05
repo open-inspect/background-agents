@@ -476,3 +476,68 @@ export const classifyErrorResponseSchema = z.object({
   provider: modelProviderIdSchema.optional(),
 });
 export type ClassifyErrorResponse = z.infer<typeof classifyErrorResponseSchema>;
+
+/**
+ * Every classification prompt is bounded by these, whatever the catalog size, so
+ * the model never needs a large context. MAX_CLASSIFICATION_PROMPT_CHARS stays the
+ * server-side hard limit. A request is classified well from a short list, and the
+ * list is cut to the candidates most relevant to the request.
+ */
+/** Most candidate targets listed in one prompt. */
+export const CLASSIFICATION_MAX_CANDIDATES = 50;
+/** Most characters each of the request text and the thread context may take. */
+export const CLASSIFICATION_CONTEXT_BUDGET_CHARS = 10_000;
+/** Target length of a whole prompt: the candidate list and their details fit what the request leaves. */
+export const CLASSIFICATION_PROMPT_BUDGET_CHARS = 50_000;
+
+/** Only this much of the query is read when scoring, to bound the work. */
+const RELEVANCE_QUERY_MAX_CHARS = 50_000;
+
+function relevanceTokens(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((token) => token.length >= 2)
+  );
+}
+
+export interface RelevantCandidates<T> {
+  selected: T[];
+  total: number;
+}
+
+/**
+ * Pick up to `maxCount` candidates most relevant to `query`, whose listing lines
+ * fit `maxChars` together. Relevance is the number of distinct query words found
+ * in the candidate's text; ties keep the original order, so the result is
+ * deterministic. The result is in relevance order. `lineChars` is the size of a
+ * candidate's line, without its newline.
+ */
+export function selectRelevantCandidates<T>(
+  items: readonly T[],
+  query: string,
+  textOf: (item: T) => string,
+  lineChars: (item: T) => number,
+  limits: { maxCount: number; maxChars: number }
+): RelevantCandidates<T> {
+  const queryTokens = relevanceTokens(query.slice(0, RELEVANCE_QUERY_MAX_CHARS));
+  const ranked = items
+    .map((item, index) => {
+      let score = 0;
+      for (const token of relevanceTokens(textOf(item))) if (queryTokens.has(token)) score++;
+      return { item, index, score };
+    })
+    .sort((a, b) => b.score - a.score || a.index - b.index);
+
+  const selected: T[] = [];
+  let used = 0;
+  for (const { item } of ranked) {
+    if (selected.length >= limits.maxCount) break;
+    const cost = lineChars(item) + 1;
+    if (used + cost > limits.maxChars) continue;
+    used += cost;
+    selected.push(item);
+  }
+  return { selected, total: items.length };
+}

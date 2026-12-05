@@ -3,6 +3,9 @@ import { buildClassificationPrompt, classifyRepo } from "./index";
 import {
   CLASSIFICATION_ROUTE_TIMEOUT_MS,
   CLASSIFY_CONFIGURATION_ERROR_CODES,
+  CLASSIFICATION_CONTEXT_BUDGET_CHARS,
+  CLASSIFICATION_MAX_CANDIDATES,
+  CLASSIFICATION_PROMPT_BUDGET_CHARS,
   MAX_CLASSIFICATION_PROMPT_CHARS,
   classificationRoutePath,
 } from "@open-inspect/shared/classification";
@@ -456,25 +459,49 @@ describe("buildClassificationPrompt", () => {
     expect(prompt).not.toContain("[truncated]");
   });
 
-  it("shortens repository details, not the issue, to fit a large catalog", () => {
-    const repos = Array.from({ length: 500 }, (_, i) => repo(i));
-    const description = "Users cannot log in after the session cookie rotates.";
+  it("lists every repository of a short catalog without calling it a subset", () => {
+    const repos = Array.from({ length: 5 }, (_, i) => repo(i));
+    const prompt = build(repos, "Users cannot log in");
+
+    for (const r of repos) expect(prompt).toContain(`- **${r.id}**`);
+    expect(prompt).not.toContain("is a subset");
+  });
+
+  it("bounds a large catalog to the relevant repositories and says it is a subset", () => {
+    const ledger = { ...repo(999, "Ledger rounding"), id: "acme/billing-ledger" };
+    const repos = [...Array.from({ length: 2000 }, (_, i) => repo(i)), ledger];
+    const description = "The billing ledger rounds cents wrongly.";
     const comment = "It started after the auth deploy.";
     const prompt = build(repos, description, comment);
 
-    expect(prompt.length).toBeLessThanOrEqual(MAX_CLASSIFICATION_PROMPT_CHARS);
-    for (const r of repos) expect(prompt).toContain(`- **${r.id}**`);
+    expect(prompt.length).toBeLessThanOrEqual(CLASSIFICATION_PROMPT_BUDGET_CHARS);
+    expect(prompt.length).toBeLessThan(MAX_CLASSIFICATION_PROMPT_CHARS);
+    expect(prompt).toContain("- **acme/billing-ledger**");
+    expect(prompt).toContain("out of 2001");
+    expect(prompt).toContain("is a subset");
+    expect(prompt.match(/^- \*\*acme\//gm)?.length).toBeLessThanOrEqual(
+      CLASSIFICATION_MAX_CANDIDATES
+    );
     expect(prompt).toContain(`**Description**: ${description}`);
     expect(prompt).toContain(comment);
-    expect(prompt).toContain("**Title**: Fix the login bug");
     expect(prompt).toContain("Return your decision with the fields repoId");
   });
 
-  it("truncates an oversized issue description but keeps every repository ID", () => {
+  it("keeps the catalog's order among equally relevant repositories", () => {
+    const repos = Array.from({ length: 120 }, (_, i) => repo(i));
+    const prompt = build(repos, "Zebra");
+
+    expect(prompt).toContain("- **acme/repo-0**");
+    expect(prompt).toContain(`- **acme/repo-${CLASSIFICATION_MAX_CANDIDATES - 1}**`);
+    expect(prompt).not.toContain(`- **acme/repo-${CLASSIFICATION_MAX_CANDIDATES}**`);
+  });
+
+  it("cuts an oversized issue description to its slice", () => {
     const repos = Array.from({ length: 50 }, (_, i) => repo(i));
     const prompt = build(repos, "x".repeat(MAX_CLASSIFICATION_PROMPT_CHARS), "Check the comment");
 
-    expect(prompt.length).toBeLessThanOrEqual(MAX_CLASSIFICATION_PROMPT_CHARS);
+    expect(prompt.length).toBeLessThanOrEqual(CLASSIFICATION_PROMPT_BUDGET_CHARS);
+    expect(prompt.length).toBeGreaterThan(CLASSIFICATION_CONTEXT_BUDGET_CHARS / 2);
     for (const r of repos) expect(prompt).toContain(`- **${r.id}**`);
     expect(prompt).toContain("[truncated]");
     expect(prompt).toContain("Check the comment\n</user_content>");
@@ -484,7 +511,7 @@ describe("buildClassificationPrompt", () => {
     const repos = [repo(1), repo(2)];
     const prompt = build(repos, "Short", "y".repeat(MAX_CLASSIFICATION_PROMPT_CHARS));
 
-    expect(prompt.length).toBeLessThanOrEqual(MAX_CLASSIFICATION_PROMPT_CHARS);
+    expect(prompt.length).toBeLessThanOrEqual(CLASSIFICATION_PROMPT_BUDGET_CHARS);
     expect(prompt).toContain("**Description**: Short");
     expect(prompt).toMatch(/y+ …\[truncated\]\n<\/user_content>/);
     expect(prompt).toContain("- **acme/repo-1**");

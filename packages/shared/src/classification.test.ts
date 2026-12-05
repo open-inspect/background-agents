@@ -25,6 +25,7 @@ import {
   isClassifyConfigurationErrorCode,
   linearClassificationOutputSchema,
   noopClassificationOutput,
+  selectRelevantCandidates,
   slackClassificationOutputSchema,
 } from "./classification";
 import type { ProviderConnection } from "./model-providers";
@@ -363,5 +364,35 @@ describe("classify route contract", () => {
 
   it("gives bots more time than one upstream request", () => {
     expect(CLASSIFICATION_ROUTE_TIMEOUT_MS).toBeGreaterThan(CLASSIFICATION_REQUEST_TIMEOUT_MS);
+  });
+});
+
+describe("selectRelevantCandidates", () => {
+  const pick = (items: string[], query: string, maxCount: number, maxChars = 1000) =>
+    selectRelevantCandidates(
+      items,
+      query,
+      (s) => s,
+      (s) => s.length,
+      { maxCount, maxChars }
+    );
+
+  it("ranks by shared words and keeps the original order among ties", () => {
+    const items = ["acme/alpha", "acme/billing-ledger", "acme/beta", "acme/gamma"];
+    expect(pick(items, "fix the billing ledger", 4).selected).toEqual([
+      "acme/billing-ledger",
+      "acme/alpha",
+      "acme/beta",
+      "acme/gamma",
+    ]);
+  });
+
+  it("stops at the count and reports the total", () => {
+    const result = pick(["a1", "b2", "c3"], "none", 2);
+    expect(result).toEqual({ selected: ["a1", "b2"], total: 3 });
+  });
+
+  it("skips candidates that do not fit the character budget", () => {
+    expect(pick(["aaaaaa", "bb", "cc"], "none", 5, 6).selected).toEqual(["bb", "cc"]);
   });
 });
