@@ -72,9 +72,12 @@ export function useEnabledModels(): {
     })).filter((group) => group.models.length > 0);
   }, [enabledModels]);
 
+  // A failed read, including a failed revalidation that left older data cached, makes the status
+  // unknown rather than stale: a stale list could keep hiding a provider connected since. Unknown
+  // hides nothing, and the control plane refuses an unconnected model at send time.
   const providerConnections = useMemo(
-    () => (isLoading ? undefined : parseProviderConnections(data?.providerConnections)),
-    [data?.providerConnections, isLoading]
+    () => (isLoading || error ? undefined : parseProviderConnections(data?.providerConnections)),
+    [data?.providerConnections, error, isLoading]
   );
 
   const updateModels = useCallback(

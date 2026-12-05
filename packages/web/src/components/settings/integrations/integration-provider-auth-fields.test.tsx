@@ -20,6 +20,7 @@ const { state } = vi.hoisted(() => ({
     providers: [] as ModelProviderConnectionStatus[],
     accounts: [] as ModelProviderAccount[],
     canReadAccounts: true,
+    defaultsKnown: true,
   },
 }));
 
@@ -34,7 +35,12 @@ vi.mock("@/hooks/use-model-providers", () => ({
   useModelProviders: () => ({ providers: state.providers, loading: false }),
 }));
 vi.mock("@/hooks/use-provider-accounts", () => ({
-  useProviderAccounts: () => ({ accounts: state.accounts, defaults: [], loading: false }),
+  useProviderAccounts: () => ({
+    accounts: state.accounts,
+    defaults: [],
+    defaultsKnown: state.defaultsKnown,
+    loading: false,
+  }),
 }));
 
 afterEach(() => {
@@ -42,6 +48,7 @@ afterEach(() => {
   state.providers = [];
   state.accounts = [];
   state.canReadAccounts = true;
+  state.defaultsKnown = true;
 });
 
 const KEY_ID = "1".repeat(32);
@@ -175,12 +182,55 @@ describe("IntegrationProviderAuthFields", () => {
     expect(screen.getByText(/Subscription accounts are not listed/)).toBeVisible();
   });
 
+  it("pins the API key, rather than clearing the pin, when the default cannot be read", () => {
+    state.canReadAccounts = false;
+    state.defaultsKnown = false;
+    state.providers = [status("openai", true)];
+    const onChange = vi.fn();
+    render(
+      <IntegrationProviderAuthFields
+        harness="codex"
+        value={{ openai: { mode: "provider_account", accountId: ACCOUNT_ID } }}
+        onChange={onChange}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("combobox", { name: "OpenAI authentication" }));
+    // The API key is not labeled as the default it may not be.
+    expect(screen.getByRole("option", { name: "Prod" })).toBeVisible();
+    expect(screen.queryByRole("option", { name: /· Default/ })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: "Prod" }));
+    expect(onChange).toHaveBeenLastCalledWith({ openai: { mode: "api_key", accountId: KEY_ID } });
+  });
+
+  it("follows an unreadable default only through the Default connection option", () => {
+    state.canReadAccounts = false;
+    state.defaultsKnown = false;
+    state.providers = [status("openai", true)];
+    const onChange = vi.fn();
+    render(
+      <IntegrationProviderAuthFields
+        harness="codex"
+        value={{ openai: { mode: "api_key", accountId: KEY_ID } }}
+        onChange={onChange}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("combobox", { name: "OpenAI authentication" }));
+    fireEvent.click(screen.getByRole("option", { name: "Default connection" }));
+    expect(onChange).toHaveBeenLastCalledWith({});
+  });
+
   it("links to Model Providers when nothing can authenticate the harness", () => {
     state.providers = [status("anthropic", false), status("noop", true)];
     render(<IntegrationProviderAuthFields harness="claude" value={{}} onChange={vi.fn()} />);
 
     expect(screen.queryByRole("combobox")).toBeNull();
-    expect(screen.getByText(/No connected provider can authenticate Claude Agent/)).toBeVisible();
+    // noop (an API-key provider) is connected and runnable, so the notice must not claim that
+    // nothing is connected: only that there is no authentication to choose.
+    const notice = screen.getByText(/No provider authentication to choose for Claude Agent/);
+    expect(notice).toBeVisible();
+    expect(notice).not.toHaveTextContent(/No connected provider/);
     expect(screen.getByRole("link", { name: "Settings › Model Providers" })).toHaveAttribute(
       "href",
       "/settings?tab=model-providers"

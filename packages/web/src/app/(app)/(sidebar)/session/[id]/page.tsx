@@ -174,7 +174,12 @@ function SessionContent({
     reasoningEffort,
     loadingEnabledModels,
     sessionState?.status ?? DEFAULT_SESSION_STATUS,
-    ready && capabilities.collaborate && !sessionState?.budgetExhausted && !sandboxBlockReason,
+    // Gates the send shortcut as well as the button, so it matches `sendBlocked` below.
+    ready &&
+      capabilities.collaborate &&
+      !sessionState?.budgetExhausted &&
+      !sandboxBlockReason &&
+      modelAvailability.status !== "unavailable",
     shortcuts["send-prompt"]
   );
   const [cancellingPromptIds, setCancellingPromptIds] = useState<ReadonlySet<string>>(new Set());

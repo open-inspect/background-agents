@@ -274,6 +274,37 @@ describe("useEnabledModels", () => {
     expect(fetcher.mock.calls.map(([key]) => key)).toEqual([MODEL_PREFERENCES_KEY]);
   });
 
+  it("treats connection status as unknown when a revalidation fails over cached data", async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce({
+        enabledModels: ["openai/gpt-5.4"],
+        revision: 1,
+        providerConnections: [NOOP_API_KEY],
+      })
+      .mockRejectedValueOnce(new Error("Read failed"));
+    const { result } = renderHook(
+      () => ({ models: useEnabledModels(), mutate: useSWRConfig().mutate }),
+      {
+        wrapper: ({ children }) => (
+          <SWRConfig value={{ provider: () => new Map(), fetcher, shouldRetryOnError: false }}>
+            {children}
+          </SWRConfig>
+        ),
+      }
+    );
+    await waitFor(() => expect(result.current.models.providerConnections).toEqual([NOOP_API_KEY]));
+
+    await act(async () => {
+      await result.current.mutate(MODEL_PREFERENCES_KEY).catch(() => undefined);
+    });
+
+    // SWR keeps the cached list; the hook reports it as unknown rather than stale.
+    await waitFor(() => expect(result.current.models.error).toBeInstanceOf(Error));
+    expect(result.current.models.providerConnections).toBeUndefined();
+    expect(result.current.models.enabledModels).toEqual(["openai/gpt-5.4"]);
+  });
+
   it("exposes read errors and rejects writes before preferences have loaded", async () => {
     const readError = new Error("Read failed");
     const { result } = renderHook(() => useEnabledModels(), {

@@ -462,18 +462,29 @@ describe("startSessionAndSendPrompt provider connection", () => {
     }
   );
 
-  it("refuses a legacy plan whose model differs from the user's defaults", async () => {
-    const env = makeEnv();
+  it.each([
+    ["differs from", TEST_MODELS.default],
+    ["equals", anthropicModel],
+  ] as const)(
+    "refuses a legacy plan whose model %s the user's defaults",
+    async (_relation, userModel) => {
+      const env = makeEnv();
 
-    expect(
-      await startSessionAndSendPrompt(env, {
-        ...options,
-        launchSettings: settings("slack-default", TEST_MODELS.default),
-        launchPlan: { sessionDefaults: { model: anthropicModel } },
-      })
-    ).toBeNull();
-    expect(createSession).not.toHaveBeenCalled();
-  });
+      // A plan without `modelRequested` may have come from `!model`, so its
+      // model is never swapped for a fallback, whatever the current defaults.
+      expect(
+        await startSessionAndSendPrompt(env, {
+          ...options,
+          launchSettings: settings("slack-default", userModel),
+          launchPlan: { sessionDefaults: { model: anthropicModel } },
+        })
+      ).toBeNull();
+      expect(createSession).not.toHaveBeenCalled();
+      expect(vi.mocked(postMessage).mock.calls[0][2]).toContain(
+        "needs Anthropic, which is not connected"
+      );
+    }
+  );
 
   it("tells the user an admin must connect a provider when nothing is selectable", async () => {
     const env = makeEnv();

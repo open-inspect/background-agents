@@ -88,8 +88,9 @@ export function IntegrationProviderAuthFields({
       )}
       {listed.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          No connected provider can authenticate {getHarnessLabel(harness)} sessions. Connect one in{" "}
-          <ModelProvidersSettingsLink />.
+          No provider authentication to choose for {getHarnessLabel(harness)} sessions: they use
+          each provider&apos;s default connection. To choose one, connect a subscription account or
+          API key in <ModelProvidersSettingsLink />.
         </p>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
@@ -104,6 +105,7 @@ export function IntegrationProviderAuthFields({
               apiKey={apiKeyStatusFor(modelProviders, provider)}
               accounts={providerAccounts.accounts}
               defaultValue={providerAccounts.defaults.find((item) => item.provider === provider)}
+              defaultKnown={providerAccounts.defaultsKnown}
               value={value[provider]}
               disabled={disabled || providerAccounts.loading}
               onChange={(selection) => onChange(setProviderSelection(value, provider, selection))}

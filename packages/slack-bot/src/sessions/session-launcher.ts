@@ -192,11 +192,10 @@ export async function startSessionAndSendPrompt(
   // session always runs where the user expects.
   const { harness } = userPrefs;
   const userDefaults = normalizeModelSelection(userPrefs);
-  // A plan stored before `modelRequested` existed named its model when it differs from the
-  // user's defaults. A plan from `!reasoning` alone carries the defaults' model.
-  const modelRequested =
-    launchPlan?.modelRequested ??
-    (launchPlan !== undefined && launchPlan.sessionDefaults.model !== userDefaults.model);
+  // Provenance, not value, decides refusal versus fallback. A plan stored before
+  // `modelRequested` existed may have come from `!model`, even one naming the
+  // defaults' model, so it is treated as requested and never substituted.
+  const modelRequested = launchPlan ? (launchPlan.modelRequested ?? true) : false;
   const source = launchPlan ? "request" : modelSource;
   // Deferred plans may outlive a model's enablement. Refuse the selected model
   // rather than substituting one the user never chose.

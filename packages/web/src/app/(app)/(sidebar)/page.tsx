@@ -366,6 +366,7 @@ export default function Home() {
       providerAccounts={{
         accounts: providerAccounts.accounts,
         defaults: providerAccounts.defaults,
+        defaultsKnown: providerAccounts.defaultsKnown,
       }}
     />
   );
@@ -461,7 +462,11 @@ function HomeContent({
     provider: SubscriptionProviderId,
     selection: ProviderAuthSelection | undefined
   ) => void;
-  providerAccounts: { accounts: ModelProviderAccount[]; defaults: ModelProviderAccountDefault[] };
+  providerAccounts: {
+    accounts: ModelProviderAccount[];
+    defaults: ModelProviderAccountDefault[];
+    defaultsKnown: boolean;
+  };
 }) {
   const { isOpen } = useSidebarContext();
   const { shortcuts, labels } = useKeyboardShortcuts();
@@ -662,6 +667,7 @@ function HomeContent({
                         defaultValue={providerAccounts.defaults.find(
                           (item) => item.provider === selectedProvider
                         )}
+                        defaultKnown={providerAccounts.defaultsKnown}
                         value={providerSelections[selectedProvider]}
                         disabled={creating}
                         onChange={(selection) =>

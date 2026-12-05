@@ -331,6 +331,7 @@ export function AutomationForm({
             apiKey={apiKeyStatusFor(modelProviders, provider)}
             accounts={providerAccounts.accounts}
             defaultValue={providerAccounts.defaults.find((item) => item.provider === provider)}
+            defaultKnown={providerAccounts.defaultsKnown}
             value={providerSelections[provider]}
             disabled={submitting}
             onChange={(selection) =>

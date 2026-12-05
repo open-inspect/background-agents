@@ -15,6 +15,7 @@ import {
 } from "@open-inspect/shared/harnesses";
 import type { Env } from "../types";
 import { signedControlPlaneFetch } from "../internal-auth";
+import { OUTBOUND_REQUEST_TIMEOUT_MS } from "../request-options";
 import type { ModelOption } from "./slack-types";
 
 // Hidden test models (noop) are listed only when the control plane reports their provider
@@ -56,11 +57,12 @@ export async function getAuthoritativeModelAvailability(
   traceId?: string
 ): Promise<ModelAvailability | null> {
   try {
-    const response = await signedControlPlaneFetch(env, {
-      method: "GET",
-      url: "https://internal/model-preferences?strict=true",
-      traceId,
-    });
+    // A slow read is aborted and reported as unavailable, like any other failure.
+    const response = await signedControlPlaneFetch(
+      env,
+      { method: "GET", url: "https://internal/model-preferences?strict=true", traceId },
+      { signal: AbortSignal.timeout(OUTBOUND_REQUEST_TIMEOUT_MS) }
+    );
     if (!response.ok) return null;
     const data = await response.json();
     if (

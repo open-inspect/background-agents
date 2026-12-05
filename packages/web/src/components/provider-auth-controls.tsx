@@ -42,6 +42,8 @@ import {
 } from "@/components/ui/select";
 
 const POLICY = "policy"; // Only when the default connection cannot be identified.
+const UNKNOWN_DEFAULT = "default"; // Follows a default connection the caller cannot read.
+const UNKNOWN_DEFAULT_LABEL = "Default connection";
 const DEFAULT_MARKER = "Default";
 const API_KEY = "api_key"; // The default API key, when the stored keys are not listed.
 const ACCOUNT_PREFIX = "account:";
@@ -77,6 +79,7 @@ export function ProviderAuthControls({
   apiKey,
   hideUnusable = DEFAULT_HIDE_UNUSABLE,
   accountsKnown = true,
+  defaultKnown = true,
   id = `provider-auth-${provider}`,
 }: {
   provider: SubscriptionProviderId;
@@ -102,6 +105,12 @@ export function ProviderAuthControls({
    * pin is then shown as "Pinned account" rather than "Unavailable account", since it may be fine.
    */
   accountsKnown?: boolean;
+  /**
+   * False when the caller cannot read the provider's default connection (no
+   * `provider_accounts.read`, or the read failed). No connection is then labeled Default: a
+   * separate "Default connection" option follows the default, and every other option pins.
+   */
+  defaultKnown?: boolean;
   /** The select's element ID; set it when one page renders the picker more than once. */
   id?: string;
 }) {
@@ -136,13 +145,15 @@ export function ProviderAuthControls({
     accountsSelectable && !defaultKeyOfConnection
       ? connected.find((account) => account.id === defaultValue?.providerAccountId)
       : undefined;
-  const defaultOption = defaultKeyOfConnection
-    ? keyOptionValue(defaultKeyOfConnection)
-    : defaultAccount
-      ? accountOptionValue(defaultAccount)
-      : defaultValue && accountsSelectable
-        ? undefined // the default account is not usable: unidentified
-        : defaultKeyOption;
+  const defaultOption = !defaultKnown
+    ? UNKNOWN_DEFAULT
+    : defaultKeyOfConnection
+      ? keyOptionValue(defaultKeyOfConnection)
+      : defaultAccount
+        ? accountOptionValue(defaultAccount)
+        : defaultValue && accountsSelectable
+          ? undefined // the default account is not usable: unidentified
+          : defaultKeyOption;
 
   const explicitKey =
     value?.mode === "api_key" && value.accountId
@@ -172,6 +183,7 @@ export function ProviderAuthControls({
     option === defaultOption ? `${label} · ${DEFAULT_MARKER}` : label;
   const optionLabel = (option: string): string => {
     if (option === POLICY) return `Unavailable account · ${DEFAULT_MARKER}`;
+    if (option === UNKNOWN_DEFAULT) return UNKNOWN_DEFAULT_LABEL;
     if (option === API_KEY) {
       return withDefault(
         option,
@@ -202,6 +214,9 @@ export function ProviderAuthControls({
   };
   const allOptions: { value: string; label: string; title?: string; disabled: boolean }[] = [
     ...(selected === POLICY ? [{ value: POLICY, label: optionLabel(POLICY), disabled: true }] : []),
+    ...(defaultKnown
+      ? []
+      : [{ value: UNKNOWN_DEFAULT, label: UNKNOWN_DEFAULT_LABEL, disabled: false }]),
     ...(missingKeyId
       ? [
           {

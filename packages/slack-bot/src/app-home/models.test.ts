@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { TEST_MODELS, type ValidModel } from "@open-inspect/shared/models";
 import type { Env } from "../types";
+import { OUTBOUND_REQUEST_TIMEOUT_MS } from "../request-options";
 import { getAuthoritativeModelAvailability, selectableModels } from "./models";
 
 function envReturning(body: unknown): Env {
@@ -14,6 +15,29 @@ const noop = { id: "noop", apiKey: true, subscription: false } as const;
 const claudeSubscription = { id: "anthropic", apiKey: false, subscription: true } as const;
 
 describe("getAuthoritativeModelAvailability", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("reports a read that outlives the timeout as unavailable", async () => {
+    const controller = new AbortController();
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    const fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      });
+    });
+    const env = { SERVICE_AUTH_SECRET: "test-secret", CONTROL_PLANE: { fetch } } as unknown as Env;
+
+    const result = getAuthoritativeModelAvailability(env);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    controller.abort(new DOMException("Timed out", "TimeoutError"));
+
+    await expect(result).resolves.toBeNull();
+    expect(timeoutSpy).toHaveBeenCalledWith(OUTBOUND_REQUEST_TIMEOUT_MS);
+    expect(fetch.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+  });
+
   it("reads provider connections and drops unknown ids", async () => {
     expect(
       await getAuthoritativeModelAvailability(
