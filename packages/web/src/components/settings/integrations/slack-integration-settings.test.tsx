@@ -1344,7 +1344,7 @@ describe("SlackIntegrationSettings classification model", () => {
     expect(body.settings.defaults).not.toHaveProperty("providerSelections");
   });
 
-  it("disables the classification picker while a save is in flight", async () => {
+  it("disables every Defaults control while a save is in flight", async () => {
     const user = userEvent.setup();
     setupSWR({ global: { defaults: { mentionsPolicy: "strip" } } });
     let finishSave: (response: Response) => void = () => {};
@@ -1354,14 +1354,21 @@ describe("SlackIntegrationSettings classification model", () => {
       })
     );
     render(<SlackIntegrationSettings />);
-    const picker = screen.getByRole("combobox", { name: "Classification model" });
+    const controls = [
+      screen.getByRole("combobox", { name: "Classification model" }),
+      screen.getByRole("switch"),
+      screen.getByRole("combobox", { name: /unbound channels/i }),
+      screen.getByRole("combobox", { name: "Default model" }),
+      screen.getByLabelText("Session Instructions"),
+      ...screen.getAllByRole("radio"),
+    ];
 
     await chooseClassificationModel(user, "GPT 5.4");
     await user.click(screen.getByRole("button", { name: /^save$/i }));
-    await waitFor(() => expect(picker).toBeDisabled());
+    await waitFor(() => controls.forEach((control) => expect(control).toBeDisabled()));
 
     await act(async () => finishSave(okJson({})));
-    await waitFor(() => expect(picker).toBeEnabled());
+    await waitFor(() => controls.forEach((control) => expect(control).toBeEnabled()));
   });
 
   it("reset keeps the classification model even without routing rules", async () => {
