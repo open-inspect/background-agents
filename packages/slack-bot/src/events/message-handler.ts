@@ -1,4 +1,5 @@
 import {
+  escapeMrkdwnText,
   addReaction,
   getChannelInfo,
   getMessageDetails,
@@ -395,6 +396,13 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     // An image-only follow-up that lost every image sends no prompt; the
     // user was already told inside deliverPrompt.
     if (promptResult.reason === "no_images_delivered") return;
+    if (promptResult.reason === "provider_not_connected") {
+      // The control plane names the provider and where to connect it.
+      await postMessage(env.SLACK_BOT_TOKEN, channel, escapeMrkdwnText(promptResult.message), {
+        thread_ts: threadTs,
+      });
+      return;
+    }
     if (promptResult.reason === "harness_model_incompatible") {
       await postMessage(
         env.SLACK_BOT_TOKEN,

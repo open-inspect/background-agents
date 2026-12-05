@@ -37,6 +37,7 @@ import {
 import { getUserPreferences, lookupIssueSession, storeIssueSession } from "./kv-store";
 import {
   createSession,
+  describePromptRefusal,
   describeSessionCreateFailure,
   resolveLinearTeamBinding,
 } from "./launch-admission";
@@ -448,9 +449,12 @@ async function handleFollowUp(
       body: `Follow-up sent to existing session.\n\n[View session](${env.WEB_APP_URL}/session/${existingSession.sessionId})`,
     });
   } else {
+    const refusal = describePromptRefusal(await promptRes.text().catch(() => ""));
     await emitAgentActivity(client, agentSessionId, {
       type: "error",
-      body: "Failed to send follow-up to the existing session.",
+      body: refusal
+        ? `${refusal} The follow-up was not sent.`
+        : "Failed to send follow-up to the existing session.",
     });
   }
 
@@ -779,9 +783,12 @@ async function handleNewSession(
     } catch {
       /* ignore */
     }
+    const refusal = describePromptRefusal(promptErrBody);
     await emitAgentActivity(client, agentSessionId, {
       type: "error",
-      body: `Failed to send the prompt to the coding session.\n\n\`HTTP ${promptRes.status}: ${promptErrBody.slice(0, 200)}\``,
+      body: refusal
+        ? `${refusal} The prompt was not sent to the coding session.`
+        : `Failed to send the prompt to the coding session.\n\n\`HTTP ${promptRes.status}: ${promptErrBody.slice(0, 200)}\``,
     });
     log.error("control_plane.send_prompt", {
       trace_id: traceId,

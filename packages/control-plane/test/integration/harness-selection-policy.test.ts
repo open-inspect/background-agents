@@ -251,6 +251,21 @@ describe("harness policy with real D1 and Durable Object storage", () => {
       }
     });
 
+    it("refuses a model override whose provider is not connected with provider_not_connected", async () => {
+      const { stub } = await initNamedSession(`prompt-disconnected-${crypto.randomUUID()}`, {
+        harness: "opencode",
+        model: DEFAULT_MODEL,
+      });
+      const response = await prompt(stub, { content: "Use Grok", model: "xai/grok-4.5" });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: expect.stringContaining("not connected"),
+        code: "provider_not_connected",
+        provider: "xai",
+      });
+      expect(await queryDO(stub, "SELECT id FROM messages")).toEqual([]);
+    });
+
     it("returns the original message for an identical retry after the model is disabled", async () => {
       await setEnabledModels([DEFAULT_MODEL, "openai/gpt-5.6-sol"]);
       const { stub } = await codexSession("prompt-retry");

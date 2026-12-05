@@ -391,6 +391,24 @@ export async function startSession(
           log.info("review.superseded", { ...meta, session_id: sessionId, code: err.code });
           return { outcome: "skipped", skip_reason: "review_superseded" };
         }
+        if (
+          err instanceof PromptDeliveryError &&
+          err.code === "provider_not_connected" &&
+          err.refusal
+        ) {
+          // The control plane names the provider and where to connect it.
+          const posted = await postIssueComment(
+            ghToken,
+            `https://api.github.com/repos/${repositoryPath}/issues/${pullNumber}/comments`,
+            `I couldn't start a session. ${err.refusal}`,
+            userAgent
+          );
+          if (!posted) {
+            log.warn("session.refusal_comment_failed", { ...meta, code: err.code });
+            throw new Error(`Session refusal comment failed: ${err.code}`);
+          }
+          return { outcome: "skipped", skip_reason: err.code };
+        }
         throw err;
       }
       log.info("prompt.sent", {

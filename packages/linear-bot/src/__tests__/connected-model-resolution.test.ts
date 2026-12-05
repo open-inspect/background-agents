@@ -9,7 +9,7 @@ import {
   MODEL_PREFERENCES_TIMEOUT_MS,
   type ModelAvailability,
 } from "../model-availability";
-import { describeSessionCreateFailure } from "../launch-admission";
+import { describePromptRefusal, describeSessionCreateFailure } from "../launch-admission";
 import type { Env } from "../types";
 
 const anthropicModel = "anthropic/claude-sonnet-4-6";
@@ -198,5 +198,24 @@ describe("describeSessionCreateFailure provider refusals", () => {
     expect(
       describeSessionCreateFailure({ status, body: JSON.stringify({ error, code }) }, "acme/app")
     ).toBe(`${error} No coding session was created.`);
+  });
+});
+
+describe("describePromptRefusal", () => {
+  it("relays a prompt refused because the model's provider is not connected", () => {
+    const error = 'Model "anthropic/claude-sonnet-4-6" needs Anthropic, which is not connected.';
+    expect(
+      describePromptRefusal(
+        JSON.stringify({ error, code: "provider_not_connected", provider: "anthropic" })
+      )
+    ).toBe(error);
+  });
+
+  it.each([
+    JSON.stringify({ error: "Cannot run.", code: "HARNESS_MODEL_INCOMPATIBLE" }),
+    JSON.stringify({ code: "provider_not_connected" }),
+    "not json",
+  ])("returns null for any other failure: %s", (body) => {
+    expect(describePromptRefusal(body)).toBeNull();
   });
 });

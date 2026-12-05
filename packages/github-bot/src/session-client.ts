@@ -13,25 +13,31 @@ const sessionCreationErrorSchema = z.object({
   code: z.string(),
   error: z.string().optional().catch(undefined),
 });
-const promptErrorSchema = z.object({ code: z.string() });
+const promptErrorSchema = sessionCreationErrorSchema;
 
-/** A refused prompt POST. `code` is the control plane's machine-readable reason, when it gave one. */
+/**
+ * A refused prompt POST. `code` is the control plane's machine-readable reason, and `refusal` its
+ * explanation for people, when it gave them.
+ */
 export class PromptDeliveryError extends Error {
   readonly status: number;
   readonly code: string | undefined;
+  readonly refusal: string | undefined;
 
   constructor(status: number, body: string) {
     super(`Prompt delivery failed: ${status} ${body}`);
     this.name = "PromptDeliveryError";
     this.status = status;
-    this.code = readPromptErrorCode(body);
+    const parsed = readPromptError(body);
+    this.code = parsed?.code;
+    this.refusal = parsed?.error;
   }
 }
 
-function readPromptErrorCode(body: string): string | undefined {
+function readPromptError(body: string): z.infer<typeof promptErrorSchema> | undefined {
   try {
     const parsed = promptErrorSchema.safeParse(JSON.parse(body));
-    return parsed.success ? parsed.data.code : undefined;
+    return parsed.success ? parsed.data : undefined;
   } catch {
     return undefined;
   }

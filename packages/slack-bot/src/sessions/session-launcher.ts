@@ -352,7 +352,12 @@ export async function startSessionAndSendPrompt(
   if (!delivery.ok) {
     // "no_images_delivered" already told the user nothing ran; the other
     // failures deserve an explicit retry hint against the created session.
-    if (delivery.reason !== "no_images_delivered") {
+    if (delivery.reason === "provider_not_connected") {
+      // The control plane names the provider and where to connect it.
+      await postMessage(env.SLACK_BOT_TOKEN, channel, escapeMrkdwnText(delivery.message), {
+        thread_ts: threadTs,
+      });
+    } else if (delivery.reason !== "no_images_delivered") {
       await postMessage(
         env.SLACK_BOT_TOKEN,
         channel,

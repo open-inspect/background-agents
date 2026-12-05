@@ -465,6 +465,28 @@ describe.each([
     );
   });
 
+  it("relays a prompt refused because the model's provider is not connected", async () => {
+    const env = createMockEnv();
+    const error = 'Model "noop/default" needs Noop, which is not connected.';
+    mockControlPlaneResponse(env, /\/prompt$/, () =>
+      Response.json({ error, code: "provider_not_connected", provider: "noop" }, { status: 400 })
+    );
+    const githubFetch = vi.fn().mockResolvedValue(new Response("", { status: 201 }));
+    vi.stubGlobal("fetch", githubFetch);
+
+    expect(await run(env, createMockLogger())).toEqual({
+      outcome: "skipped",
+      skip_reason: "provider_not_connected",
+    });
+
+    const comments = githubFetch.mock.calls.filter(([url]) =>
+      String(url).endsWith("/issues/42/comments")
+    );
+    expect(comments.map(([, init]) => JSON.parse(init.body).body)).toEqual([
+      `I couldn't start a session. ${error}`,
+    ]);
+  });
+
   it.each([
     { status: 403, code: "missing_permission" },
     { status: 403, code: "target_team_missing_grant" },

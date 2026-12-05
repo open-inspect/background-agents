@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { TEST_MODELS } from "@open-inspect/shared/models";
 import type { SqlDatabase } from "../db/sql-database";
-import { createPromptModelCheck, type PromptModelCheckDeps } from "./prompt-model-check";
+import {
+  createPromptModelCheck,
+  promptModelRefusal,
+  type PromptModelCheckDeps,
+} from "./prompt-model-check";
 
 function check(overrides: Partial<PromptModelCheckDeps> = {}) {
   const deps: PromptModelCheckDeps = {
@@ -25,9 +29,13 @@ describe("createPromptModelCheck", () => {
     expect(deps.providerAuthenticationError).toHaveBeenCalledWith(TEST_MODELS.default);
   });
 
-  it("returns the reason for a model whose provider is not connected", async () => {
+  it("refuses a model whose provider is not connected with provider_not_connected", async () => {
     const { deps, run } = check();
-    await expect(run("anthropic/claude-sonnet-4-6")).resolves.toContain("Model Providers");
+    await expect(run("anthropic/claude-sonnet-4-6")).resolves.toEqual({
+      code: "provider_not_connected",
+      message: expect.stringContaining("Model Providers"),
+      provider: "anthropic",
+    });
     expect(deps.providerAuthenticationError).not.toHaveBeenCalled();
   });
 
@@ -37,12 +45,25 @@ describe("createPromptModelCheck", () => {
     ];
     await expect(
       check({ readProviderConnections }).run("anthropic/claude-sonnet-4-6")
-    ).resolves.toContain("API key");
+    ).resolves.toMatchObject({
+      code: "provider_not_connected",
+      message: expect.stringContaining("API key"),
+    });
     await expect(
       check({ readProviderConnections, getHarness: () => "claude" }).run(
         "anthropic/claude-sonnet-4-6"
       )
     ).resolves.toBeNull();
+  });
+
+  it("reports a provider authentication error as HARNESS_MODEL_INCOMPATIBLE", async () => {
+    const { run } = check({
+      providerAuthenticationError: async () => "No noop authentication is configured",
+    });
+    await expect(run(TEST_MODELS.default)).resolves.toEqual({
+      code: "HARNESS_MODEL_INCOMPATIBLE",
+      message: "No noop authentication is configured",
+    });
   });
 
   it("treats an unreadable connection status as unknown instead of throwing", async () => {
@@ -58,4 +79,30 @@ describe("createPromptModelCheck", () => {
     );
     expect(deps.providerAuthenticationError).toHaveBeenCalled();
   });
+});
+
+describe("promptModelRefusal", () => {
+  it("keeps a disconnected provider distinguishable", () => {
+    expect(
+      promptModelRefusal({
+        code: "provider_not_connected",
+        message: "Anthropic is not connected.",
+        provider: "anthropic",
+      })
+    ).toEqual({
+      code: "provider_not_connected",
+      message: "Anthropic is not connected.",
+      provider: "anthropic",
+    });
+  });
+
+  it.each(["model", "provider_auth", "reasoning_effort"] as const)(
+    "reports a %s incompatibility as HARNESS_MODEL_INCOMPATIBLE",
+    (code) => {
+      expect(promptModelRefusal({ code, message: "Cannot run." })).toEqual({
+        code: "HARNESS_MODEL_INCOMPATIBLE",
+        message: "Cannot run.",
+      });
+    }
+  );
 });

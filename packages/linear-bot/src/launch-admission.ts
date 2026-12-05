@@ -152,3 +152,20 @@ export function describeSessionCreateFailure(
   }
   return `Failed to create a coding session.\n\n\`HTTP ${failure.status}: ${failure.body.slice(0, 200)}\``;
 }
+
+/**
+ * The control plane's explanation of a prompt refused because the model's provider is not
+ * connected (it names the provider and where to connect it), or null for any other failure.
+ */
+export function describePromptRefusal(body: string): string | null {
+  let rawRefusal: unknown;
+  try {
+    rawRefusal = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  const refusal = sessionCreateRefusalSchema.safeParse(rawRefusal);
+  return refusal.success && refusal.data.code === "provider_not_connected" && refusal.data.error
+    ? refusal.data.error
+    : null;
+}
