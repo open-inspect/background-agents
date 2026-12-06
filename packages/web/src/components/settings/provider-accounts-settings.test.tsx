@@ -1049,6 +1049,42 @@ describe("ProviderAccountsSettings", () => {
       );
     });
 
+    it("shows a service account by its derived name and key id, with no tail fingerprint", () => {
+      modelProvidersResult = [
+        {
+          id: "google-vertex",
+          subscription: null,
+          apiKey: {
+            configured: true,
+            keys: [
+              {
+                ...storedKey(KEY_A, { isDefault: true }),
+                displayName: "vertex-runner@my-proj",
+                fields: {
+                  serviceAccountJson: {
+                    kind: "secret",
+                    set: true,
+                    keyId: "1a2b3c4d",
+                    projectId: "my-proj-123",
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ];
+      render(<ProviderAccountsSettings />);
+
+      const row = screen.getByTestId(`api-key-status-google-vertex-${KEY_A}`);
+      expect(row).toHaveTextContent("vertex-runner@my-proj · key 1a2b3c4d");
+      expect(row).not.toHaveTextContent("••••");
+      expect(
+        within(row.parentElement!.parentElement!)
+          .getByRole("link", { name: /service accounts/i })
+          .getAttribute("href")
+      ).toBe("https://console.cloud.google.com/iam-admin/serviceaccounts?project=my-proj-123");
+    });
+
     it("renames the API key inline and shows its custom name", async () => {
       renameApiKey.mockResolvedValue(undefined);
       modelProvidersResult = [

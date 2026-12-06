@@ -80,6 +80,7 @@ describe("parseServiceAccountJson", () => {
         clientEmail: "svc@proj.iam.gserviceaccount.com",
         privateKey: privateKeyPem,
         privateKeyId: "kid-1",
+        projectId: "proj",
       },
     });
   });

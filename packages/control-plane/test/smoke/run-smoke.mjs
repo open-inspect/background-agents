@@ -207,6 +207,14 @@ async function connectVertexServiceAccount() {
   const vertex = await vertexStatus();
   if (!vertex.apiKey?.configured) fail("Vertex does not show a configured service account", vertex);
   if (JSON.stringify(vertex).includes("PRIVATE KEY")) fail("the status leaks the private key");
+  const storedKey = vertex.apiKey.keys?.find((key) => key.id === body.keyId);
+  if (storedKey?.displayName !== "compose-smoke@compose-smoke-project") {
+    fail("the Vertex service account is not named from its email", storedKey);
+  }
+  const keyStatus = storedKey.fields?.serviceAccountJson;
+  if (keyStatus?.keyId !== "0123456789abcdef0123456789abcdef01234567" || "last4" in keyStatus) {
+    fail("the Vertex service account is not identified by its private_key_id", keyStatus);
+  }
   pass(`Vertex service account stored and configured: key ${body.keyId}`);
 
   // A key that is not a service account is refused at save time, offline.

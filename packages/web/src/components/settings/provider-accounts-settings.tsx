@@ -4,6 +4,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import {
   apiKeyCredentialName,
+  apiKeyConsoleUrl,
   formatSecretFingerprint,
   getModelProvider,
   isProviderConnected,
@@ -685,7 +686,9 @@ export function ProviderAccountsSettings() {
                   }
                 />
                 {fingerprint && (
-                  <span className="text-muted-foreground">{` · ${fingerprint}`}</span>
+                  <span className="break-all text-muted-foreground" title={fingerprint}>
+                    {` · ${fingerprint}`}
+                  </span>
                 )}
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -702,8 +705,10 @@ export function ProviderAccountsSettings() {
                     Default {credential}
                   </span>
                 )}
-                {definition.apiKey?.consoleUrl && keys[0]?.id === key.id && (
-                  <ExternalLink href={definition.apiKey.consoleUrl}>{Credential}s</ExternalLink>
+                {apiKeyConsoleUrl(definition, key.fields) && (
+                  <ExternalLink href={apiKeyConsoleUrl(definition, key.fields)!}>
+                    {Credential}s
+                  </ExternalLink>
                 )}
               </div>
             </div>

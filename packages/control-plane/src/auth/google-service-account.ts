@@ -31,6 +31,8 @@ export interface ServiceAccountKey {
   clientEmail: string;
   privateKey: string;
   privateKeyId?: string;
+  /** The JSON's own `project_id`, unvalidated. */
+  projectId?: string;
 }
 
 export type ServiceAccountParseResult =
@@ -85,6 +87,7 @@ export function parseServiceAccountJson(text: string): ServiceAccountParseResult
       clientEmail,
       privateKey,
       ...(typeof keyId === "string" && keyId ? { privateKeyId: keyId } : {}),
+      ...(typeof record.project_id === "string" ? { projectId: record.project_id } : {}),
     },
   };
 }

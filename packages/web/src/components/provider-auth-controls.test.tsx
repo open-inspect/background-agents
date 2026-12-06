@@ -4,7 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as matchers from "@testing-library/jest-dom/matchers";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ProviderAuthControls } from "./provider-auth-controls";
+import { ProviderAuthControls, apiKeyLabel } from "./provider-auth-controls";
 
 expect.extend(matchers);
 afterEach(cleanup);
@@ -592,5 +592,25 @@ describe("ProviderAuthControls credential noun", () => {
       })
     );
     expect(screen.queryByText(/API key/)).toBeNull();
+  });
+});
+
+describe("apiKeyLabel", () => {
+  it("shows a service account by name and key id", () => {
+    expect(
+      apiKeyLabel("google-vertex", {
+        displayName: "vertex-runner@my-proj",
+        fields: { serviceAccountJson: { kind: "secret", set: true, keyId: "1a2b3c4d" } },
+      })
+    ).toBe("vertex-runner@my-proj (key 1a2b3c4d)");
+  });
+
+  it("keeps the last-4 fingerprint for other providers", () => {
+    expect(
+      apiKeyLabel("anthropic", {
+        displayName: "API key",
+        fields: { ANTHROPIC_API_KEY: { kind: "secret", set: true, last4: "wxyz" } },
+      })
+    ).toBe("API key (••••wxyz)");
   });
 });

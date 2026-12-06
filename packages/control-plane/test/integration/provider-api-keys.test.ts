@@ -578,6 +578,94 @@ describe("google-vertex service account routes", () => {
     expect(typeof stored?.fields.serviceAccountJson).toBe("string");
   });
 
+  type Listed = {
+    keyId?: string;
+    provider: {
+      apiKey: {
+        keys: Array<{
+          id: string;
+          displayName: string;
+          fields: Record<string, Record<string, unknown>>;
+        }>;
+      };
+    };
+  };
+
+  it("names the key from the service account email and identifies it by private_key_id", async () => {
+    const post = await api(path, "POST", {
+      fields: await fields({
+        serviceAccountJson: await fakeServiceAccountJson({
+          client_email: "vertex-runner@my-proj.iam.gserviceaccount.com",
+          private_key_id: "key-id-1",
+        }),
+      }),
+    });
+    const text = await post.text();
+    const created = JSON.parse(text) as Listed;
+    const [key] = created.provider.apiKey.keys;
+    expect(key.displayName).toBe("vertex-runner@my-proj");
+    expect(key.fields.serviceAccountJson).toEqual({
+      kind: "secret",
+      set: true,
+      keyId: "key-id-1",
+      projectId: "demo-project",
+    });
+    expect(text).not.toContain("last4");
+    expect(text).not.toContain("BEGIN PRIVATE KEY");
+    expect(text).not.toContain("token_uri");
+  });
+
+  it("de-duplicates a derived name, and keeps an explicit one", async () => {
+    const first = await api(path, "POST", { fields: await fields() });
+    expect(first.status).toBe(201);
+    await tick();
+    const second = await api(path, "POST", { fields: await fields() });
+    const names = (await second.json<Listed>()).provider.apiKey.keys.map((k) => k.displayName);
+    expect(names).toEqual(["svc@demo-project", "svc@demo-project 2"]);
+    const named = await api(path, "POST", { fields: await fields(), displayName: "Prod SA" });
+    expect((await named.json<Listed>()).provider.apiKey.keys.map((k) => k.displayName)).toContain(
+      "Prod SA"
+    );
+  });
+
+  it("renames an auto-derived name when the JSON is replaced, but not a chosen one", async () => {
+    const replacement = await fakeServiceAccountJson({
+      client_email: "other@demo-project.iam.gserviceaccount.com",
+      private_key_id: "key-id-2",
+    });
+    const auto = await (await api(path, "POST", { fields: await fields() })).json<Listed>();
+    const patched = await api(`${path}/${auto.keyId}`, "PATCH", {
+      fields: { serviceAccountJson: replacement },
+    });
+    const [autoKey] = (await patched.json<Listed>()).provider.apiKey.keys;
+    expect(autoKey.displayName).toBe("other@demo-project");
+    expect(autoKey.fields.serviceAccountJson.keyId).toBe("key-id-2");
+
+    // A de-duplicated derived name ("x 2") follows the replacement too.
+    await tick();
+    const first = await api(path, "POST", { fields: await fields() });
+    expect(first.status).toBe(201);
+    await tick();
+    const dup = await (await api(path, "POST", { fields: await fields() })).json<Listed>();
+    expect(dup.provider.apiKey.keys.at(-1)!.displayName).toBe("svc@demo-project 2");
+    const patchedDup = await api(`${path}/${dup.keyId}`, "PATCH", {
+      fields: { serviceAccountJson: replacement },
+    });
+    expect(
+      (await patchedDup.json<Listed>()).provider.apiKey.keys.find((k) => k.id === dup.keyId)!
+        .displayName
+    ).toBe("other@demo-project 2");
+
+    await tick();
+    const chosen = await (
+      await api(path, "POST", { fields: await fields(), displayName: "Prod SA" })
+    ).json<Listed>();
+    await api(`${path}/${chosen.keyId}`, "PATCH", { fields: { serviceAccountJson: replacement } });
+    expect((await readProviderApiKey(db(), env, "google-vertex", chosen.keyId!))?.displayName).toBe(
+      "Prod SA"
+    );
+  });
+
   it("reports a structural problem on verify as a failed check, not a server error", async () => {
     const unsaved = await api(`${path}/verify`, "POST", {
       fields: await fields({ serviceAccountJson: "{nope" }),

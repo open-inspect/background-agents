@@ -30,7 +30,16 @@ export type CredentialField = {
   /** Set when the value is injected as an env var; otherwise the runtime config builder reads it. */
   envVar?: string;
 } & (
-  | { type: "secret"; multiline?: boolean }
+  | {
+      type: "secret";
+      multiline?: boolean;
+      /**
+       * The secret is a structured credential whose non-secret identity the control plane can
+       * read: it names the key and reports its key id (see `describeApiKeyFields`). Without it a
+       * secret is shown by its prefix hint or last 4 characters.
+       */
+      identity?: "google-service-account";
+    }
   | { type: "text"; placeholder?: string }
   | { type: "select"; options: string[]; default?: string; allowCustom?: boolean }
   | {
@@ -212,6 +221,7 @@ export const MODEL_PROVIDERS = [
           label: "Service account JSON",
           type: "secret",
           multiline: true,
+          identity: "google-service-account",
           envVar: "GOOGLE_VERTEX_CREDENTIALS_JSON",
           help: "The key file of a service account with the Vertex AI User role.",
         },
@@ -295,8 +305,16 @@ export type ApiKeyFieldValue = string | Record<string, string>;
 
 export type ApiKeyFieldStatus =
   // Secrets are never returned. `hint` is a provider-style fingerprint ("sk-ant-svc-1YB...uQAA")
-  // when the key has a recognisable prefix; `last4` alone otherwise.
-  | { kind: "secret"; set: boolean; last4?: string; hint?: string }
+  // when the key has a recognisable prefix; `last4` alone otherwise. `keyId` is the public
+  // identifier of a structured credential (a service account's private_key_id); it replaces both.
+  | {
+      kind: "secret";
+      set: boolean;
+      last4?: string;
+      hint?: string;
+      keyId?: string;
+      projectId?: string;
+    }
   | { kind: "value"; value: ApiKeyFieldValue }; // non-secret fields are returned for editing
 
 /** Connection state of one provider, as reported by `GET /model-providers`. */
@@ -328,6 +346,8 @@ const apiKeyFieldStatusSchema = z.union([
     set: z.boolean(),
     last4: z.string().optional(),
     hint: z.string().optional(),
+    keyId: z.string().optional(),
+    projectId: z.string().optional(),
   }),
   z.object({ kind: z.literal("value"), value: apiKeyFieldValueSchema }),
 ]);
@@ -596,9 +616,33 @@ export function parseProviderConnections(value: unknown): ProviderConnection[] |
   });
 }
 
-/** How a stored secret is shown: its fingerprint hint, else "••••" and its last 4 characters. */
+/**
+ * The provider console link for one stored key: the provider's `consoleUrl`, scoped with
+ * `?project=` when a secret of the key reports the project that owns it. Undefined without a
+ * `consoleUrl`.
+ */
+export function apiKeyConsoleUrl(
+  provider: ModelProviderDefinition,
+  fields: Record<string, ApiKeyFieldStatus>
+): string | undefined {
+  const base = provider.apiKey?.consoleUrl;
+  if (!base) return undefined;
+  for (const field of provider.apiKey?.fields ?? []) {
+    const status = fields[field.name];
+    if (status?.kind === "secret" && status.projectId) {
+      return `${base}?project=${encodeURIComponent(status.projectId)}`;
+    }
+  }
+  return base;
+}
+
+/**
+ * How a stored secret is shown: its key id ("key 1a2b3c"), else its fingerprint hint, else "••••"
+ * and its last 4 characters.
+ */
 export function formatSecretFingerprint(status: ApiKeyFieldStatus | undefined): string | undefined {
   if (status?.kind !== "secret" || !status.set) return undefined;
+  if (status.keyId) return `key ${status.keyId}`;
   if (status.hint) return status.hint;
   return status.last4 ? `••••${status.last4}` : undefined;
 }
