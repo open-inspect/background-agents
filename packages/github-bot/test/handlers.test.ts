@@ -1658,49 +1658,56 @@ describe("review command", () => {
     expect(cpFetch.mock.calls.some(([url]) => url === SUPERSEDE_URL)).toBe(true);
   });
 
-  it.each(["@test-bot[bot] review", "@Test-Bot[bot]   Review  ", "REVIEW @test-bot[bot]"])(
-    "accepts %j",
-    async (body) => {
-      const env = createMockEnv();
-      const payload = {
-        ...reviewCommandPayload,
-        comment: { ...reviewCommandPayload.comment, body },
-      };
-
-      const result = await handleIssueComment(env, createMockLogger(), payload, "trace-cmd");
-
-      expect(result).toMatchObject({ outcome: "processed", handler_action: "review" });
-    }
-  );
-
-  it.each(["@test-bot[bot] review this please", "@test-bot[bot] re-review", "@test-bot[bot]"])(
-    "leaves %j to the comment flow",
-    async (body) => {
-      const env = createMockEnv();
-      const payload = {
-        ...reviewCommandPayload,
-        comment: { ...reviewCommandPayload.comment, body },
-      };
-
-      const result = await handleIssueComment(env, createMockLogger(), payload, "trace-cmd");
-
-      expect(result).toMatchObject({ handler_action: "comment" });
-      expect(fetchPullRequest).not.toHaveBeenCalled();
-    }
-  );
-
-  it("ignores the command from the bot itself", async () => {
+  it.each(["@test-bot[bot] review", "/oi-review"])("starts a review from %j", async (body) => {
     const env = createMockEnv();
-    const payload: IssueCommentPayload = {
+    const payload = { ...reviewCommandPayload, comment: { ...reviewCommandPayload.comment, body } };
+
+    const result = await handleIssueComment(env, createMockLogger(), payload, "trace-cmd");
+
+    expect(result).toMatchObject({ outcome: "processed", handler_action: "review" });
+    expect(sessionCreateBody(getControlPlaneFetch(env)).githubReview).toBe(true);
+  });
+
+  it("leaves a longer request to the comment flow", async () => {
+    const env = createMockEnv();
+    const body = "@test-bot[bot] review this please";
+    const payload = { ...reviewCommandPayload, comment: { ...reviewCommandPayload.comment, body } };
+
+    const result = await handleIssueComment(env, createMockLogger(), payload, "trace-cmd");
+
+    expect(result).toMatchObject({ handler_action: "comment" });
+    expect(fetchPullRequest).not.toHaveBeenCalled();
+  });
+
+  it("ignores a comment that is neither a command nor a mention", async () => {
+    const env = createMockEnv();
+    const payload = {
       ...reviewCommandPayload,
-      sender: { login: "test-bot[bot]", id: 2001, avatar_url: "https://avatars/2001" },
+      comment: { ...reviewCommandPayload.comment, body: "/oi-review please" },
     };
 
     const result = await handleIssueComment(env, createMockLogger(), payload, "trace-cmd");
 
-    expect(result).toEqual({ outcome: "skipped", skip_reason: "self_comment" });
-    expect(fetchPullRequest).not.toHaveBeenCalled();
+    expect(result).toEqual({ outcome: "skipped", skip_reason: "no_mention" });
+    expect(generateInstallationToken).not.toHaveBeenCalled();
   });
+
+  it.each(["@test-bot[bot] review", "/oi-review"])(
+    "ignores %j from the bot itself",
+    async (body) => {
+      const env = createMockEnv();
+      const payload: IssueCommentPayload = {
+        ...reviewCommandPayload,
+        comment: { ...reviewCommandPayload.comment, body },
+        sender: { login: "test-bot[bot]", id: 2001, avatar_url: "https://avatars/2001" },
+      };
+
+      const result = await handleIssueComment(env, createMockLogger(), payload, "trace-cmd");
+
+      expect(result).toEqual({ outcome: "skipped", skip_reason: "self_comment" });
+      expect(fetchPullRequest).not.toHaveBeenCalled();
+    }
+  );
 
   it("skips a pull request that is no longer open", async () => {
     vi.mocked(fetchPullRequest).mockResolvedValue({

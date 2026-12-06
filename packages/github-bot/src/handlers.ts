@@ -8,7 +8,7 @@ import type {
 import type { Logger } from "./logger";
 import { buildCodeReviewPrompt, buildCommentActionPrompt } from "./prompts";
 import { requestedReviewerPayloadSchema } from "./payload-schemas";
-import { containsBotMention, stripBotMention } from "./github-mention";
+import { containsBotMention, isReviewCommand, stripBotMention } from "./github-mention";
 import { parseInlinePromptFlags } from "@open-inspect/shared/inline-prompt-flags";
 import { startSession, type HandlerResult } from "./session-startup";
 import { fetchPullRequest, generateInstallationToken } from "./github-auth";
@@ -110,16 +110,9 @@ function startCodeReview(
 }
 
 /**
- * A PR comment that mentions the bot and says only `review` asks for the review a review request
- * starts. GitHub's API cannot request a review from a GitHub App, so automations and agents have no
- * other way to ask for one. The comment is only the trigger: its text never reaches the prompt.
+ * Starts the review a review request starts, for a comment `isReviewCommand` accepts. The comment
+ * is only the trigger: its text never reaches the prompt.
  */
-const REVIEW_COMMAND = /^review$/i;
-
-function isReviewCommand(body: string, botUsername: string): boolean {
-  return REVIEW_COMMAND.test(stripBotMention(body, botUsername));
-}
-
 async function handleReviewCommand(
   env: Env,
   log: Logger,
@@ -214,7 +207,8 @@ export async function handleIssueComment(
     return { outcome: "skipped", skip_reason: "not_a_pr" };
   }
 
-  if (!containsBotMention(comment.body, env.GITHUB_BOT_USERNAME)) {
+  const reviewCommand = isReviewCommand(comment.body, env.GITHUB_BOT_USERNAME);
+  if (!reviewCommand && !containsBotMention(comment.body, env.GITHUB_BOT_USERNAME)) {
     log.debug("handler.no_mention", {
       trace_id: traceId,
       issue_number: issue.number,
@@ -228,7 +222,7 @@ export async function handleIssueComment(
     return { outcome: "skipped", skip_reason: "self_comment" };
   }
 
-  if (isReviewCommand(comment.body, env.GITHUB_BOT_USERNAME)) {
+  if (reviewCommand) {
     return handleReviewCommand(env, log, payload, traceId);
   }
 
