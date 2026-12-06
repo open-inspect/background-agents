@@ -11,6 +11,8 @@ import { requestedReviewerPayloadSchema } from "./payload-schemas";
 import { containsBotMention, stripBotMention } from "./github-mention";
 import { parseInlinePromptFlags } from "@open-inspect/shared/inline-prompt-flags";
 import { startSession, type HandlerResult } from "./session-startup";
+import { fetchPullRequest, generateInstallationToken } from "./github-auth";
+import { resolveAppName } from "@open-inspect/shared/app-name";
 
 export type { HandlerResult } from "./session-startup";
 
@@ -64,29 +66,31 @@ function reviewIdentityFields(
   };
 }
 
-export async function handleReviewRequested(
+/**
+ * Starts a code review session of a pull request. Every path that reviews runs this one prompt,
+ * under the account `reviewIdentityFields` names, so a review started by a review request, by a PR
+ * opening, or by the `review` command behaves the same.
+ */
+function startCodeReview(
   env: Env,
   log: Logger,
-  payload: ReviewRequestedPayload,
-  traceId: string
-): Promise<HandlerResult> {
-  const { pull_request: pr, repository: repo, requested_reviewer, sender } = payload;
-
-  if (!isReviewRequestLogin(requested_reviewer?.login, reviewRequestLogins(env))) {
-    log.debug("handler.review_not_for_bot", {
-      trace_id: traceId,
-      requested_reviewer: requested_reviewer?.login,
-    });
-    return { outcome: "skipped", skip_reason: "review_not_for_bot" };
+  traceId: string,
+  params: {
+    repository: ReviewRequestedPayload["repository"];
+    sender: ReviewRequestedPayload["sender"];
+    pullRequest: ReviewRequestedPayload["pull_request"];
+    action: "review" | "auto_review";
+    reactionPath: string;
   }
-
+): Promise<HandlerResult> {
+  const { repository: repo, pullRequest: pr } = params;
   return startSession(env, log, traceId, {
     repository: repo,
-    sender,
+    sender: params.sender,
     pullNumber: pr.number,
     title: `GitHub: Review PR #${pr.number}`,
-    action: "review",
-    reactionPath: `issues/${pr.number}`,
+    action: params.action,
+    reactionPath: params.reactionPath,
     headSha: pr.head.sha,
     buildPrompt: (config) =>
       buildCodeReviewPrompt({
@@ -105,6 +109,76 @@ export async function handleReviewRequested(
   });
 }
 
+/**
+ * A PR comment that mentions the bot and says only `review` asks for the review a review request
+ * starts. GitHub's API cannot request a review from a GitHub App, so automations and agents have no
+ * other way to ask for one. The comment is only the trigger: its text never reaches the prompt.
+ */
+const REVIEW_COMMAND = /^review$/i;
+
+function isReviewCommand(body: string, botUsername: string): boolean {
+  return REVIEW_COMMAND.test(stripBotMention(body, botUsername));
+}
+
+async function handleReviewCommand(
+  env: Env,
+  log: Logger,
+  payload: IssueCommentPayload,
+  traceId: string
+): Promise<HandlerResult> {
+  const { issue, comment, repository: repo, sender } = payload;
+  const userAgent = resolveAppName(env);
+  const token = await generateInstallationToken({
+    appId: env.GITHUB_APP_ID,
+    privateKey: env.GITHUB_APP_PRIVATE_KEY,
+    installationId: env.GITHUB_APP_INSTALLATION_ID,
+    userAgent,
+  });
+  const pr = await fetchPullRequest(token, repo.owner.login, repo.name, issue.number, userAgent);
+  if (!pr) {
+    throw new Error(`Review command: pull request #${issue.number} could not be read`);
+  }
+  if (pr.state !== "open") {
+    log.debug("handler.review_command_pr_not_open", {
+      trace_id: traceId,
+      issue_number: issue.number,
+    });
+    return { outcome: "skipped", skip_reason: "pull_request_not_open" };
+  }
+  return startCodeReview(env, log, traceId, {
+    repository: repo,
+    sender,
+    pullRequest: pr,
+    action: "review",
+    reactionPath: `issues/comments/${comment.id}`,
+  });
+}
+
+export async function handleReviewRequested(
+  env: Env,
+  log: Logger,
+  payload: ReviewRequestedPayload,
+  traceId: string
+): Promise<HandlerResult> {
+  const { pull_request: pr, repository: repo, requested_reviewer, sender } = payload;
+
+  if (!isReviewRequestLogin(requested_reviewer?.login, reviewRequestLogins(env))) {
+    log.debug("handler.review_not_for_bot", {
+      trace_id: traceId,
+      requested_reviewer: requested_reviewer?.login,
+    });
+    return { outcome: "skipped", skip_reason: "review_not_for_bot" };
+  }
+
+  return startCodeReview(env, log, traceId, {
+    repository: repo,
+    sender,
+    pullRequest: pr,
+    action: "review",
+    reactionPath: `issues/${pr.number}`,
+  });
+}
+
 export async function handlePullRequestOpened(
   env: Env,
   log: Logger,
@@ -118,28 +192,12 @@ export async function handlePullRequestOpened(
     return { outcome: "skipped", skip_reason: "draft_pr" };
   }
 
-  return startSession(env, log, traceId, {
+  return startCodeReview(env, log, traceId, {
     repository: repo,
     sender,
-    pullNumber: pr.number,
-    title: `GitHub: Review PR #${pr.number}`,
+    pullRequest: pr,
     action: "auto_review",
     reactionPath: `issues/${pr.number}`,
-    headSha: pr.head.sha,
-    buildPrompt: (config) =>
-      buildCodeReviewPrompt({
-        owner: repo.owner.login,
-        repo: repo.name,
-        number: pr.number,
-        title: pr.title,
-        body: pr.body,
-        author: pr.user.login,
-        base: pr.base.ref,
-        head: pr.head.ref,
-        isPublic: !repo.private,
-        codeReviewInstructions: config.codeReviewInstructions,
-        ...reviewIdentityFields(env, pr.user.login),
-      }),
   });
 }
 
@@ -168,6 +226,10 @@ export async function handleIssueComment(
   if (isBotLogin(sender.login, env.GITHUB_BOT_USERNAME)) {
     log.debug("handler.self_comment_ignored", { trace_id: traceId });
     return { outcome: "skipped", skip_reason: "self_comment" };
+  }
+
+  if (isReviewCommand(comment.body, env.GITHUB_BOT_USERNAME)) {
+    return handleReviewCommand(env, log, payload, traceId);
   }
 
   const inlineFlags = parseInlinePromptFlags(
