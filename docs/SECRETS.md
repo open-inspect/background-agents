@@ -193,7 +193,8 @@ pre-existing values are ignored.
 To move existing values, an administrator can run the one-time migration from **Settings >
 Migrations** (**Preview** shows the result first). It copies secrets with these names into the
 provider store, preferring the global value, and reports and skips scoped values that conflict with
-it. Originals that migrated are deleted.
+it. Originals that migrated are deleted. `GOOGLE_VERTEX_LABELS_JSON` (billing labels) is never
+migrated; enter labels under **Settings > Model Providers**.
 
 MCP server environment variables and headers (**Settings > MCP Servers**) are encrypted with
 `REPO_SECRETS_ENCRYPTION_KEY` and are not returned after saving. A local server's environment

@@ -413,7 +413,11 @@ export function ProviderAccountsSettings() {
     const isDefault = providerDefault?.providerAccountId === account.id;
     const externalAccountId = account.externalAccountId;
     const manageUrl = getModelProvider(account.provider)?.subscription?.manageUrl;
-    const reconnectLabel = isKeylessSubscriptionProvider(account.provider) ? "Edit" : "Reconnect";
+    const reconnectLabel = isKeylessSubscriptionProvider(account.provider)
+      ? account.status === "disabled"
+        ? "Edit and enable"
+        : "Edit"
+      : "Reconnect";
     return (
       <div key={account.id} className="p-4">
         <div className="flex items-start justify-between gap-3">

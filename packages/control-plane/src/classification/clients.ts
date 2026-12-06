@@ -375,6 +375,12 @@ function mapTokenError(e: unknown): never {
         401
       );
     }
+    if (e.kind === "malformed_response") {
+      throw new ClassificationUpstreamError(
+        `${VERTEX_LABEL} returned an unusable token response`,
+        "malformed_response"
+      );
+    }
     throw new ClassificationUpstreamError(`Could not reach ${VERTEX_LABEL}`, "network");
   }
   throw e;

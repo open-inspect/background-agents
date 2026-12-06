@@ -27,7 +27,7 @@ KEY_JSON = '{"type":"service_account","private_key":"secret"}'
 
 def test_service_account_json_moves_to_a_private_file(tmp_path):
     environ = {CREDENTIALS_JSON_ENV_VAR: KEY_JSON}
-    path = prepare_credentials(environ, tmp_path / "config", tmp_path / "run")
+    path = prepare_credentials(environ, tmp_path / "config", [tmp_path / "run"])
     assert path == tmp_path / "run" / vertex_provider.CREDENTIALS_FILE_NAME
     assert not (tmp_path / "config").exists()
     assert path.read_text() == KEY_JSON
@@ -38,21 +38,47 @@ def test_service_account_json_moves_to_a_private_file(tmp_path):
 
 def test_keyless_mode_writes_no_file_and_keeps_the_ambient_credentials(tmp_path):
     environ = {APPLICATION_CREDENTIALS_ENV_VAR: "/ambient/adc.json"}
-    assert prepare_credentials(environ, tmp_path / "c", tmp_path / "r") is None
+    assert prepare_credentials(environ, tmp_path / "c", [tmp_path / "r"]) is None
     assert environ == {APPLICATION_CREDENTIALS_ENV_VAR: "/ambient/adc.json"}
     assert list(tmp_path.iterdir()) == []
     bare: dict[str, str] = {}
-    assert prepare_credentials(bare, tmp_path / "c", tmp_path / "r") is None
+    assert prepare_credentials(bare, tmp_path / "c", [tmp_path / "r"]) is None
     assert bare == {}
 
 
-def test_an_unwritable_ephemeral_dir_falls_back_to_the_config_dir(tmp_path):
+def test_an_unwritable_ephemeral_dir_falls_back_to_the_next_ephemeral_dir(tmp_path):
     blocked = tmp_path / "blocked"
     blocked.write_text("a file, so mkdir fails")
     environ = {CREDENTIALS_JSON_ENV_VAR: KEY_JSON}
-    path = prepare_credentials(environ, tmp_path / "config", blocked / "oi")
-    assert path == tmp_path / "config" / vertex_provider.CREDENTIALS_FILE_NAME
+    path = prepare_credentials(environ, tmp_path / "config", [blocked / "oi", tmp_path / "shm"])
+    assert path == tmp_path / "shm" / vertex_provider.CREDENTIALS_FILE_NAME
     assert environ[APPLICATION_CREDENTIALS_ENV_VAR] == str(path)
+    assert not (tmp_path / "config").exists()
+
+
+def test_a_missing_parent_skips_an_ephemeral_dir(tmp_path):
+    environ = {CREDENTIALS_JSON_ENV_VAR: KEY_JSON}
+    path = prepare_credentials(
+        environ, tmp_path / "config", [tmp_path / "nope" / "oi", tmp_path / "shm"]
+    )
+    assert path == tmp_path / "shm" / vertex_provider.CREDENTIALS_FILE_NAME
+    assert not (tmp_path / "nope").exists()
+
+
+def test_no_usable_ephemeral_dir_writes_no_key_anywhere(tmp_path):
+    blocked = tmp_path / "blocked"
+    blocked.write_text("a file, so mkdir fails")
+    config = tmp_path / "config"
+    stale = config / vertex_provider.CREDENTIALS_FILE_NAME
+    config.mkdir()
+    stale.write_text("old key")
+    log = MagicMock()
+    environ = {CREDENTIALS_JSON_ENV_VAR: KEY_JSON}
+    assert prepare_credentials(environ, config, [blocked / "oi"], log) is None
+    assert environ == {}
+    assert list(config.iterdir()) == []
+    log.error.assert_called_once()
+    assert "secret" not in str(log.error.call_args)
 
 
 @pytest.mark.parametrize("with_key", [False, True])
@@ -64,7 +90,7 @@ def test_boot_deletes_key_files_left_by_an_earlier_boot(tmp_path, with_key):
         path.write_text("old key")
     (run / f".{vertex_provider.CREDENTIALS_FILE_NAME}-abc.tmp").write_text("partial")
     environ = {CREDENTIALS_JSON_ENV_VAR: KEY_JSON} if with_key else {}
-    prepare_credentials(environ, config, run)
+    prepare_credentials(environ, config, [run])
     assert not stale[1].exists()
     assert list(run.glob("*.tmp")) == []
     if with_key:
@@ -106,6 +132,13 @@ def test_invalid_labels_are_ignored_with_a_warning(raw):
     assert "team" not in str(log.warn.call_args)
 
 
+@pytest.mark.parametrize("raw", ['{"team\\n":"x"}', '{"team":"x\\n"}'])
+def test_a_trailing_newline_makes_a_label_invalid(raw):
+    log = MagicMock()
+    assert parse_labels(raw, log) == {}
+    log.warn.assert_called_once()
+
+
 def test_valid_labels_are_kept_without_a_warning():
     log = MagicMock()
     raw = json.dumps({"team": "a-b_c", "empty": "", **{f"k{i}": "v" for i in range(30)}})
@@ -130,7 +163,7 @@ def test_labels_are_attached_per_model_family_never_to_the_provider():
         else:
             assert extra == {"body": {"labels": {"team": "x"}}}
     # The title model OpenCode uses is covered.
-    assert "gemini-3.5-flash-lite" in entry["models"]
+    assert "gemini-4-hydrogen" in entry["models"]
 
 
 def test_no_labels_means_no_model_entries():
@@ -161,12 +194,13 @@ async def test_start_scrubs_the_key_and_labels_the_generated_config(
     launch,  # noqa: F811
     vertex_env,
     monkeypatch,
+    tmp_path,
 ):
     monkeypatch.setenv("GOOGLE_VERTEX_PROJECT", "proj")
     monkeypatch.setenv("GOOGLE_VERTEX_LABELS_JSON", '{"team":"x"}')
     monkeypatch.setenv(CREDENTIALS_JSON_ENV_VAR, KEY_JSON)
     # The entrypoint does this once at process start; start() only reads it.
-    prepare_credentials(os.environ, vertex_env)
+    prepare_credentials(os.environ, vertex_env, [tmp_path / "run"])
     _workdir, run = launch
     _server, env = await run()
 
@@ -182,7 +216,7 @@ async def test_start_scrubs_the_key_and_labels_the_generated_config(
     assert vertex["settings"] == {"project": "proj", "location": "global"}
     assert "body" not in vertex
     assert "headers" not in vertex
-    assert vertex["models"]["gemini-3.8-flash"]["body"] == {"labels": {"team": "x"}}
+    assert vertex["models"]["gemini-4-hydrogen"]["body"] == {"labels": {"team": "x"}}
     assert vertex["models"]["claude-sonnet-5-5@default"]["headers"] == {
         "X-Vertex-AI-Labels": base64.b64encode(b'{"team":"x"}').decode()
     }
@@ -201,6 +235,7 @@ async def test_keyless_start_leaves_the_ambient_credentials(
     launch,  # noqa: F811
     vertex_env,
     monkeypatch,
+    tmp_path,
 ):
     monkeypatch.setenv("GOOGLE_VERTEX_PROJECT", "proj")
     monkeypatch.setenv("GOOGLE_VERTEX_LOCATION", "us-east5")
@@ -237,8 +272,8 @@ def test_vertex_model_ids_match_the_shared_catalog():
 
 def test_preparing_twice_keeps_the_key_file(tmp_path):
     environ = {CREDENTIALS_JSON_ENV_VAR: KEY_JSON}
-    first = prepare_credentials(environ, tmp_path / "config", tmp_path / "run")
-    again = prepare_credentials(environ, tmp_path / "config", tmp_path / "run")
+    first = prepare_credentials(environ, tmp_path / "config", [tmp_path / "run"])
+    again = prepare_credentials(environ, tmp_path / "config", [tmp_path / "run"])
     assert first is not None
     assert again == first
     assert first.read_text() == KEY_JSON

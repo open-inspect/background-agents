@@ -57,6 +57,8 @@ export function ProviderConfigureDialog({
   const fields = useMemo(() => keylessSubscriptionFields(provider), [provider]);
   const stored = useMemo(() => storedFromConfig(account), [account]);
   const editing = account !== null;
+  // Saving an edit reconnects the account, which makes a disabled one active again.
+  const enables = account?.status === "disabled";
   const idPrefix = useId();
   const [state, setState] = useState<CredentialFormState>(() =>
     initialCredentialFormState(fields, stored)
@@ -101,7 +103,8 @@ export function ProviderConfigureDialog({
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogTitle>
-          {editing ? "Edit" : "Connect"} {KEYLESS_DEFAULT_ACCOUNT_NAME}
+          {editing ? (enables ? "Edit and enable" : "Edit") : "Connect"}{" "}
+          {KEYLESS_DEFAULT_ACCOUNT_NAME}
         </DialogTitle>
         <DialogDescription>Uses credentials provided by the environment.</DialogDescription>
         <form
@@ -121,7 +124,10 @@ export function ProviderConfigureDialog({
                 maxLength={100}
                 disabled={saving}
                 value={displayName}
-                onChange={(event) => setDisplayName(event.target.value)}
+                onChange={(event) => {
+                  setDisplayName(event.target.value);
+                  setFormError(null);
+                }}
               />
             </div>
           )}
@@ -131,7 +137,15 @@ export function ProviderConfigureDialog({
               field={field}
               idPrefix={idPrefix}
               state={state}
-              onChange={(update) => setState(update)}
+              onChange={(update) => {
+                setState(update);
+                setFormError(null);
+                setFieldErrors((current) => {
+                  if (!(field.name in current)) return current;
+                  const { [field.name]: _cleared, ...rest } = current;
+                  return rest;
+                });
+              }}
               error={fieldErrors[field.name]}
               disabled={saving}
               stored={stored}
@@ -143,7 +157,13 @@ export function ProviderConfigureDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={saving}>
-              {saving ? "Saving…" : editing ? "Save changes" : "Connect"}
+              {saving
+                ? "Saving…"
+                : editing
+                  ? enables
+                    ? "Save and enable"
+                    : "Save changes"
+                  : "Connect"}
             </Button>
           </div>
         </form>

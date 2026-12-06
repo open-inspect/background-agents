@@ -73,7 +73,10 @@ export function parseServiceAccountJson(text: string): ServiceAccountParseResult
   if (typeof privateKey !== "string" || privateKey.includes("BEGIN RSA PRIVATE KEY")) {
     return { ok: false, error: "The service account JSON has no PKCS#8 private_key" };
   }
-  if (!/-----BEGIN PRIVATE KEY-----[\s\S]+-----END PRIVATE KEY-----/.test(privateKey)) {
+  if (
+    !/-----BEGIN PRIVATE KEY-----[\s\S]+-----END PRIVATE KEY-----/.test(privateKey) ||
+    !isRsaPkcs8Der(privateKey)
+  ) {
     return { ok: false, error: "The service account JSON has no PKCS#8 private_key" };
   }
   return {
@@ -84,6 +87,60 @@ export function parseServiceAccountJson(text: string): ServiceAccountParseResult
       ...(typeof keyId === "string" && keyId ? { privateKeyId: keyId } : {}),
     },
   };
+}
+
+/** DER encoding of the rsaEncryption OID (1.2.840.113549.1.1.1), content bytes only. */
+const RSA_ENCRYPTION_OID = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+
+/** Read one DER TLV at `offset`; null when it is truncated or uses an unsupported length form. */
+function readDer(
+  bytes: Uint8Array,
+  offset: number
+): { tag: number; start: number; end: number } | null {
+  if (offset + 2 > bytes.length) return null;
+  const tag = bytes[offset];
+  let length = bytes[offset + 1];
+  let start = offset + 2;
+  if (length & 0x80) {
+    const count = length & 0x7f;
+    if (count < 1 || count > 3 || start + count > bytes.length) return null;
+    length = 0;
+    for (let i = 0; i < count; i++) length = length * 256 + bytes[start + i];
+    start += count;
+  }
+  const end = start + length;
+  return end <= bytes.length ? { tag, start, end } : null;
+}
+
+/**
+ * Minimal synchronous structural check that the PEM body is a PKCS#8 RSA PrivateKeyInfo:
+ * SEQUENCE { INTEGER 0, SEQUENCE { OID rsaEncryption, ... }, OCTET STRING }. It does not prove the
+ * key imports; signing still reports `key_unusable` for that.
+ */
+function isRsaPkcs8Der(pem: string): boolean {
+  let der: Uint8Array;
+  try {
+    der = pemToDer(pem);
+  } catch {
+    return false;
+  }
+  const outer = readDer(der, 0);
+  if (!outer || outer.tag !== 0x30 || outer.end !== der.length) return false;
+  const version = readDer(der, outer.start);
+  if (!version || version.tag !== 0x02 || version.end - version.start !== 1) return false;
+  if (der[version.start] !== 0) return false;
+  const algorithm = readDer(der, version.end);
+  if (!algorithm || algorithm.tag !== 0x30) return false;
+  const oid = readDer(der, algorithm.start);
+  if (!oid || oid.tag !== 0x06 || oid.end > algorithm.end) return false;
+  if (
+    oid.end - oid.start !== RSA_ENCRYPTION_OID.length ||
+    !RSA_ENCRYPTION_OID.every((byte, i) => der[oid.start + i] === byte)
+  ) {
+    return false;
+  }
+  const octets = readDer(der, algorithm.end);
+  return octets !== null && octets.tag === 0x04 && octets.end === outer.end;
 }
 
 export type GoogleTokenFailureKind =
@@ -226,9 +283,9 @@ async function exchange(
       response.status
     );
   }
-  let body: { access_token?: unknown; expires_in?: unknown };
+  let json: unknown;
   try {
-    body = (await response.json()) as typeof body;
+    json = await response.json();
   } catch (e) {
     throw isTimeout(e)
       ? new GoogleTokenError("Google's token endpoint did not answer in time", "timeout")
@@ -237,6 +294,13 @@ async function exchange(
           "malformed_response"
         );
   }
+  if (typeof json !== "object" || json === null) {
+    throw new GoogleTokenError(
+      "Google's token response is not a JSON object",
+      "malformed_response"
+    );
+  }
+  const body = json as { access_token?: unknown; expires_in?: unknown };
   if (typeof body.access_token !== "string" || !body.access_token) {
     throw new GoogleTokenError("Google's token response has no access token", "malformed_response");
   }

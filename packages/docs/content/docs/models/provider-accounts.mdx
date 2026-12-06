@@ -74,36 +74,11 @@ The Slack and Linear bots pick a repository with the **Classification model** se
 
 ## Google Vertex AI
 
-Google Vertex AI serves Claude and Gemini models from your own Google Cloud project, so usage is billed to that project. It runs on the OpenCode harness only; the Claude Agent harness does not support it yet. Enable the **Google Vertex AI** group under Settings › Models to pick its models. See [Choosing a model](/models/choosing-a-model).
+Google Vertex AI serves Claude and Gemini models from your own Google Cloud project, so usage is billed to that project. It runs on the OpenCode harness only. Connect it with a service account, or with keyless Application Default Credentials that the sandbox environment supplies. Keyless connections store only the project, location, and labels, are never verified by Open-Inspect, and are never used for Slack or Linear classification. A service account can be used for classification.
 
-There are two ways to connect it.
+The four `GOOGLE_VERTEX_*` names listed under [Provider API keys are global](#provider-api-keys-are-global) are reserved. Scoped secrets with those names stop applying once you upgrade.
 
-### Connect a service account
-
-1. In Google Cloud, create a dedicated service account for OpenInspect and grant it only the Vertex AI User role (`roles/aiplatform.user`) on the project. Do not reuse a broader account: the key is placed in the sandbox of every session that uses a Vertex model, where the agent can read it.
-2. Create a JSON key for that service account and download it.
-3. On the Google Vertex AI card, add the service account and fill in the fields:
-   - **Service account JSON**: paste the whole key file. Only `service_account` keys are accepted; workload identity (`external_account`) files are refused. The private key must be PKCS#8, which is what Google issues by default.
-   - **Project**: the Google Cloud project ID, such as `my-project-123`.
-   - **Location**: optional; defaults to `global`. Enter a region such as `us-central1` when your models or data residency require one. Some models are available only in certain locations.
-   - **Labels**: optional billing labels, sent with every request so usage can be attributed in Google Cloud billing.
-4. **Verify** exchanges the key for a token and makes a free token-count request, so it needs the Vertex AI API enabled on the project. Save.
-
-A structural check runs when you save and rejects malformed JSON, a non-service-account key, or an invalid project or location before anything is stored. The JSON is encrypted and never shown again; leave the field blank when you edit to keep it.
-
-**Label rules.** Labels follow Google Cloud's label rules: at most 32 labels, keys that start with a lowercase letter, and keys and values of lowercase letters, digits, underscores, and hyphens, up to 63 characters. Values may be empty. A label that breaks the rules is rejected when you save, rather than failing later at request time.
-
-### Use keyless access (Application Default Credentials)
-
-Choose the **Application Default Credentials** connection to store only the project, location, and labels, with no key. The sandbox environment supplies the credentials itself, through Application Default Credentials or through workload identity or OIDC federation that you manage outside OpenInspect. See Google's documentation on [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials) and [workload identity federation](https://cloud.google.com/iam/docs/workload-identity-federation).
-
-OpenInspect cannot see those credentials, so it does not verify them: the connection counts as ready once it is saved. Like other connected accounts, it can be renamed, disabled, set as the default, or pinned to a session. Its stored configuration can be edited with **Reconnect**.
-
-### Where it applies
-
-- OpenCode sessions only. The service account is passed to the sandbox as `GOOGLE_VERTEX_CREDENTIALS_JSON`, which OpenCode's runtime writes to a restricted file and removes from the environment. A keyless connection passes only the project, location, and labels.
-- Slack and Linear classification can use a service account, with Claude and Gemini models. The keyless connection is for sandboxes only and is never used for classification. Labels are attached to classifier requests too.
-- The four `GOOGLE_VERTEX_*` names listed under [Provider API keys are global](#provider-api-keys-are-global) are reserved. Scoped secrets with those names stop applying once you upgrade.
+For project setup, Model Garden, roles, billing labels, keyless setup, and troubleshooting, see [Google Vertex AI](/models/google-vertex).
 
 ## Connect a subscription
 

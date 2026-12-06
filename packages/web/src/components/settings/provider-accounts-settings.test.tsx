@@ -1227,6 +1227,20 @@ describe("ProviderAccountsSettings", () => {
       await waitFor(() => expect(archiveAccount).toHaveBeenCalledWith(vertexAccount.id));
     });
 
+    it("labels the keyless edit as enabling when the account is disabled", async () => {
+      withVertex(true);
+      accountsResult = [account, { ...vertexAccount, status: "disabled" as const }];
+      render(<ProviderAccountsSettings />);
+
+      fireEvent.pointerDown(
+        screen.getByRole("button", { name: "More actions for Application Default Credentials" }),
+        { button: 0, ctrlKey: false }
+      );
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Edit and enable" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.getByRole("button", { name: "Save and enable" })).toBeInTheDocument();
+    });
+
     it("edits the keyless account through the configure dialog and reconnects it", async () => {
       withVertex(true);
       render(<ProviderAccountsSettings />);

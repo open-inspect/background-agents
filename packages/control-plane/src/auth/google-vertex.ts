@@ -13,7 +13,7 @@ import { parseServiceAccountJson } from "./google-service-account";
 const LOCATION_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 /** GCP project ids (and domain-scoped ids "example.com:project"). */
 const PROJECT_PATTERN = /^[a-z][a-z0-9.:-]{2,98}[a-z0-9]$/;
-/** Model ids as the catalog spells them ("claude-sonnet-5-5@default", "gemini-3.5-flash-lite"). */
+/** Model ids as the catalog spells them ("claude-sonnet-5-5@default", "gemini-4-hydrogen"). */
 const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._@-]*$/;
 
 export const VERTEX_ANTHROPIC_VERSION = "vertex-2023-10-16";
@@ -22,7 +22,7 @@ export const VERTEX_LABELS_HEADER = "X-Vertex-AI-Labels";
  * Gemini model used to check a service account: `countTokens` costs nothing and needs only the
  * Vertex AI User role. Must be a shipped catalog id (a test asserts it).
  */
-export const VERTEX_VALIDATION_MODEL = "gemini-3.5-flash-lite";
+export const VERTEX_VALIDATION_MODEL = "gemini-4-hydrogen";
 
 export type VertexFields = Record<string, ApiKeyFieldValue>;
 

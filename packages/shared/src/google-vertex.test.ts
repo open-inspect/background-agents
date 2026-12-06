@@ -48,7 +48,7 @@ const SERVICE_ACCOUNT: ProviderConnection = {
 };
 const KEYLESS: ProviderConnection = { id: "google-vertex", apiKey: false, subscription: true };
 const CLAUDE = "google-vertex/claude-sonnet-5-5@default";
-const GEMINI = "google-vertex/gemini-3.5-flash-lite";
+const GEMINI = "google-vertex/gemini-4-hydrogen";
 
 describe("google-vertex catalog entry", () => {
   const vertex = getModelProvider("google-vertex")!;
@@ -172,8 +172,8 @@ describe("vertex models", () => {
       "google-vertex/claude-sonnet-5-5@default",
       "google-vertex/claude-opus-5-5@default",
       "google-vertex/claude-fable-5-2@default",
-      "google-vertex/gemini-3.1-pro-preview",
-      "google-vertex/gemini-3.8-flash",
+      "google-vertex/gemini-4-carbon",
+      "google-vertex/gemini-4-neon",
       GEMINI,
     ]);
     expect(DEFAULT_ENABLED_MODELS.some((id) => id.startsWith("google-vertex/"))).toBe(false);

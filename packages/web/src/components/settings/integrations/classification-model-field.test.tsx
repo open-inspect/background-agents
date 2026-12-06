@@ -47,7 +47,7 @@ describe("classificationModelOptions", () => {
       classificationModelOptions([{ id: "google-vertex", apiKey: true, subscription: false }])
     );
     expect(withKey).toContain("google-vertex/claude-sonnet-5-5@default");
-    expect(withKey).toContain("google-vertex/gemini-3.5-flash-lite");
+    expect(withKey).toContain("google-vertex/gemini-4-hydrogen");
 
     expect(
       classificationModelOptions([{ id: "google-vertex", apiKey: false, subscription: true }])

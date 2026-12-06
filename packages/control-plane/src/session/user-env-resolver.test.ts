@@ -808,7 +808,7 @@ describe("UserEnvResolver", () => {
 
   describe("google-vertex credentials", () => {
     const VERTEX_ACCOUNT_ID = "1".repeat(32);
-    const VERTEX_MODEL = "google-vertex/gemini-3.5-flash-lite";
+    const VERTEX_MODEL = "google-vertex/gemini-4-hydrogen";
 
     function vertexModes(mode: SessionProviderAuthMode) {
       return { ...API_KEY_MODES, "google-vertex": mode } as const;

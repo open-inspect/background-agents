@@ -18,7 +18,7 @@ beforeEach(() => clearServiceAccountTokenCache());
 
 const OUTPUT = { targetId: "acme/api", confidence: "high", reasoning: "r", alternatives: [] };
 const CLAUDE = "claude-sonnet-5-5@default";
-const GEMINI = "gemini-3.5-flash-lite";
+const GEMINI = "gemini-4-hydrogen";
 
 async function request(overrides: Partial<ClassifierRequest> = {}, fieldOverrides = {}) {
   return {
@@ -262,6 +262,18 @@ describe("google-vertex classification client: errors", () => {
       ](await request())
     ).rejects.toMatchObject({ kind: "network" });
   });
+
+  it.each(["null", "[]", '"text"', "{}", "not json"])(
+    "reports an unusable token response (%s) as malformed_response, not a network error",
+    async (body) => {
+      const fetchImpl = fetchWith(() => geminiCall(), new Response(body, { status: 200 }));
+      const failure = (await client(fetchImpl)(await request()).catch((e) => e)) as Error;
+      expect(failure).toBeInstanceOf(ClassificationUpstreamError);
+      expect(failure).toMatchObject({ kind: "malformed_response" });
+      expect(failure.message).toContain("unusable token response");
+      clearServiceAccountTokenCache();
+    }
+  );
 
   it.each([401, 403, 404, 429, 500])(
     "reports the model call status %i, never its body",

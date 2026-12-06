@@ -63,6 +63,30 @@ describe("ProviderConfigureDialog", () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
+  it("clears stale errors once the field is edited", async () => {
+    render(
+      <ProviderConfigureDialog
+        provider="google-vertex"
+        account={null}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByText("This field is required.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Project ID")).toHaveAttribute("aria-invalid", "true");
+
+    fireEvent.change(screen.getByLabelText("Project ID"), { target: { value: "my-proj" } });
+    expect(screen.queryByText("This field is required.")).toBeNull();
+    expect(screen.getByLabelText("Project ID")).not.toHaveAttribute("aria-invalid");
+
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter a name.");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Vertex" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("posts the connect payload with a default name, location and labels", async () => {
     render(
       <ProviderConfigureDialog

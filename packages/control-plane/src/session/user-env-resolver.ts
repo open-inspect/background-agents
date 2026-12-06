@@ -170,7 +170,10 @@ export class UserEnvResolver {
     const indexedSession = await indexStore.get(sessionId);
     if (!indexedSession) throw new Error("Session index row not found");
     const providerAuth = await indexStore.getCompleteProviderAuth(sessionId);
-    // A lazy provider with no snapshot row has no explicit selection: the default api_key.
+    // A lazy provider with no snapshot row has no explicit selection: the default api_key,
+    // resolved now (at sandbox start). A later default change therefore moves an unpinned
+    // session, unlike the eager providers whose default key is frozen into the row.
+    // Explicit pins are rows and stay frozen.
     const providerAuthModes = {
       ...Object.fromEntries(
         LAZY_SUBSCRIPTION_PROVIDER_IDS.map((provider) => [provider, "api_key"])

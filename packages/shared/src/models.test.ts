@@ -739,9 +739,9 @@ describe("Google Vertex reasoning efforts", () => {
     "google-vertex/claude-sonnet-5-5@default": CLAUDE,
     "google-vertex/claude-opus-5-5@default": CLAUDE,
     "google-vertex/claude-fable-5-2@default": CLAUDE,
-    "google-vertex/gemini-3.1-pro-preview": ["low", "medium", "high"],
-    "google-vertex/gemini-3.8-flash": ["low", "medium", "high"],
-    "google-vertex/gemini-3.5-flash-lite": ["low", "medium", "high"],
+    "google-vertex/gemini-4-carbon": ["low", "medium", "high"],
+    "google-vertex/gemini-4-neon": ["low", "medium", "high", "xhigh"],
+    "google-vertex/gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
   };
 
   it("lists exactly the OpenCode variants per model, with the default among them", () => {

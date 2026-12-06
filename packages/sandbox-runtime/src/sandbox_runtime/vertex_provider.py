@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Final
 from .durable_files import atomic_write_private, remove_abandoned_staging
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, MutableMapping
+    from collections.abc import Mapping, MutableMapping, Sequence
 
 VERTEX_PROVIDER_ID: Final = "google-vertex"
 PROJECT_ENV_VAR: Final = "GOOGLE_VERTEX_PROJECT"
@@ -29,24 +29,26 @@ CREDENTIALS_JSON_ENV_VAR: Final = "GOOGLE_VERTEX_CREDENTIALS_JSON"
 APPLICATION_CREDENTIALS_ENV_VAR: Final = "GOOGLE_APPLICATION_CREDENTIALS"
 CREDENTIALS_FILE_NAME: Final = "google-vertex-credentials.json"
 EPHEMERAL_CREDENTIALS_DIR: Final = Path("/run/oi")
+SHM_CREDENTIALS_DIR: Final = Path("/dev/shm/oi")
 DEFAULT_LOCATION: Final = "global"
 LABELS_HEADER: Final = "X-Vertex-AI-Labels"
 MAX_LABEL_ENTRIES: Final = 32
-LABEL_KEY_RE: Final = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")
-LABEL_VALUE_RE: Final = re.compile(r"^[a-z0-9_-]{0,63}$")
+# Used with ``fullmatch``: ``$`` would also accept a trailing newline.
+LABEL_KEY_RE: Final = re.compile(r"[a-z][a-z0-9_-]{0,62}")
+LABEL_VALUE_RE: Final = re.compile(r"[a-z0-9_-]{0,63}")
 
 # Must match the ``google-vertex`` models of the shared model catalog. Every
 # one is labelled, not only the selected model: OpenCode names a session with
-# a different model (the Gemini flash-lite one), and a Vertex model missing
+# a different model (the Gemini Hydrogen one), and a Vertex model missing
 # here would reach Google unlabelled.
 VERTEX_MODEL_IDS: Final = (
     "claude-haiku-5-5@default",
     "claude-sonnet-5-5@default",
     "claude-opus-5-5@default",
     "claude-fable-5-2@default",
-    "gemini-3.1-pro-preview",
-    "gemini-3.8-flash",
-    "gemini-3.5-flash-lite",
+    "gemini-4-carbon",
+    "gemini-4-neon",
+    "gemini-4-hydrogen",
 )
 
 
@@ -70,7 +72,7 @@ def parse_labels(raw: str | None, log: Any) -> dict[str, str]:
         for key, label in value.items():
             if not isinstance(label, str):
                 raise ValueError("label values must be strings")
-            if not LABEL_KEY_RE.match(key) or not LABEL_VALUE_RE.match(label):
+            if not LABEL_KEY_RE.fullmatch(key) or not LABEL_VALUE_RE.fullmatch(label):
                 raise ValueError("label key or value has invalid characters")
     except ValueError as error:
         # The message names no label content.
@@ -105,38 +107,52 @@ def remove_stale_credentials(*directories: Path) -> None:
 
 def prepare_credentials(
     environ: MutableMapping[str, str],
-    config_dir: Path,
-    ephemeral_dir: Path | None = None,
+    legacy_config_dir: Path,
+    ephemeral_dirs: Sequence[Path] | None = None,
+    log: Any = None,
 ) -> Path | None:
     """Move a service-account key out of the environment into a 0600 file.
 
     The JSON variable is always removed, so no child process echoes the secret.
-    The file goes to ``ephemeral_dir`` (``/run``, not part of a filesystem
-    snapshot) and falls back to ``config_dir`` only when that is not writable.
-    Every boot first deletes the key files of earlier boots, so a snapshot
-    never restores a credential the user has since removed. Calling it again
-    after it has run keeps the file ``GOOGLE_APPLICATION_CREDENTIALS`` names. Keyless sessions
+    The file goes to the first writable directory of ``ephemeral_dirs`` (by
+    default ``/run/oi``, then ``/dev/shm/oi``): memory-backed, so never part of
+    a filesystem snapshot. A directory whose parent does not exist is skipped.
+    It is never written to a persistent directory: when no ephemeral location
+    is usable an error is logged, no file is written and
+    ``GOOGLE_APPLICATION_CREDENTIALS`` stays unset, so Vertex calls fail with
+    OpenCode's own credentials error.
+    Every boot first deletes key files of earlier boots, including those an
+    earlier build wrote to ``legacy_config_dir``, so a snapshot never restores
+    a credential the user has since removed. Calling it again after it has run
+    keeps the file ``GOOGLE_APPLICATION_CREDENTIALS`` names. Keyless sessions
     (no JSON) write nothing and leave ``GOOGLE_APPLICATION_CREDENTIALS`` as
     the environment has it.
     """
-    ephemeral_dir = ephemeral_dir or EPHEMERAL_CREDENTIALS_DIR
+    if ephemeral_dirs is None:
+        ephemeral_dirs = (EPHEMERAL_CREDENTIALS_DIR, SHM_CREDENTIALS_DIR)
     credentials = environ.pop(CREDENTIALS_JSON_ENV_VAR, None)
     pointed = environ.get(APPLICATION_CREDENTIALS_ENV_VAR)
     if not credentials and pointed:
         # Already prepared by this process (a repeat call): the file stays.
-        if Path(pointed) in (d / CREDENTIALS_FILE_NAME for d in (ephemeral_dir, config_dir)):
+        if Path(pointed) in (d / CREDENTIALS_FILE_NAME for d in ephemeral_dirs):
             return Path(pointed)
-    remove_stale_credentials(ephemeral_dir, config_dir)
+    remove_stale_credentials(*ephemeral_dirs, legacy_config_dir)
     if not credentials or not credentials.strip():
         return None
-    path = ephemeral_dir / CREDENTIALS_FILE_NAME
-    try:
-        atomic_write_private(path, credentials)
-    except OSError:
-        path = config_dir / CREDENTIALS_FILE_NAME
-        atomic_write_private(path, credentials)
-    environ[APPLICATION_CREDENTIALS_ENV_VAR] = str(path)
-    return path
+    for directory in ephemeral_dirs:
+        if not directory.parent.is_dir():
+            continue
+        path = directory / CREDENTIALS_FILE_NAME
+        try:
+            atomic_write_private(path, credentials)
+        except OSError:
+            continue
+        environ[APPLICATION_CREDENTIALS_ENV_VAR] = str(path)
+        return path
+    if log is not None:
+        # The message names no key content.
+        log.error("vertex.credentials_not_written", reason="no ephemeral directory is writable")
+    return None
 
 
 def _labels_header(labels: Mapping[str, str]) -> str:

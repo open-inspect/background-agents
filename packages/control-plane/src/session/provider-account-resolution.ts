@@ -168,7 +168,10 @@ export async function resolveProviderAccountSelections(
  * A lazy provider's snapshot row is written only for an explicit selection: a
  * provider_account pin (explicit or the installation default) or an api_key
  * with an explicitly pinned key. Anything else is the default and stays
- * absent, resolved at use time.
+ * absent, resolved at use time. So, unlike the eager providers whose default
+ * key is frozen into the row, an unpinned lazy session follows whichever
+ * default credential is current when its sandbox starts; explicit pins stay
+ * frozen.
  */
 function isNoOpLazyProviderAuth(
   auth: SessionModelProviderAuthInput,

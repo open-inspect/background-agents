@@ -197,7 +197,7 @@ describe("google-vertex managed env", () => {
 
   it("requires the marker in provider_account mode and the service account JSON in api_key mode", () => {
     const issue = (mode: "api_key" | "provider_account", env: Record<string, string>) =>
-      getProviderAuthenticationError("google-vertex/gemini-3.5-flash-lite", env, modes(mode));
+      getProviderAuthenticationError("google-vertex/gemini-4-hydrogen", env, modes(mode));
     expect(issue("api_key", {})?.provider).toBe("google-vertex");
     expect(issue("api_key", { GOOGLE_VERTEX_CREDENTIALS_JSON: "{}" })).toBeNull();
     expect(issue("api_key", { GOOGLE_VERTEX_ADC_MANAGED: "1" })).not.toBeNull();

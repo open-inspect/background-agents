@@ -35,6 +35,11 @@ beforeAll(async () => {
 
 beforeEach(() => clearServiceAccountTokenCache());
 
+function privateKeyPemTruncated(): string {
+  const body = privateKeyPem.replace(/-----[A-Z ]+-----/g, "").replace(/\s/g, "");
+  return `-----BEGIN PRIVATE KEY-----\n${body.slice(0, 200)}\n-----END PRIVATE KEY-----\n`;
+}
+
 function key(overrides: Partial<ServiceAccountKey> = {}): ServiceAccountKey {
   return {
     clientEmail: "svc@proj.iam.gserviceaccount.com",
@@ -97,6 +102,20 @@ describe("parseServiceAccountJson", () => {
     const parsed = parseServiceAccountJson(text);
     expect(parsed.ok).toBe(false);
     if (!parsed.ok) expect(parsed.error).toContain(message);
+  });
+
+  it.each([
+    ["a garbage body", "-----BEGIN PRIVATE KEY-----\n%%%\n-----END PRIVATE KEY-----\n"],
+    [
+      "valid base64 that is not DER",
+      `-----BEGIN PRIVATE KEY-----\n${btoa("hello world")}\n-----END PRIVATE KEY-----\n`,
+    ],
+    ["a truncated key", () => privateKeyPemTruncated()],
+  ])("rejects a private_key with %s", (_name, pem) => {
+    const privateKey = typeof pem === "function" ? pem() : pem;
+    const parsed = parseServiceAccountJson(serviceAccountJson({ private_key: privateKey }));
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.error).toContain("PKCS#8");
   });
 
   it("rejects an oversized document and never echoes its content", () => {
@@ -244,6 +263,15 @@ describe("getServiceAccountAccessToken", () => {
       fetchImpl: async () => new Response(JSON.stringify({}), { status: 200 }),
     }).catch((e) => e);
     expect(malformed).toMatchObject({ kind: "malformed_response" });
+    for (const body of ["null", "[]", '"x"', "7"]) {
+      clearServiceAccountTokenCache();
+      const nonObject = await getServiceAccountAccessToken(key(), {
+        fetchImpl: async () => new Response(body, { status: 200 }),
+      }).catch((e) => e);
+      expect(nonObject).toBeInstanceOf(GoogleTokenError);
+      expect(nonObject).toMatchObject({ kind: "malformed_response" });
+    }
+    clearServiceAccountTokenCache();
     const unusable = await getServiceAccountAccessToken(
       key({ privateKey: "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----" }),
       { fetchImpl: vi.fn() }

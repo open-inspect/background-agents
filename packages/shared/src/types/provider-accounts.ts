@@ -26,6 +26,12 @@ export const SUBSCRIPTION_PROVIDER_IDS = MODEL_PROVIDERS.filter(
  * means "no explicit selection" and resolves to the default api_key (the
  * default service account) at use time. Rows are written only for explicit
  * selections. New subscription providers join this set rather than the eager one.
+ *
+ * Deliberate difference from the eager providers (openai, xai, anthropic), whose
+ * default key is frozen into the snapshot row at session creation: for a lazy
+ * provider an unpinned session's default credential is resolved at sandbox
+ * start, so a later change of the default moves it. Explicit pins (a pinned
+ * account or key, or a keyless subscription) are written as rows and stay frozen.
  */
 export const LAZY_SUBSCRIPTION_PROVIDER_IDS = [
   "google-vertex",

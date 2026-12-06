@@ -324,7 +324,7 @@ describe("classifyForIntegration", () => {
     }
 
     it("hands the client every stored field, not just the first", async () => {
-      settings({ classificationModel: "google-vertex/gemini-3.5-flash-lite" });
+      settings({ classificationModel: "google-vertex/gemini-4-hydrogen" });
       mocks.getProviderConnections.mockResolvedValue([
         { id: "google-vertex", apiKey: true, subscription: false },
       ]);
@@ -334,7 +334,7 @@ describe("classifyForIntegration", () => {
       expect(result).toMatchObject({ ok: true, provider: "google-vertex" });
       expect(d.clients["google-vertex"]).toHaveBeenCalledWith({
         integration: "linear",
-        model: "gemini-3.5-flash-lite",
+        model: "gemini-4-hydrogen",
         credential: { fields: SERVICE_ACCOUNT_FIELDS },
         prompt: "prompt",
         tool: expect.objectContaining({ name: "classify_repository" }),
@@ -353,7 +353,7 @@ describe("classifyForIntegration", () => {
     });
 
     it("refuses keyless-only Vertex as not connected, in the credential's own words", async () => {
-      settings({ classificationModel: "google-vertex/gemini-3.5-flash-lite" });
+      settings({ classificationModel: "google-vertex/gemini-4-hydrogen" });
       mocks.getProviderConnections.mockResolvedValue([
         { id: "google-vertex", apiKey: false, subscription: true },
       ]);
@@ -370,7 +370,7 @@ describe("classifyForIntegration", () => {
     });
 
     it("treats a stored credential missing a required field as unreadable", async () => {
-      settings({ classificationModel: "google-vertex/gemini-3.5-flash-lite" });
+      settings({ classificationModel: "google-vertex/gemini-4-hydrogen" });
       mocks.getProviderConnections.mockResolvedValue([
         { id: "google-vertex", apiKey: true, subscription: false },
       ]);
@@ -383,7 +383,7 @@ describe("classifyForIntegration", () => {
     });
 
     it("words provider rejection and a missing model for a service account", async () => {
-      settings({ classificationModel: "google-vertex/gemini-3.5-flash-lite" });
+      settings({ classificationModel: "google-vertex/gemini-4-hydrogen" });
       mocks.getProviderConnections.mockResolvedValue([
         { id: "google-vertex", apiKey: true, subscription: false },
       ]);
@@ -408,7 +408,7 @@ describe("classifyForIntegration", () => {
 
     it("says a missing pinned key is a service account", async () => {
       settings({
-        classificationModel: "google-vertex/gemini-3.5-flash-lite",
+        classificationModel: "google-vertex/gemini-4-hydrogen",
         providerSelections: { "google-vertex": { mode: "api_key", accountId: PINNED_KEY } },
       });
       mocks.getProviderConnections.mockResolvedValue([

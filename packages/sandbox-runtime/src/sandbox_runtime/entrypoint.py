@@ -143,15 +143,15 @@ def build_supervisor(shutdown_event: asyncio.Event) -> SandboxSupervisor:
     vnc_password = os.environ.pop(VNC_PASSWORD_ENV_VAR, None) or None
     if vnc_password:
         os.environ["DISPLAY"] = VNC_DISPLAY
-    # Every child the supervisor spawns copies this environment, so the
-    # service-account key leaves it here, once, for every harness.
-    prepare_credentials(os.environ, resolve_opencode_global_config_dir())
     log = get_logger(
         "supervisor",
         service="sandbox",
         sandbox_id=config.sandbox_id,
         session_id=str(config.session_config.get("session_id", "")),
     )
+    # Every child the supervisor spawns copies this environment, so the
+    # service-account key leaves it here, once, for every harness.
+    prepare_credentials(os.environ, resolve_opencode_global_config_dir(), log=log)
     warnings = BootEventLog(log)
     repository_boot = RepositoryBoot(
         config.repository_config(),
