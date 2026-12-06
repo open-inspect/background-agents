@@ -23,7 +23,7 @@ import { z } from "zod";
 import {
   HARNESS_MIN_RUNTIME_GENERATION,
   MIN_COMPATIBLE_RUNTIME_GENERATION,
-  VERTEX_MIN_RUNTIME_GENERATION,
+  PROVIDER_MIN_RUNTIME_GENERATION,
 } from "../sandbox/runtime-manifest";
 
 export { IMAGE_BUILD_PROVIDER_IDS } from "@open-inspect/shared/types/image-builds";
@@ -104,7 +104,9 @@ export function minCompatibleRuntimeVersionFor(harness: HarnessId, modelProvider
   return Math.max(
     MIN_COMPATIBLE_RUNTIME_VERSION,
     HARNESS_MIN_RUNTIME_GENERATION[harness] ?? 0,
-    modelProvider === "google-vertex" ? VERTEX_MIN_RUNTIME_GENERATION : 0
+    (modelProvider && Object.hasOwn(PROVIDER_MIN_RUNTIME_GENERATION, modelProvider)
+      ? PROVIDER_MIN_RUNTIME_GENERATION[modelProvider]
+      : 0) ?? 0
   );
 }
 

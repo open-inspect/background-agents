@@ -9,8 +9,9 @@ import {
 import {
   keylessSubscriptionFields,
   type ModelProviderAccount,
+  type SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
-import { accountSavedMessage, KEYLESS_DEFAULT_ACCOUNT_NAME } from "@/lib/credential-copy";
+import { accountSavedMessage, keylessAccountName } from "@/lib/credential-copy";
 import { connectProviderAccount, reconnectProviderAccount } from "@/hooks/use-provider-accounts";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -25,8 +26,14 @@ import {
   type CredentialFormState,
 } from "@/components/settings/credential-fields";
 
+/** The subscription providers configured with fields alone, with no OAuth step. */
+export type KeylessSubscriptionProviderId = Extract<
+  SubscriptionProviderId,
+  "google-vertex" | "amazon-bedrock"
+>;
+
 export interface ProviderConfigureDialogProps {
-  provider: "google-vertex";
+  provider: KeylessSubscriptionProviderId;
   /** The keyless account to edit; null connects a new one. */
   account: ModelProviderAccount | null;
   onClose: () => void;
@@ -59,11 +66,12 @@ export function ProviderConfigureDialog({
   const editing = account !== null;
   // Saving an edit reconnects the account, which makes a disabled one active again.
   const enables = account?.status === "disabled";
+  const accountName = keylessAccountName(provider);
   const idPrefix = useId();
   const [state, setState] = useState<CredentialFormState>(() =>
     initialCredentialFormState(fields, stored)
   );
-  const [displayName, setDisplayName] = useState(KEYLESS_DEFAULT_ACCOUNT_NAME);
+  const [displayName, setDisplayName] = useState(accountName);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -103,8 +111,7 @@ export function ProviderConfigureDialog({
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogTitle>
-          {editing ? (enables ? "Edit and enable" : "Edit") : "Connect"}{" "}
-          {KEYLESS_DEFAULT_ACCOUNT_NAME}
+          {editing ? (enables ? "Edit and enable" : "Edit") : "Connect"} {accountName}
         </DialogTitle>
         <DialogDescription>Uses credentials provided by the environment.</DialogDescription>
         <form

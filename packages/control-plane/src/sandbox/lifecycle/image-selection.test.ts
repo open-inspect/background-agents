@@ -85,3 +85,22 @@ describe("evaluateImageBuildForSpawn", () => {
     });
   });
 });
+
+describe("amazon-bedrock floor", () => {
+  it("misses a generation-82 image for an amazon-bedrock session only", async () => {
+    const image = await readyImage({ runtime_version: "v82-google-vertex" });
+    expect(
+      await evaluateImageBuildForSpawn(image, SESSION_REPOSITORIES, "opencode", "amazon-bedrock")
+    ).toEqual({ outcome: "miss", reason: "runtime_below_floor", imageBuildId: "imgb-1" });
+    expect(
+      await evaluateImageBuildForSpawn(image, SESSION_REPOSITORIES, "opencode", "google-vertex")
+    ).toMatchObject({ outcome: "selected" });
+  });
+
+  it("accepts a generation-83 image", async () => {
+    const image = await readyImage({ runtime_version: "v83-amazon-bedrock" });
+    expect(
+      await evaluateImageBuildForSpawn(image, SESSION_REPOSITORIES, "opencode", "amazon-bedrock")
+    ).toMatchObject({ outcome: "selected" });
+  });
+});

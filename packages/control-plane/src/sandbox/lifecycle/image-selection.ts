@@ -80,7 +80,7 @@ export type ImageBuildSelectionResult =
 /**
  * Evaluate the latest ready image (or its absence) against the session's own
  * repository snapshot. Checks run cheapest-first; the floor is the session
- * harness's (raised for a google-vertex model provider) and fails closed on an unparseable runtime version.
+ * harness's (raised for a model provider with its own floor) and fails closed on an unparseable runtime version.
  */
 export async function evaluateImageBuildForSpawn(
   image: ImageBuildSpawnRow | null,
