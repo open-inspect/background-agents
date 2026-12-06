@@ -33,21 +33,40 @@ export type CredentialField = {
   | { type: "secret"; multiline?: boolean }
   | { type: "text"; placeholder?: string }
   | { type: "select"; options: string[]; default?: string; allowCustom?: boolean }
-  | { type: "keyValueList"; keyPattern?: string; maxEntries?: number }
+  | {
+      type: "keyValueList";
+      keyPattern?: string;
+      /** Defaults to the GCP label rule; see DEFAULT_KEY_VALUE_LIST_VALUE_PATTERN. */
+      valuePattern?: string;
+      maxEntries?: number;
+    }
 );
 
 export interface ModelProviderDefinition {
   id: ModelProviderId;
   displayName: string;
   subscription?: {
-    kind: "device_authorization" | "authorization_code";
+    /**
+     * `application_default_credentials` is keyless: no OAuth and no tokens. The account stores only
+     * the non-secret `fields` (project, location, labels) and the sandbox supplies the credentials
+     * (Application Default Credentials, workload identity) itself.
+     */
+    kind: "device_authorization" | "authorization_code" | "application_default_credentials";
     /** Where the user manages the subscription on the provider's own site. */
     manageUrl?: string;
+    /** The non-secret configuration a keyless subscription stores; none for OAuth kinds. */
+    fields?: CredentialField[];
   };
   apiKey?: {
     fields: CredentialField[];
     /** Where the user creates and manages API keys on the provider's own site. */
     consoleUrl?: string;
+    /**
+     * What the credential is called in user-facing copy (lowercase, as it reads mid-sentence).
+     * Defaults to DEFAULT_API_KEY_CREDENTIAL_NAME. The wire format, routes and storage still say
+     * "api key" whatever the name is.
+     */
+    credentialName?: string;
   };
   /** Model-ID prefixes (including the trailing "/"-less provider segment), usually just the id. */
   modelIdPrefixes: string[];
@@ -64,6 +83,53 @@ function apiKeyField(
     ...(consoleUrl ? { consoleUrl } : {}),
   };
 }
+
+/** GCP billing-label limit that serves Gemini (64) and partner models such as Claude (32). */
+const VERTEX_MAX_LABELS = 32;
+
+/** The location Vertex requests use when none is chosen; the global endpoint. */
+export const VERTEX_DEFAULT_LOCATION = "global";
+
+/**
+ * The non-secret Vertex configuration, shared by the service-account key and the keyless
+ * (Application Default Credentials) connection so both render and validate the same fields.
+ */
+const VERTEX_CONFIG_FIELDS: CredentialField[] = [
+  {
+    name: "project",
+    label: "Project ID",
+    type: "text",
+    envVar: "GOOGLE_VERTEX_PROJECT",
+    placeholder: "my-gcp-project",
+  },
+  {
+    name: "location",
+    label: "Location",
+    type: "select",
+    options: [
+      VERTEX_DEFAULT_LOCATION,
+      "us-central1",
+      "us-east5",
+      "europe-west1",
+      "europe-west4",
+      "asia-southeast1",
+    ],
+    default: VERTEX_DEFAULT_LOCATION,
+    allowCustom: true,
+    optional: true,
+    envVar: "GOOGLE_VERTEX_LOCATION",
+  },
+  {
+    name: "labels",
+    label: "Billing labels",
+    type: "keyValueList",
+    maxEntries: VERTEX_MAX_LABELS,
+    optional: true,
+    help: "Attached to every request for Cloud Billing and request logs.",
+    // JSON-encoded on injection (see user-env-resolver).
+    envVar: "GOOGLE_VERTEX_LABELS_JSON",
+  },
+];
 
 /**
  * TODO(release): every `manageUrl` and `consoleUrl` below is unverified and
@@ -130,6 +196,31 @@ export const MODEL_PROVIDERS = [
     modelIdPrefixes: ["kimi-code-plan-global"],
   },
   {
+    id: "google-vertex",
+    displayName: "Google Vertex AI",
+    // Keyless: the sandbox environment provides Application Default Credentials.
+    subscription: {
+      kind: "application_default_credentials",
+      fields: [...VERTEX_CONFIG_FIELDS],
+    },
+    apiKey: {
+      credentialName: "service account",
+      consoleUrl: "https://console.cloud.google.com/iam-admin/serviceaccounts",
+      fields: [
+        {
+          name: "serviceAccountJson",
+          label: "Service account JSON",
+          type: "secret",
+          multiline: true,
+          envVar: "GOOGLE_VERTEX_CREDENTIALS_JSON",
+          help: "The key file of a service account with the Vertex AI User role.",
+        },
+        ...VERTEX_CONFIG_FIELDS,
+      ],
+    },
+    modelIdPrefixes: ["google-vertex"],
+  },
+  {
     id: "noop",
     displayName: "Noop (test)",
     // One field of every type, so the Connect API key dialog can be built and tested against them.
@@ -174,6 +265,23 @@ export function getProviderForModelId(modelId: string): ModelProviderDefinition 
   return MODEL_PROVIDERS.find((provider) =>
     (provider.modelIdPrefixes as readonly string[]).includes(prefix)
   );
+}
+
+/** What an API-key credential is called when the provider does not say otherwise. */
+export const DEFAULT_API_KEY_CREDENTIAL_NAME = "API key";
+
+/**
+ * User-facing name of a provider's API-key credential: "API key" unless the catalog says
+ * otherwise ("service account" for Google Vertex AI). Copy only: routes, storage and the wire
+ * format keep saying api key.
+ */
+export function apiKeyCredentialName(provider: string): string {
+  return getModelProvider(provider)?.apiKey?.credentialName ?? DEFAULT_API_KEY_CREDENTIAL_NAME;
+}
+
+/** "a service account", "an API key": the name with its indefinite article. */
+export function withIndefiniteArticle(noun: string): string {
+  return `${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun}`;
 }
 
 /** Ids of catalog providers that have a subscription connection method, in catalog order. */
@@ -257,7 +365,7 @@ export interface MigrationConflict {
 
 /** Why a provider was left out of the migration. */
 export type MigrationSkipReason =
-  "already_configured" | "incomplete" | "write_failed" | "decrypt_failed";
+  "already_configured" | "incomplete" | "invalid" | "write_failed" | "decrypt_failed";
 
 export interface MigrationSkip {
   provider: ModelProviderId;
@@ -314,7 +422,13 @@ export const migrationReportSchema: z.ZodType<MigrationReport> = z.object({
   skipped: z.array(
     z.object({
       provider: modelProviderIdSchema,
-      reason: z.enum(["already_configured", "incomplete", "write_failed", "decrypt_failed"]),
+      reason: z.enum([
+        "already_configured",
+        "incomplete",
+        "invalid",
+        "write_failed",
+        "decrypt_failed",
+      ]),
     })
   ),
   conflicts: z.array(
@@ -355,6 +469,8 @@ export const modelProviderConnectionStatusSchema = z.object({
 export const DEFAULT_KEY_VALUE_LIST_KEY_PATTERN = "^[a-z][a-z0-9_-]{0,62}$";
 export const DEFAULT_KEY_VALUE_LIST_MAX_ENTRIES = 64;
 export const KEY_VALUE_LIST_MAX_VALUE_LENGTH = 63;
+/** GCP label values: lowercase letters, digits, `_` and `-`, up to 63 characters (may be empty). */
+export const DEFAULT_KEY_VALUE_LIST_VALUE_PATTERN = "^[a-z0-9_-]{0,63}$";
 
 function fieldValueSchema(field: CredentialField): z.ZodType<ApiKeyFieldValue> {
   switch (field.type) {
@@ -372,6 +488,7 @@ function fieldValueSchema(field: CredentialField): z.ZodType<ApiKeyFieldValue> {
     }
     case "keyValueList": {
       const keyPattern = new RegExp(field.keyPattern ?? DEFAULT_KEY_VALUE_LIST_KEY_PATTERN);
+      const valuePattern = new RegExp(field.valuePattern ?? DEFAULT_KEY_VALUE_LIST_VALUE_PATTERN);
       const maxEntries = field.maxEntries ?? DEFAULT_KEY_VALUE_LIST_MAX_ENTRIES;
       return z
         .record(z.string(), z.string().max(KEY_VALUE_LIST_MAX_VALUE_LENGTH))
@@ -380,9 +497,11 @@ function fieldValueSchema(field: CredentialField): z.ZodType<ApiKeyFieldValue> {
           if (keys.length > maxEntries) {
             context.addIssue({ code: "custom", message: `At most ${maxEntries} entries allowed` });
           }
-          for (const key of keys) {
+          for (const [key, value] of Object.entries(entries)) {
             if (!keyPattern.test(key)) {
               context.addIssue({ code: "custom", message: `Invalid key: ${key}` });
+            } else if (!valuePattern.test(value)) {
+              context.addIssue({ code: "custom", message: `Invalid value for key: ${key}` });
             }
           }
         });
@@ -391,18 +510,17 @@ function fieldValueSchema(field: CredentialField): z.ZodType<ApiKeyFieldValue> {
 }
 
 /**
- * Validation for an API-key connection's fields, built from the provider's
- * CredentialField list. "replace" requires every non-optional field; "merge"
- * (PATCH) makes every field optional. Unknown field names are rejected. An
- * empty string on an optional non-secret field is accepted and means "clear
- * it" (treated as absent in "replace"); elsewhere it is invalid.
+ * Validation for a connection's fields, built from a CredentialField list. "replace" requires
+ * every non-optional field; "merge" (PATCH) makes every field optional. Unknown field names are
+ * rejected. An empty string on an optional non-secret field is accepted and means "clear it"
+ * (treated as absent in "replace"); elsewhere it is invalid.
  */
-export function apiKeyFieldsSchema(
-  provider: ModelProviderDefinition,
+export function credentialFieldsSchema(
+  fields: readonly CredentialField[],
   mode: "replace" | "merge"
 ): z.ZodType<Record<string, ApiKeyFieldValue>> {
   const shape: Record<string, z.ZodType<ApiKeyFieldValue>> = {};
-  for (const field of provider.apiKey?.fields ?? []) {
+  for (const field of fields) {
     const base = fieldValueSchema(field);
     // "" on an optional non-secret field means "clear it"; secrets and required fields reject it.
     const schema =
@@ -414,6 +532,14 @@ export function apiKeyFieldsSchema(
     ) as z.ZodType<ApiKeyFieldValue>;
   }
   return z.strictObject(shape) as unknown as z.ZodType<Record<string, ApiKeyFieldValue>>;
+}
+
+/** {@link credentialFieldsSchema} for a provider's API-key connection. */
+export function apiKeyFieldsSchema(
+  provider: ModelProviderDefinition,
+  mode: "replace" | "merge"
+): z.ZodType<Record<string, ApiKeyFieldValue>> {
+  return credentialFieldsSchema(provider.apiKey?.fields ?? [], mode);
 }
 
 /** A provider is connected when a subscription account or an API key is available. */

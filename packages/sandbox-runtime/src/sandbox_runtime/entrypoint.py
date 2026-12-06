@@ -38,6 +38,7 @@ from .repository_sync import RepositorySynchronizer
 from .runtime_config import RuntimeConfig
 from .supervisor import SandboxSupervisor
 from .tunnel_environment import TunnelEnvironment
+from .vertex_provider import prepare_credentials
 from .web_terminal import WebTerminal
 
 if TYPE_CHECKING:
@@ -142,6 +143,9 @@ def build_supervisor(shutdown_event: asyncio.Event) -> SandboxSupervisor:
     vnc_password = os.environ.pop(VNC_PASSWORD_ENV_VAR, None) or None
     if vnc_password:
         os.environ["DISPLAY"] = VNC_DISPLAY
+    # Every child the supervisor spawns copies this environment, so the
+    # service-account key leaves it here, once, for every harness.
+    prepare_credentials(os.environ, resolve_opencode_global_config_dir())
     log = get_logger(
         "supervisor",
         service="sandbox",

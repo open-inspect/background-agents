@@ -12,6 +12,7 @@ import {
 import { ProviderDefaultStore } from "../../src/db/provider-account-defaults";
 import { cleanD1TablesWithoutProviders } from "./cleanup";
 import { serviceFetch, serviceFetchWithBindings, sqlDatabase } from "./helpers";
+import { fakeServiceAccountJson } from "../../src/auth/google-service-account.test-support";
 
 const SECRET = "sk-integration-secret-value";
 const actor = { userId: null };
@@ -506,5 +507,82 @@ describe("provider API key routes", () => {
       body: JSON.stringify({ fields: { DEEPSEEK_API_KEY: SECRET } }),
     });
     expect(response.status).toBe(403);
+  });
+});
+
+describe("google-vertex service account routes", () => {
+  beforeEach(cleanD1TablesWithoutProviders);
+
+  const path = "/model-providers/google-vertex/api-keys";
+
+  async function fields(overrides: Record<string, unknown> = {}) {
+    return {
+      serviceAccountJson: await fakeServiceAccountJson(),
+      project: "demo-project",
+      location: "europe-west4",
+      labels: { team: "platform" },
+      ...overrides,
+    };
+  }
+
+  it("stores the service account with project, location and labels and never returns the secret", async () => {
+    const body = await fields();
+    const post = await api(path, "POST", { fields: body });
+    expect(post.status).toBe(201);
+    const text = await post.text();
+    expect(text).not.toContain("BEGIN PRIVATE KEY");
+    const created = JSON.parse(text) as {
+      keyId: string;
+      provider: { apiKey: { keys: Array<{ fields: Record<string, unknown> }> } };
+    };
+    expect(created.provider.apiKey.keys[0].fields).toMatchObject({
+      serviceAccountJson: { kind: "secret", set: true },
+      project: { kind: "value", value: "demo-project" },
+      location: { kind: "value", value: "europe-west4" },
+      labels: { kind: "value", value: { team: "platform" } },
+    });
+    expect((await readProviderApiKey(db(), env, "google-vertex", created.keyId))?.fields).toEqual(
+      body
+    );
+    expect(await (await api("/model-providers", "GET")).text()).not.toContain("BEGIN PRIVATE KEY");
+  });
+
+  it.each([
+    ["malformed JSON", { serviceAccountJson: "{nope" }],
+    ["a workload identity file", { serviceAccountJson: '{"type":"external_account"}' }],
+    ["an unsafe location", { location: "evil.com/x" }],
+    ["a bad project id", { project: "Not A Project" }],
+  ])("refuses %s at save time without storing anything", async (_name, override) => {
+    const post = await api(path, "POST", { fields: await fields(override) });
+    expect(post.status).toBe(400);
+    expect(await listProviderApiKeys(db(), env, "google-vertex")).toEqual([]);
+  });
+
+  it("refuses an invalid label through the shared schema before the hook", async () => {
+    const post = await api(path, "POST", { fields: await fields({ labels: { team: "Upper" } }) });
+    expect(post.status).toBe(400);
+  });
+
+  it("checks a PATCH as sent: a bad new location is refused, a label edit keeps the secret", async () => {
+    const created = await api(path, "POST", { fields: await fields() });
+    const { keyId } = await created.json<{ keyId: string }>();
+    expect(
+      (await api(`${path}/${keyId}`, "PATCH", { fields: { location: "evil.com/x" } })).status
+    ).toBe(400);
+    const patched = await api(`${path}/${keyId}`, "PATCH", {
+      fields: { labels: { team: "data" } },
+    });
+    expect(patched.status).toBe(200);
+    const stored = await readProviderApiKey(db(), env, "google-vertex", keyId);
+    expect(stored?.fields.labels).toEqual({ team: "data" });
+    expect(typeof stored?.fields.serviceAccountJson).toBe("string");
+  });
+
+  it("reports a structural problem on verify as a failed check, not a server error", async () => {
+    const unsaved = await api(`${path}/verify`, "POST", {
+      fields: await fields({ serviceAccountJson: "{nope" }),
+    });
+    expect(unsaved.status).toBe(200);
+    expect(await unsaved.json()).toMatchObject({ ok: false });
   });
 });

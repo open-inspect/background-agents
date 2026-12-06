@@ -215,3 +215,19 @@ DeepSeek models require `DEEPSEEK_API_KEY` as a global or repository secret.
 | -------------------------- | ------------------- | ------------ | ----------------- | -------------- |
 | `deepseek/deepseek-flash`  | DeepSeek V4.1 Flash | Fast model   | Not supported     | N/A            |
 | `deepseek/deepseek-v4-pro` | DeepSeek V4 Pro     | Most capable | Not supported     | N/A            |
+
+## Google Vertex AI
+
+Runs on OpenCode only. Opt-in group. Credential: a Google Vertex AI service account, or keyless
+access (application default credentials supplied by the sandbox), connected under Settings > Model
+Providers.
+
+| Model ID                                  | Display name               | Description                                      | Reasoning efforts                   | Default effort |
+| ----------------------------------------- | -------------------------- | ------------------------------------------------ | ----------------------------------- | -------------- |
+| `google-vertex/claude-haiku-5-5@default`  | Claude Haiku 5.5 (Vertex)  | Fast and efficient, on Google Vertex AI          | none, low, medium, high, xhigh, max | high           |
+| `google-vertex/claude-sonnet-5-5@default` | Claude Sonnet 5.5 (Vertex) | Balanced and intelligent, on Google Vertex AI    | low, medium, high, xhigh, max       | high           |
+| `google-vertex/claude-opus-5-5@default`   | Claude Opus 5.5 (Vertex)   | Long-running agentic coding, on Google Vertex AI | low, medium, high, xhigh, max       | high           |
+| `google-vertex/claude-fable-5-2@default`  | Claude Fable 5.2 (Vertex)  | Most capable Claude, on Google Vertex AI         | low, medium, high, xhigh, max       | high           |
+| `google-vertex/gemini-3.1-pro-preview`    | Gemini 3.1 Pro Preview     | Most capable Gemini, on Google Vertex AI         | low, medium, high                   | high           |
+| `google-vertex/gemini-3.8-flash`          | Gemini 3.8 Flash           | Fast Gemini, on Google Vertex AI                 | low, medium, high                   | medium         |
+| `google-vertex/gemini-3.5-flash-lite`     | Gemini 3.5 Flash-Lite      | Cheapest Gemini, on Google Vertex AI             | low, medium, high                   | medium         |

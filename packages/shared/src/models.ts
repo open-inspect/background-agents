@@ -634,6 +634,67 @@ export const MODEL_CATALOG = [
     ],
   },
   {
+    category: "Google Vertex AI",
+    enabledByDefault: false,
+    models: [
+      // Claude on Vertex: ids carry the "@" version suffix Vertex requires.
+      {
+        id: "google-vertex/claude-haiku-5-5@default",
+        name: "Claude Haiku 5.5 (Vertex)",
+        description: "Fast and efficient, on Google Vertex AI",
+        reasoning: {
+          efforts: ["none", "low", "medium", "high", "xhigh", "max"],
+          default: "high",
+        },
+      },
+      {
+        id: "google-vertex/claude-sonnet-5-5@default",
+        name: "Claude Sonnet 5.5 (Vertex)",
+        description: "Balanced and intelligent, on Google Vertex AI",
+        reasoning: {
+          efforts: ["low", "medium", "high", "xhigh", "max"],
+          default: "high",
+        },
+      },
+      {
+        id: "google-vertex/claude-opus-5-5@default",
+        name: "Claude Opus 5.5 (Vertex)",
+        description: "Long-running agentic coding, on Google Vertex AI",
+        reasoning: {
+          efforts: ["low", "medium", "high", "xhigh", "max"],
+          default: "high",
+        },
+      },
+      {
+        id: "google-vertex/claude-fable-5-2@default",
+        name: "Claude Fable 5.2 (Vertex)",
+        description: "Most capable Claude, on Google Vertex AI",
+        reasoning: {
+          efforts: ["low", "medium", "high", "xhigh", "max"],
+          default: "high",
+        },
+      },
+      {
+        id: "google-vertex/gemini-3.1-pro-preview",
+        name: "Gemini 3.1 Pro Preview",
+        description: "Most capable Gemini, on Google Vertex AI",
+        reasoning: { efforts: ["low", "medium", "high"], default: "high" },
+      },
+      {
+        id: "google-vertex/gemini-3.8-flash",
+        name: "Gemini 3.8 Flash",
+        description: "Fast Gemini, on Google Vertex AI",
+        reasoning: { efforts: ["low", "medium", "high"], default: "medium" },
+      },
+      {
+        id: "google-vertex/gemini-3.5-flash-lite",
+        name: "Gemini 3.5 Flash-Lite",
+        description: "Cheapest Gemini, on Google Vertex AI",
+        reasoning: { efforts: ["low", "medium", "high"], default: "medium" },
+      },
+    ],
+  },
+  {
     category: "Test",
     enabledByDefault: false,
     hidden: true,

@@ -35,6 +35,7 @@ const SKIP_REASONS: Record<MigrationSkipReason, string> = {
   incomplete: "missing required fields",
   write_failed: "could not be saved",
   decrypt_failed: "could not be decrypted",
+  invalid: "has invalid values",
 };
 
 /** Legacy scoped OAuth secrets (OPENAI_OAUTH_*, XAI_OAUTH_*) that become subscription accounts. */

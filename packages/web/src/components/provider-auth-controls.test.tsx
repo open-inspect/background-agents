@@ -550,3 +550,47 @@ describe("ProviderAuthControls harness capabilities", () => {
     });
   });
 });
+
+describe("ProviderAuthControls credential noun", () => {
+  const vertexAccount = {
+    ...account,
+    id: "c".repeat(32),
+    provider: "google-vertex" as const,
+    displayName: "Application Default Credentials",
+    externalAccountId: null,
+  };
+
+  it("labels Vertex's stored credential a service account and keeps keyless pinnable", async () => {
+    const onChange = vi.fn();
+    render(
+      <ProviderAuthControls
+        variant="menu"
+        provider="google-vertex"
+        accounts={[vertexAccount]}
+        value={undefined}
+        onChange={onChange}
+      />
+    );
+    fireEvent.pointerDown(screen.getByRole("button", { name: /authentication options/ }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    const submenu = await screen.findByRole("menuitem", {
+      name: "Google Vertex AI authentication",
+    });
+    submenu.focus();
+    fireEvent.keyDown(submenu, { key: "ArrowRight" });
+
+    expect(
+      await screen.findByRole("menuitemradio", { name: "Service account · Default" })
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Application Default Credentials" }));
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith({
+        mode: "provider_account",
+        accountId: vertexAccount.id,
+      })
+    );
+    expect(screen.queryByText(/API key/)).toBeNull();
+  });
+});

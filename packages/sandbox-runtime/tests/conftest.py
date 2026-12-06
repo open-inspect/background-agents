@@ -70,6 +70,10 @@ def isolate_runtime_file_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "sandbox_runtime.image_environment.IMAGE_ENVIRONMENT_PATH", image_environment_path
     )
+    # Boot clears and writes Vertex key files here; never the live session's.
+    monkeypatch.setattr(
+        "sandbox_runtime.vertex_provider.EPHEMERAL_CREDENTIALS_DIR", tmp_path / "run-oi"
+    )
     # Boot tests must never download a catalog into the live session's state.
     monkeypatch.setenv("OPENCODE_MODELS_PATH", str(tmp_path / "models.json"))
     monkeypatch.setattr(
