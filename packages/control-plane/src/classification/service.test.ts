@@ -459,11 +459,14 @@ describe("classifyForIntegration", () => {
       });
     });
 
-    it("accepts a stored key without a region", async () => {
+    it("rejects a stored key without a region, which the schema requires", async () => {
       settings({ classificationModel: MODEL });
       mocks.getProviderConnections.mockResolvedValue(CONNECTED);
       storeBedrockKey({ apiKey: "ABSKx" });
-      expect(await classifyForIntegration(deps(), "linear", "p")).toMatchObject({ ok: true });
+      expect(await classifyForIntegration(deps(), "linear", "p")).toMatchObject({
+        ok: false,
+        status: 503,
+      });
     });
 
     it("never classifies with keyless-only Bedrock", async () => {

@@ -149,6 +149,10 @@ const VERTEX_CONFIG_FIELDS: CredentialField[] = [
 export const BEDROCK_DEFAULT_REGION = "us-east-1";
 
 /**
+ * Regions with a Bedrock runtime endpoint, from
+ * https://docs.aws.amazon.com/general/latest/gr/bedrock.html. Update the options below when AWS
+ * adds regions.
+ *
  * The non-secret Bedrock configuration, shared by the API key and the keyless (AWS default
  * credentials) connection. The runtime puts the region in the OpenCode provider settings; it is
  * never exported as the generic `AWS_REGION`, which repositories use for their own AWS work.
@@ -158,16 +162,35 @@ const BEDROCK_REGION_FIELD: CredentialField = {
   label: "AWS region",
   type: "select",
   options: [
+    // US (GovCloud shares the bedrock-runtime.<region>.amazonaws.com host format)
     BEDROCK_DEFAULT_REGION,
+    "us-east-2",
     "us-west-2",
-    "eu-west-1",
+    "us-gov-east-1",
+    "us-gov-west-1",
+    // Canada
+    "ca-central-1",
+    // South America
+    "sa-east-1",
+    // Europe
     "eu-central-1",
+    "eu-central-2",
+    "eu-north-1",
+    "eu-south-1",
+    "eu-south-2",
+    "eu-west-1",
+    "eu-west-2",
+    "eu-west-3",
+    // Asia Pacific
     "ap-northeast-1",
+    "ap-northeast-2",
+    "ap-northeast-3",
+    "ap-south-1",
+    "ap-south-2",
+    "ap-southeast-1",
     "ap-southeast-2",
   ],
   default: BEDROCK_DEFAULT_REGION,
-  allowCustom: true,
-  optional: true,
   envVar: "AWS_BEDROCK_REGION",
 };
 

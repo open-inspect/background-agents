@@ -283,10 +283,10 @@ describe("getUserEnvVars session-target fold", () => {
       }
     );
 
-    it("defaults the region, and injects nothing without a stored key", async () => {
+    it("injects the stored region, and nothing without a stored key", async () => {
       const { stub } = await bedrockSession(false);
       expect((await getUserEnvVars(stub)) ?? {}).toEqual({});
-      await storeBedrockKey({ apiKey: KEY_VALUE });
+      await storeBedrockKey({ apiKey: KEY_VALUE, region: "us-east-1" });
       await expect(getUserEnvVars(stub)).resolves.toEqual({
         AWS_BEARER_TOKEN_BEDROCK: KEY_VALUE,
         AWS_BEDROCK_REGION: "us-east-1",

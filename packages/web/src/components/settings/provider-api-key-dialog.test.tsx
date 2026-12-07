@@ -108,9 +108,7 @@ describe("ProviderApiKeyDialog", () => {
       screen.getByRole("dialog", { name: "Connect Amazon Bedrock API key" })
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Bedrock API key")).toHaveAttribute("type", "password");
-    expect(screen.getByRole("combobox", { name: "AWS region (optional)" })).toHaveTextContent(
-      "us-east-1"
-    );
+    expect(screen.getByRole("combobox", { name: "AWS region" })).toHaveTextContent("us-east-1");
   });
 
   it("still reads API key for other providers", () => {

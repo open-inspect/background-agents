@@ -1065,16 +1065,13 @@ describe("UserEnvResolver", () => {
       expect(await h.resolver.getProviderAuthenticationError(BEDROCK_MODEL)).toBeNull();
     });
 
-    it("keyless: defaults the region when none is stored", async () => {
+    it("keyless: a stored configuration without a region is unreadable", async () => {
       const h = makeHarness();
       h.db.providerAuthRows = providerAuthRows(bedrockModes("provider_account"));
       h.db.accountRow = accountRow("active", { provider: "amazon-bedrock" });
       storeKeylessAccount({});
 
-      await expect(h.resolver.getUserEnvVars()).resolves.toEqual({
-        AWS_BEDROCK_REGION: "us-east-1",
-        AWS_BEDROCK_DEFAULT_CREDENTIALS_MANAGED: "1",
-      });
+      await expect(h.resolver.getUserEnvVars()).resolves.toBeUndefined();
     });
 
     it("a session pinned to the key ignores a configured keyless account", async () => {

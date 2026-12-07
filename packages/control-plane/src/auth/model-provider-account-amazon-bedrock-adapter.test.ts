@@ -23,7 +23,7 @@ describe("AmazonBedrockModelProviderAccountAdapter", () => {
     expect("authorizationCode" in adapter).toBe(false);
   });
 
-  it("connects with the region and drops a cleared one", async () => {
+  it("connects with the region and requires one from the list", async () => {
     const withRegion = await adapter.connect(
       adapter.parseConnectInput({
         provider: "amazon-bedrock",
@@ -34,22 +34,15 @@ describe("AmazonBedrockModelProviderAccountAdapter", () => {
     expect(withRegion).toEqual({
       credential: { kind: "aws_default_credentials", fields: { region: "eu-west-1" } },
     });
-    const cleared = await adapter.connect(
-      adapter.parseConnectInput({
-        provider: "amazon-bedrock",
-        displayName: "AWS",
-        fields: { region: "" },
-      })
-    );
-    expect(cleared.credential.fields).toEqual({});
-    const none = await adapter.connect(
-      adapter.parseConnectInput({ provider: "amazon-bedrock", displayName: "AWS", fields: {} })
-    );
-    expect(none.credential.fields).toEqual({});
-    expect(none.externalAccountId).toBeUndefined();
+    expect(withRegion.externalAccountId).toBeUndefined();
+    for (const fields of [{ region: "" }, {}]) {
+      expect(() =>
+        adapter.parseConnectInput({ provider: "amazon-bedrock", displayName: "AWS", fields })
+      ).toThrow();
+    }
   });
 
-  it("accepts a reconnect and rejects a secret field or an unsafe region", async () => {
+  it("accepts a reconnect and rejects a secret field or a region outside the list", async () => {
     await expect(
       adapter.connect(
         adapter.parseConnectInput({ provider: "amazon-bedrock", fields: { region: "us-west-2" } })
@@ -62,12 +55,15 @@ describe("AmazonBedrockModelProviderAccountAdapter", () => {
         fields: { apiKey: "ABSKx" },
       })
     ).toThrow();
-    const unsafe = adapter.parseConnectInput({
-      provider: "amazon-bedrock",
-      displayName: "x",
-      fields: { region: "evil.com/x" },
-    });
-    await expect(adapter.connect(unsafe)).rejects.toBeInstanceOf(ProviderCredentialError);
+    for (const region of ["evil.com/x", "mars-north-1"]) {
+      expect(() =>
+        adapter.parseConnectInput({
+          provider: "amazon-bedrock",
+          displayName: "x",
+          fields: { region },
+        })
+      ).toThrow();
+    }
   });
 
   it("parses stored credentials strictly by schema version and shape", () => {

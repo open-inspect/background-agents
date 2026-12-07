@@ -67,7 +67,7 @@ For Ergo, AWS publishes the same policy shape for the US and Global inference pr
 1. In the Amazon Bedrock console, choose **API keys**, then **Create long-term key**. A long-term key belongs to an IAM user; attach the policy above to that user.
 2. In Settings › Model Providers, open the **Amazon Bedrock** card, choose **Add API key**, and fill in:
    - **API key**: the key value. Open-Inspect checks only that it is non-empty and has no whitespace on save.
-   - **Region**: defaults to `us-east-1`. You can type any Region, such as `us-west-2`. See [Model access and regions](#model-access-and-regions).
+   - **Region**: choose from the Regions with a Bedrock runtime endpoint; it defaults to `us-east-1`. See [Model access and regions](#model-access-and-regions).
 3. Choose **Verify**, then save.
 
 The stored key is encrypted and never shown again. Keys appear as "API key", "API key 2", and so on, with their last four characters.

@@ -84,9 +84,12 @@ describe("amazon-bedrock catalog entry", () => {
 describe("bedrock field validation", () => {
   const replace = apiKeyFieldsSchema(getModelProvider("amazon-bedrock")!, "replace");
 
-  it("requires the key and treats the region as optional", () => {
-    expect(replace.safeParse({ apiKey: "ABSKabc" }).success).toBe(true);
+  it("requires the key and a region from the list", () => {
     expect(replace.safeParse({ apiKey: "ABSKabc", region: "eu-west-1" }).success).toBe(true);
+    expect(replace.safeParse({ apiKey: "ABSKabc", region: "us-gov-west-1" }).success).toBe(true);
+    expect(replace.safeParse({ apiKey: "ABSKabc" }).success).toBe(false);
+    expect(replace.safeParse({ apiKey: "ABSKabc", region: "" }).success).toBe(false);
+    expect(replace.safeParse({ apiKey: "ABSKabc", region: "mars-north-1" }).success).toBe(false);
     expect(replace.safeParse({ region: "us-east-1" }).success).toBe(false);
     expect(replace.safeParse({ apiKey: "ABSKabc", other: "x" }).success).toBe(false);
   });
@@ -120,9 +123,22 @@ describe("bedrock connect schemas", () => {
     expect(
       reconnectModelProviderAccountRequestSchema.safeParse({
         provider: "amazon-bedrock",
-        fields: {},
+        fields: { region: "eu-west-1" },
       }).success
     ).toBe(true);
+    expect(
+      reconnectModelProviderAccountRequestSchema.safeParse({
+        provider: "amazon-bedrock",
+        fields: {},
+      }).success
+    ).toBe(false);
+    expect(
+      connectModelProviderAccountRequestSchema.safeParse({
+        provider: "amazon-bedrock",
+        displayName: "Prod",
+        fields: { region: "mars-north-1" },
+      }).success
+    ).toBe(false);
     expect(
       modelProviderSelectionsSchema.safeParse({ "amazon-bedrock": { mode: "api_key" } }).success
     ).toBe(true);

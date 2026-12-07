@@ -1356,9 +1356,7 @@ describe("ProviderAccountsSettings", () => {
       expect(screen.queryByRole("menuitem", { name: "Verify" })).toBeNull();
       fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
       const dialog = within(await screen.findByRole("dialog"));
-      expect(dialog.getByRole("combobox", { name: "AWS region (optional)" })).toHaveTextContent(
-        "eu-west-1"
-      );
+      expect(dialog.getByRole("combobox", { name: "AWS region" })).toHaveTextContent("eu-west-1");
       fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
 
       await waitFor(() => expect(reconnectAccount).toHaveBeenCalled());

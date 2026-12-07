@@ -154,9 +154,7 @@ describe("ProviderConfigureDialog for AWS default credentials", () => {
     expect(
       screen.getByRole("dialog", { name: "Connect AWS default credentials" })
     ).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "AWS region (optional)" })).toHaveTextContent(
-      "us-east-1"
-    );
+    expect(screen.getByRole("combobox", { name: "AWS region" })).toHaveTextContent("us-east-1");
     expect(screen.getAllByRole("combobox")).toHaveLength(1);
     expect(document.querySelector("textarea, input[type=password]")).toBeNull();
     expect(screen.queryByText(/warning|cannot be verified|not verifiable/i)).toBeNull();
@@ -199,9 +197,7 @@ describe("ProviderConfigureDialog for AWS default credentials", () => {
     );
 
     expect(screen.getByRole("dialog", { name: "Edit and enable AWS default credentials" }));
-    expect(screen.getByRole("combobox", { name: "AWS region (optional)" })).toHaveTextContent(
-      "eu-west-1"
-    );
+    expect(screen.getByRole("combobox", { name: "AWS region" })).toHaveTextContent("eu-west-1");
     fireEvent.click(screen.getByRole("button", { name: "Save and enable" }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ operation: "reconnect" }));
@@ -256,7 +252,7 @@ describe("ProviderConfigureDialog for AWS default credentials", () => {
       />
     );
 
-    expect(screen.getByRole("combobox", { name: "AWS region (optional)" })).toHaveTextContent(
+    expect(screen.getByRole("combobox", { name: "AWS region" })).toHaveTextContent(
       "ap-southeast-2"
     );
     expect(screen.getByRole("button", { name: "Save changes" })).not.toBeDisabled();
