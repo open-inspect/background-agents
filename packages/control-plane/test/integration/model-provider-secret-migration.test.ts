@@ -344,6 +344,7 @@ describe("amazon-bedrock secret migration", () => {
 
   it("leaves a key containing whitespace in place and reports it as invalid", async () => {
     await seedGlobalSecret("AWS_BEARER_TOKEN_BEDROCK", "not a key");
+    await seedGlobalSecret("AWS_BEDROCK_REGION", "us-east-1");
 
     const response = await serviceFetch(URL_, { method: "POST" });
     expect(response.status).toBe(200);
@@ -353,6 +354,15 @@ describe("amazon-bedrock secret migration", () => {
     }>();
     expect(body.migrated).toEqual([]);
     expect(body.skipped).toContainEqual({ provider: "amazon-bedrock", reason: "invalid" });
+    expect(await globalKeys()).toEqual(["AWS_BEARER_TOKEN_BEDROCK", "AWS_BEDROCK_REGION"]);
+  });
+
+  it("leaves a key without a region in place and reports it as incomplete", async () => {
+    await seedGlobalSecret("AWS_BEARER_TOKEN_BEDROCK", KEY);
+
+    const response = await serviceFetch(URL_, { method: "POST" });
+    const body = await response.json<{ skipped: Array<{ provider: string; reason: string }> }>();
+    expect(body.skipped).toContainEqual({ provider: "amazon-bedrock", reason: "incomplete" });
     expect(await globalKeys()).toEqual(["AWS_BEARER_TOKEN_BEDROCK"]);
   });
 });

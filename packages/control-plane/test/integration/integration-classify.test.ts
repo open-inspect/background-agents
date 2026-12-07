@@ -496,7 +496,7 @@ describe("Amazon Bedrock classification model", () => {
   });
 
   it("refuses an unknown Bedrock model id", async () => {
-    await connectProviderApiKey("amazon-bedrock", { apiKey: KEY });
+    await connectProviderApiKey("amazon-bedrock", { apiKey: KEY, region: "us-east-1" });
     const response = await putSettings("slack", {
       defaults: { classificationModel: "amazon-bedrock/amazon.nova-pro-v9:0" },
     });
@@ -505,7 +505,7 @@ describe("Amazon Bedrock classification model", () => {
   });
 
   it("reports a stored Bedrock model whose key was removed as not connected on classify", async () => {
-    await connectProviderApiKey("amazon-bedrock", { apiKey: KEY });
+    await connectProviderApiKey("amazon-bedrock", { apiKey: KEY, region: "us-east-1" });
     await putSettings("slack", { defaults: { classificationModel: MODEL } });
     await cleanD1TablesWithoutProviders();
     await new IntegrationSettingsStore(env.DB).setGlobal("slack", {

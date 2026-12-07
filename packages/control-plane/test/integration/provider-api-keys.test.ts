@@ -713,9 +713,16 @@ describe("amazon-bedrock API key routes", () => {
     expect(await (await api("/model-providers", "GET")).text()).not.toContain(KEY);
   });
 
-  it("stores a key without a region", async () => {
+  it("rejects a key without a region", async () => {
     const post = await api(path, "POST", { fields: { apiKey: KEY } });
-    expect(post.status).toBe(201);
+    expect(post.status).toBe(400);
+    expect(await listProviderApiKeys(db(), env, "amazon-bedrock")).toEqual([]);
+  });
+
+  it("rejects a well-formed region that is not in the list", async () => {
+    const post = await api(path, "POST", { fields: { apiKey: KEY, region: "xx-fake-1" } });
+    expect(post.status).toBe(400);
+    expect(await listProviderApiKeys(db(), env, "amazon-bedrock")).toEqual([]);
   });
 
   it.each([
@@ -746,9 +753,11 @@ describe("amazon-bedrock API key routes", () => {
   });
 
   it("de-duplicates the generic name for a second key", async () => {
-    await api(path, "POST", { fields: { apiKey: KEY } });
+    await api(path, "POST", { fields: { apiKey: KEY, region: "us-east-1" } });
     await tick();
-    const second = await api(path, "POST", { fields: { apiKey: `${KEY}2` } });
+    const second = await api(path, "POST", {
+      fields: { apiKey: `${KEY}2`, region: "us-east-1" },
+    });
     expect((await second.json<Listed>()).provider.apiKey.keys.map((k) => k.displayName)).toEqual([
       "API key",
       "API key 2",
@@ -756,12 +765,14 @@ describe("amazon-bedrock API key routes", () => {
   });
 
   it("reports a structural problem on verify as a failed check, not a server error", async () => {
-    const unsaved = await api(`${path}/verify`, "POST", { fields: { apiKey: "has space" } });
+    const unsaved = await api(`${path}/verify`, "POST", {
+      fields: { apiKey: "has space", region: "us-east-1" },
+    });
     expect(unsaved.status).toBe(200);
     expect(await unsaved.json()).toMatchObject({ ok: false });
     const badRegion = await api(`${path}/verify`, "POST", {
       fields: { apiKey: KEY, region: "evil.com/x" },
     });
-    expect(await badRegion.json()).toMatchObject({ ok: false });
+    expect(badRegion.status).toBe(400);
   });
 });

@@ -648,8 +648,12 @@ describe("keyless Amazon Bedrock account (AWS default credentials)", () => {
     });
   });
 
-  it("connects with no region at all", async () => {
-    expect((await connect({})).status).toBe(201);
+  it("rejects a connection with no region", async () => {
+    expect((await connect({})).status).toBe(400);
+  });
+
+  it("rejects a region outside the supported list", async () => {
+    expect((await connect({ region: "xx-fake-1" })).status).toBe(400);
   });
 
   it("counts as a connected subscription, not as an API key", async () => {
