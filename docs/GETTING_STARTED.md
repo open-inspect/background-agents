@@ -1596,10 +1596,6 @@ override. For local applies, keep any existing `provider_accounts_encryption_key
 For Actions deployments, keep any existing `PROVIDER_ACCOUNTS_ENCRYPTION_KEY` repository or
 production-environment secret unchanged so stored provider credentials remain readable.
 
-Legacy `OPENAI_OAUTH_*`/`XAI_OAUTH_*` secrets are no longer read. Before deploying, run the
-**Settings > Migrations** secret migration on the running deployment so new sessions keep their
-provider credentials.
-
 ```bash
 # Pull latest changes
 git pull upstream main
@@ -1625,8 +1621,10 @@ Variables that moved to the deploy only produce "undeclared variable" warnings i
 Open **Settings > Model Providers** to connect providers by API key or subscription, and to verify
 them. Sessions pin the account or key they chose, and a subscription account chosen as the default
 stays pinned to it. Sessions resolved to the default API key without a pinned key follow the current
-default API key when their sandbox starts, so changing that default moves them too. Rebuild all
-sandbox runtime images, templates, and provider snapshots so new sessions use the generic broker.
+default API key when their sandbox starts, so changing that default moves them too. Legacy
+`OPENAI_OAUTH_*`/`XAI_OAUTH_*` secrets are no longer read; after deploying, run the Settings >
+Migrations secret migration to move them into Model Providers. Rebuild all sandbox runtime images,
+templates, and provider snapshots so new sessions use the generic broker.
 
 ---
 

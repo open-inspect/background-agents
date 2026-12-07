@@ -8,7 +8,7 @@ New features, integrations, and notable improvements to Open-Inspect — newest 
 and the legacy scoped OAuth refresh is removed.
 
 **Upgrade note (provider cleanup).** `OPENAI_OAUTH_*` and `XAI_OAUTH_*` secrets are no longer read;
-run the Model Providers secret migration before upgrading.
+after upgrading, run the secret migration in Settings > Migrations.
 
 **Amazon Bedrock model provider.** Run Amazon Ergo and Nova models on OpenCode with a Bedrock API
 key or the sandbox's AWS default credentials.

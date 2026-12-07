@@ -239,7 +239,7 @@ For Claude accounts, reconnecting, disabling, and archiving change only what Ope
 
 ## Legacy OAuth secrets
 
-`OPENAI_OAUTH_*` and `XAI_OAUTH_*` secrets are no longer read, and Open-Inspect no longer refreshes them. A model can be chosen only when its provider is connected with a subscription account or an API key. To keep a global ChatGPT or SuperGrok login, run the migration in **Settings > Migrations** (use **Preview** first) before upgrading. It refreshes the token once, saves a subscription account (the provider default when it is the provider's first account), and deletes the global secrets, because the refresh rotates the token. OpenAI also needs `OPENAI_OAUTH_ACCOUNT_ID` or a stored access token to bind the account. Repository and environment scoped OAuth secrets are not migrated; reconnect those accounts under Model Providers.
+`OPENAI_OAUTH_*` and `XAI_OAUTH_*` secrets are no longer read, and Open-Inspect no longer refreshes them. A model can be chosen only when its provider is connected with a subscription account or an API key. To keep a global ChatGPT or SuperGrok login, run the migration in **Settings > Migrations** (use **Preview** first) after upgrading. It refreshes the token once, saves a subscription account (the provider default when it is the provider's first account), and deletes the global secrets, because the refresh rotates the token. OpenAI also needs `OPENAI_OAUTH_ACCOUNT_ID` or a stored access token to bind the account. Repository and environment scoped OAuth secrets are not migrated; reconnect those accounts under Model Providers.
 
 ## Troubleshooting
 
