@@ -1,5 +1,6 @@
 import {
   modelProviderAccountStatusSchema,
+  buildProviderAccountMetadata,
   parseProviderAccountMetadata,
   type ProviderAccountMetadata,
   type ModelProviderAccount as SharedModelProviderAccount,
@@ -41,23 +42,30 @@ export function serializeProviderAccountMetadata(
 }
 
 /**
- * Bind values for updating metadata on an existing account, used with
- * {@link UPDATE_METADATA_SQL}: absent (or empty) keeps what is stored, an object is merged
- * into it key by key, and `null` clears it.
+ * Result of merging a metadata update into stored metadata: `undefined` keeps what is stored,
+ * `null` clears it, and a string is the full JSON to write.
  */
-export function metadataUpdateBindings(
-  metadata: ProviderAccountMetadata | null | undefined
-): [number, string | null, string | null] {
-  if (metadata === null) return [1, null, null];
-  const patch = serializeProviderAccountMetadata(metadata);
-  return [0, patch, patch];
+export type MetadataWriteValue = string | null | undefined;
+
+/**
+ * Merge a partial metadata update over existing metadata: absent (or empty) keeps it, an object
+ * is merged key by key, and `null` clears it.
+ */
+export function mergeProviderAccountMetadata(
+  existing: ProviderAccountMetadata | undefined,
+  update: ProviderAccountMetadata | null | undefined
+): MetadataWriteValue {
+  if (update === null) return null;
+  const patch = buildProviderAccountMetadata(update ?? {});
+  if (!patch) return undefined;
+  return serializeProviderAccountMetadata({ ...existing, ...patch });
 }
 
-export const UPDATE_METADATA_SQL = `metadata = CASE
-               WHEN ? = 1 THEN NULL
-               WHEN ? IS NULL THEN metadata
-               ELSE json_patch(COALESCE(metadata, '{}'), ?)
-             END`;
+/** A metadata write for one statement; `expectedRaw` guards against a concurrent change. */
+export interface MetadataWrite {
+  value: string | null;
+  expectedRaw?: string | null;
+}
 
 export interface CreateModelProviderAccount {
   id: string;
@@ -134,6 +142,25 @@ export class ModelProviderAccountStore {
       );
   }
 
+  /**
+   * Resolve a metadata update against the stored value, to pass as `metadataWrite`. The write is
+   * guarded on the value read here, so a concurrent metadata change fails the statement rather
+   * than being overwritten.
+   */
+  async planMetadataWrite(
+    id: string,
+    update: ProviderAccountMetadata | null | undefined
+  ): Promise<MetadataWrite | undefined> {
+    if (update === null) return { value: null };
+    if (!buildProviderAccountMetadata(update ?? {})) return undefined;
+    const row = await this.db
+      .prepare("SELECT metadata FROM model_provider_accounts WHERE id = ?")
+      .bind(id)
+      .first<{ metadata: string | null }>();
+    const value = mergeProviderAccountMetadata(parseProviderAccountMetadata(row?.metadata), update);
+    return value === undefined ? undefined : { value, expectedRaw: row?.metadata ?? null };
+  }
+
   async getById(id: string): Promise<ModelProviderAccount | null> {
     const row = await this.db
       .prepare("SELECT * FROM model_provider_accounts WHERE id = ? AND auth_kind = 'subscription'")
@@ -190,8 +217,8 @@ export class ModelProviderAccountStore {
       actorId: string;
       lastVerifiedAt: number;
       now: number;
-      /** Merged into the stored metadata; absent keeps it and null clears it. */
-      metadata?: ProviderAccountMetadata | null;
+      /** From {@link planMetadataWrite}; absent keeps the stored metadata. */
+      metadataWrite?: MetadataWrite;
       credentialVersion: number;
       encryptedPayload: string;
       exchangeGeneration?: number;
@@ -202,8 +229,9 @@ export class ModelProviderAccountStore {
         `UPDATE model_provider_accounts
          SET external_account_id = ?, status = ?, updated_by = ?, last_verified_at = ?,
              updated_at = ?, lifecycle_version = lifecycle_version + 1,
-             ${UPDATE_METADATA_SQL}
-         WHERE id = ? AND archived_at IS NULL AND auth_kind = 'subscription' AND EXISTS (
+             metadata = CASE WHEN ? = 1 THEN ? ELSE metadata END
+         WHERE id = ? AND archived_at IS NULL AND auth_kind = 'subscription'
+           AND (? = 0 OR metadata IS ?) AND EXISTS (
            SELECT 1 FROM model_provider_account_credentials
            WHERE provider_account_id = model_provider_accounts.id
              AND credential_version = ? AND encrypted_payload = ?
@@ -216,8 +244,11 @@ export class ModelProviderAccountStore {
         input.actorId,
         input.lastVerifiedAt,
         input.now,
-        ...metadataUpdateBindings(input.metadata),
+        input.metadataWrite ? 1 : 0,
+        input.metadataWrite?.value ?? null,
         id,
+        input.metadataWrite?.expectedRaw !== undefined ? 1 : 0,
+        input.metadataWrite?.expectedRaw ?? null,
         input.credentialVersion,
         input.encryptedPayload,
         input.exchangeGeneration ?? null,

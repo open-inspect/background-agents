@@ -10,8 +10,7 @@ import type { ModelProviderAccount, ModelProviderAccountStatus } from "./model-p
 import {
   ModelProviderAccountStore,
   serializeProviderAccountMetadata,
-  metadataUpdateBindings,
-  UPDATE_METADATA_SQL,
+  mergeProviderAccountMetadata,
 } from "./model-provider-accounts";
 import type { ProviderAccountMetadata } from "@open-inspect/shared/types/provider-accounts";
 import {
@@ -325,10 +324,15 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
 
   async reconnectCredentialAndAccount(input: AccountConnectionWriteInput): Promise<boolean> {
     const prepared = await this.credentials.prepareReplace(input);
+    const metadataWrite = await this.accounts.planMetadataWrite(
+      input.providerAccountId,
+      input.metadata
+    );
     const results = await this.db.batch([
       prepared.statement,
       this.accounts.bindUpdateConnection(input.providerAccountId, {
         ...input,
+        metadataWrite,
         credentialVersion: input.expectedCredentialVersion + 1,
         encryptedPayload: prepared.encryptedPayload,
       }),
@@ -340,10 +344,15 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
     input: CompleteVerificationCredentialAndAccountInput
   ): Promise<boolean> {
     const prepared = await this.credentials.prepareCompleteExchange(input);
+    const metadataWrite = await this.accounts.planMetadataWrite(
+      input.providerAccountId,
+      input.metadata
+    );
     const results = await this.db.batch([
       prepared.statement,
       this.accounts.bindUpdateConnection(input.providerAccountId, {
         ...input,
+        metadataWrite,
         credentialVersion: input.expectedCredentialVersion + 1,
         encryptedPayload: prepared.encryptedPayload,
       }),
@@ -465,6 +474,8 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
     const encryptedPayload = await this.encryptDeviceCredential(input, input.accountId);
     const nextCredentialVersion = currentCredential.credentialVersion + 1;
     const nextLifecycleVersion = snapshot.lifecycleVersion + 1;
+    // The statement is guarded on lifecycle_version, so merging into the snapshot cannot race.
+    const metadataValue = mergeProviderAccountMetadata(snapshot.account.metadata, input.metadata);
     const authorizationGuard = this.deviceAuthorizationGuard();
     const guardValues = this.deviceAuthorizationGuardValues(input.authorization, input.now);
     const results = await this.db.batch([
@@ -473,7 +484,7 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           `UPDATE model_provider_accounts
            SET status = 'active', external_account_id = ?, updated_by = ?, last_verified_at = ?,
                updated_at = ?, lifecycle_version = lifecycle_version + 1,
-               ${UPDATE_METADATA_SQL}
+               metadata = CASE WHEN ? = 1 THEN ? ELSE metadata END
            WHERE id = ? AND provider = ? AND external_account_id IS ?
              AND archived_at IS NULL AND status = ? AND lifecycle_version = ?
              AND EXISTS (${authorizationGuard})
@@ -485,7 +496,8 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           input.authorization.userId,
           input.now,
           input.now,
-          ...metadataUpdateBindings(input.metadata),
+          metadataValue === undefined ? 0 : 1,
+          metadataValue ?? null,
           input.accountId,
           input.authorization.provider,
           input.expectedExternalAccountId,
