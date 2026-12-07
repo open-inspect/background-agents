@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   checkXaiDeviceAuthorization,
   fetchXaiAccountId,
+  fetchXaiUserInfo,
   refreshXaiToken,
   startXaiDeviceAuthorization,
   XaiTokenRefreshError,
@@ -156,6 +157,24 @@ describe("xAI device authorization", () => {
         device_code: "device-secret",
       })
     );
+  });
+
+  it("returns non-secret profile metadata from the xAI userinfo response", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ sub: "xai-user", email: " ada@example.com ", name: "Ada", extra: "x" })
+      );
+
+    await expect(fetchXaiUserInfo("access-secret")).resolves.toEqual({
+      accountId: "xai-user",
+      metadata: { email: "ada@example.com", displayName: "Ada" },
+    });
+  });
+
+  it("omits metadata when xAI userinfo has only a subject", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(Response.json({ sub: "xai-user" }));
+    await expect(fetchXaiUserInfo("access-secret")).resolves.toEqual({ accountId: "xai-user" });
   });
 
   it("fetches the stable OIDC subject from xAI", async () => {

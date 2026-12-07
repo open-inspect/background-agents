@@ -1,5 +1,7 @@
 import {
   modelProviderAccountStatusSchema,
+  parseProviderAccountMetadata,
+  type ProviderAccountMetadata,
   type ModelProviderAccount as SharedModelProviderAccount,
   type ModelProviderAccountStatus,
 } from "@open-inspect/shared/types/provider-accounts";
@@ -26,6 +28,16 @@ interface AccountRow {
   updated_at: number;
   archived_at: number | null;
   lifecycle_version: number;
+  metadata?: string | null;
+  /** Present only on queries that join `users`. */
+  created_by_name?: string | null;
+}
+
+/** Serialize metadata for the JSON column; null when there is none to write. */
+export function serializeProviderAccountMetadata(
+  metadata: ProviderAccountMetadata | null | undefined
+): string | null {
+  return metadata && Object.keys(metadata).length > 0 ? JSON.stringify(metadata) : null;
 }
 
 export interface CreateModelProviderAccount {
@@ -36,6 +48,7 @@ export interface CreateModelProviderAccount {
   status?: ModelProviderAccountStatus;
   actorId?: string | null;
   lastVerifiedAt?: number | null;
+  metadata?: ProviderAccountMetadata | null;
   now?: number;
 }
 
@@ -46,6 +59,7 @@ export interface ModelProviderAccountLifecycleSnapshot {
 
 function toAccount(row: AccountRow): ModelProviderAccount {
   assertModelProviderId(row.provider);
+  const metadata = parseProviderAccountMetadata(row.metadata);
   return {
     id: row.id,
     provider: row.provider,
@@ -59,6 +73,8 @@ function toAccount(row: AccountRow): ModelProviderAccount {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     archivedAt: row.archived_at,
+    ...(row.created_by_name ? { createdByName: row.created_by_name } : {}),
+    ...(metadata ? { metadata } : {}),
   };
 }
 
@@ -81,8 +97,8 @@ export class ModelProviderAccountStore {
         `INSERT INTO model_provider_accounts (
            id, provider, display_name, external_account_id,
            status, created_by, updated_by, last_verified_at,
-           created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           created_at, updated_at, metadata
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         input.id,
@@ -94,7 +110,8 @@ export class ModelProviderAccountStore {
         input.actorId ?? null,
         input.lastVerifiedAt ?? null,
         now,
-        now
+        now,
+        serializeProviderAccountMetadata(input.metadata)
       );
   }
 
@@ -154,6 +171,8 @@ export class ModelProviderAccountStore {
       actorId: string;
       lastVerifiedAt: number;
       now: number;
+      /** Replaces the stored metadata when present; absent keeps what the account has. */
+      metadata?: ProviderAccountMetadata | null;
       credentialVersion: number;
       encryptedPayload: string;
       exchangeGeneration?: number;
@@ -163,7 +182,8 @@ export class ModelProviderAccountStore {
       .prepare(
         `UPDATE model_provider_accounts
          SET external_account_id = ?, status = ?, updated_by = ?, last_verified_at = ?,
-             updated_at = ?, lifecycle_version = lifecycle_version + 1
+             updated_at = ?, lifecycle_version = lifecycle_version + 1,
+             metadata = COALESCE(?, metadata)
          WHERE id = ? AND archived_at IS NULL AND auth_kind = 'subscription' AND EXISTS (
            SELECT 1 FROM model_provider_account_credentials
            WHERE provider_account_id = model_provider_accounts.id
@@ -177,6 +197,7 @@ export class ModelProviderAccountStore {
         input.actorId,
         input.lastVerifiedAt,
         input.now,
+        serializeProviderAccountMetadata(input.metadata),
         id,
         input.credentialVersion,
         input.encryptedPayload,
@@ -187,16 +208,21 @@ export class ModelProviderAccountStore {
 
   async list(provider?: ModelProviderId, includeArchived = false): Promise<ModelProviderAccount[]> {
     if (provider) assertModelProviderId(provider);
-    const clauses = [
-      provider ? "provider = ?" : null,
-      includeArchived ? null : "archived_at IS NULL",
-      "auth_kind = 'subscription'",
+    // Qualified with `accounts.` because `users` shares column names such as email.
+    const qualified = [
+      provider ? "accounts.provider = ?" : null,
+      includeArchived ? null : "accounts.archived_at IS NULL",
+      "accounts.auth_kind = 'subscription'",
     ]
       .filter(Boolean)
       .join(" AND ");
     const statement = this.db.prepare(
-      `SELECT * FROM model_provider_accounts${clauses ? ` WHERE ${clauses}` : ""}
-       ORDER BY provider, display_name, id`
+      `SELECT accounts.*,
+              COALESCE(NULLIF(TRIM(users.display_name), ''), users.email) AS created_by_name
+       FROM model_provider_accounts AS accounts
+       LEFT JOIN users ON users.id = accounts.created_by
+       WHERE ${qualified}
+       ORDER BY accounts.provider, accounts.display_name, accounts.id`
     );
     const result = await (provider ? statement.bind(provider) : statement).all<AccountRow>();
     return result.results.map(toAccount);

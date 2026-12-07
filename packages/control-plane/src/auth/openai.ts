@@ -4,6 +4,10 @@
 
 import { z } from "zod";
 import {
+  buildProviderAccountMetadata,
+  type ProviderAccountMetadata,
+} from "@open-inspect/shared/types/provider-accounts";
+import {
   fetchProvider,
   parseProviderResponse,
   readBoundedProviderBody,
@@ -49,9 +53,26 @@ const openAIAccountIdSchema = z.string().trim().min(1);
 const openAIIdentityClaimsSchema = z.object({
   chatgpt_account_id: openAIAccountIdSchema.optional(),
   "https://api.openai.com/auth": z
-    .object({ chatgpt_account_id: openAIAccountIdSchema.optional() })
+    .object({
+      chatgpt_account_id: openAIAccountIdSchema.optional(),
+      chatgpt_plan_type: z.string().optional(),
+    })
     .optional(),
-  organizations: z.array(z.object({ id: openAIAccountIdSchema })).optional(),
+  organizations: z
+    .array(
+      z.object({
+        id: openAIAccountIdSchema,
+        title: z.string().optional(),
+        is_default: z.boolean().optional(),
+      })
+    )
+    .optional(),
+});
+
+/** Claims that carry display facts only; parsed loosely so an odd shape never blocks sign-in. */
+const openAIProfileClaimsSchema = z.object({
+  email: z.string().optional(),
+  "https://api.openai.com/profile": z.object({ email: z.string().optional() }).optional(),
 });
 
 export type OpenAITokenResponse = z.infer<typeof openAITokenResponseSchema>;
@@ -251,4 +272,40 @@ export function extractOpenAIAccountId(tokens: OpenAITokenResponse): string | un
     }
   }
   return undefined;
+}
+
+function decodeJwtPayload(token: string | undefined): unknown {
+  if (!token) return undefined;
+  try {
+    const parts = token.split(".");
+    if (parts.length < 2) return undefined;
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "=")));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Non-secret profile facts from the token claims: email, ChatGPT plan, and the default
+ * organization's title. Every field is optional; the plan claim is undocumented and may be absent.
+ */
+export function extractOpenAIAccountProfile(
+  tokens: OpenAITokenResponse
+): ProviderAccountMetadata | undefined {
+  const values: Parameters<typeof buildProviderAccountMetadata>[0] = {};
+  for (const token of [tokens.id_token, tokens.access_token]) {
+    const payload = decodeJwtPayload(token);
+    const identity = openAIIdentityClaimsSchema.safeParse(payload);
+    const profile = openAIProfileClaimsSchema.safeParse(payload);
+    if (profile.success) {
+      values.email ??= profile.data.email ?? profile.data["https://api.openai.com/profile"]?.email;
+    }
+    if (identity.success) {
+      values.plan ??= identity.data["https://api.openai.com/auth"]?.chatgpt_plan_type;
+      const orgs = identity.data.organizations ?? [];
+      values.organizationName ??= (orgs.find((org) => org.is_default) ?? orgs[0])?.title;
+    }
+  }
+  return buildProviderAccountMetadata(values);
 }

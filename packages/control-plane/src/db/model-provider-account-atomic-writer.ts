@@ -7,7 +7,11 @@ import { encryptProviderAccountPayload } from "../auth/provider-account-crypto";
 import type { ProcessingProviderAuthorization } from "./provider-account-authorizations";
 import { ProviderAccountAuthorizationStore } from "./provider-account-authorizations";
 import type { ModelProviderAccount, ModelProviderAccountStatus } from "./model-provider-accounts";
-import { ModelProviderAccountStore } from "./model-provider-accounts";
+import {
+  ModelProviderAccountStore,
+  serializeProviderAccountMetadata,
+} from "./model-provider-accounts";
+import type { ProviderAccountMetadata } from "@open-inspect/shared/types/provider-accounts";
 import {
   ProviderCredentialStore,
   type ProviderCredentialExchangeAccountStatus,
@@ -27,6 +31,8 @@ interface CredentialWriteInput {
 export interface AccountConnectionWriteInput extends CredentialWriteInput {
   expectedCredentialVersion: number;
   externalAccountId: string | null;
+  /** Replaces the account's stored metadata when present; absent keeps it. */
+  metadata?: ProviderAccountMetadata | null;
   status: ModelProviderAccountStatus;
   actorId: string;
   lastVerifiedAt: number;
@@ -51,6 +57,7 @@ export interface CreateAccountWithCredentialInput {
   provider: ModelProviderId;
   displayName: string;
   externalAccountId: string | null;
+  metadata?: ProviderAccountMetadata | null;
   actorId: string;
   now: number;
   credential: Pick<
@@ -63,6 +70,7 @@ interface DeviceAuthorizationCredentialInput {
   authorization: ProcessingProviderAuthorization;
   /** Null for providers whose credential carries no account identity. */
   externalAccountId: string | null;
+  metadata?: ProviderAccountMetadata | null;
   credential: unknown;
   credentialSchemaVersion: number;
   accessTokenExpiresAt: number | null;
@@ -352,8 +360,8 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
         .prepare(
           `INSERT INTO model_provider_accounts
             (id, provider, display_name, external_account_id, status, created_by, updated_by,
-             last_verified_at, created_at, updated_at)
-           SELECT ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?
+             last_verified_at, created_at, updated_at, metadata)
+           SELECT ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?
            WHERE EXISTS (${authorizationGuard})
              AND NOT EXISTS (SELECT 1 FROM model_provider_accounts
                WHERE provider = ? AND external_account_id = ? AND archived_at IS NULL)`
@@ -368,6 +376,7 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           input.now,
           input.now,
           input.now,
+          serializeProviderAccountMetadata(input.metadata),
           ...guardValues,
           input.authorization.provider,
           input.externalAccountId
@@ -461,7 +470,8 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
         .prepare(
           `UPDATE model_provider_accounts
            SET status = 'active', external_account_id = ?, updated_by = ?, last_verified_at = ?,
-               updated_at = ?, lifecycle_version = lifecycle_version + 1
+               updated_at = ?, lifecycle_version = lifecycle_version + 1,
+               metadata = COALESCE(?, metadata)
            WHERE id = ? AND provider = ? AND external_account_id IS ?
              AND archived_at IS NULL AND status = ? AND lifecycle_version = ?
              AND EXISTS (${authorizationGuard})
@@ -473,6 +483,7 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           input.authorization.userId,
           input.now,
           input.now,
+          serializeProviderAccountMetadata(input.metadata),
           input.accountId,
           input.authorization.provider,
           input.expectedExternalAccountId,

@@ -3,6 +3,7 @@ import {
   checkOpenAIDeviceAuthorization,
   exchangeOpenAIAuthorizationCode,
   extractOpenAIAccountId,
+  extractOpenAIAccountProfile,
   openAIAccessTokenLifetimeMs,
   OpenAIOAuthError,
   OpenAITokenRefreshError,
@@ -412,5 +413,55 @@ describe("openai", () => {
 
       expect(extractOpenAIAccountId(tokens)).toBeUndefined();
     });
+  });
+});
+
+describe("extractOpenAIAccountProfile", () => {
+  const makeJwt = (payload: Record<string, unknown>) =>
+    `${btoa(JSON.stringify({ alg: "RS256" }))}.${btoa(JSON.stringify(payload))}.sig`;
+
+  it("reads email, plan, and the default organization title from the id_token", () => {
+    const tokens: OpenAITokenResponse = {
+      id_token: makeJwt({
+        email: "  ada@example.com ",
+        "https://api.openai.com/auth": { chatgpt_plan_type: "plus" },
+        organizations: [
+          { id: "org-1", title: "Other" },
+          { id: "org-2", title: "Analytical", is_default: true },
+        ],
+      }),
+      access_token: makeJwt({}),
+      refresh_token: "rt",
+    };
+
+    expect(extractOpenAIAccountProfile(tokens)).toEqual({
+      email: "ada@example.com",
+      plan: "plus",
+      organizationName: "Analytical",
+    });
+  });
+
+  it("falls back to the profile claim and the access_token, and caps long values", () => {
+    const tokens: OpenAITokenResponse = {
+      id_token: makeJwt({ "https://api.openai.com/profile": { email: "p@example.com" } }),
+      access_token: makeJwt({
+        "https://api.openai.com/auth": { chatgpt_plan_type: "x".repeat(500) },
+      }),
+      refresh_token: "rt",
+    };
+
+    const profile = extractOpenAIAccountProfile(tokens);
+    expect(profile?.email).toBe("p@example.com");
+    expect(profile?.plan).toHaveLength(200);
+  });
+
+  it("returns undefined when no claim is present or the tokens are malformed", () => {
+    expect(
+      extractOpenAIAccountProfile({
+        id_token: "not-a-jwt",
+        access_token: makeJwt({ sub: "u" }),
+        refresh_token: "rt",
+      })
+    ).toBeUndefined();
   });
 });

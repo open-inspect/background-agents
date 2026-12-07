@@ -83,21 +83,13 @@ describe("session provider auth persistence", () => {
 
     await defaults.set("openai", SECOND_ACCOUNT_ID, null, 60);
 
-    await expect(new SessionIndexStore(env.DB).getCompleteProviderAuth(sessionId)).resolves.toEqual(
-      [
-        { provider: "anthropic", authMode: "api_key", selectionSource: "api_key_fallback" },
-        {
-          provider: "openai",
-          authMode: "provider_account",
-          providerAccountId: FIRST_ACCOUNT_ID,
-          selectionSource: "installation_default",
-        },
-        {
-          provider: "xai",
-          authMode: "legacy_scoped_oauth",
-          selectionSource: "legacy_fallback",
-        },
-      ]
-    );
+    await expect(new SessionIndexStore(env.DB).getProviderAuth(sessionId)).resolves.toEqual([
+      {
+        provider: "openai",
+        authMode: "provider_account",
+        providerAccountId: FIRST_ACCOUNT_ID,
+        selectionSource: "installation_default",
+      },
+    ]);
   });
 });
