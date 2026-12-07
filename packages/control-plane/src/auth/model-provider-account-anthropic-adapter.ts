@@ -1,7 +1,6 @@
 import { z } from "zod";
 import {
   buildProviderAccountMetadata,
-  type ProviderAccountMetadata,
   connectAnthropicModelProviderAccountRequestSchema,
   reconnectAnthropicModelProviderAccountRequestSchema,
   type ConnectModelProviderAccountRequest,
@@ -146,18 +145,15 @@ export class AnthropicProviderAuthorizationCode implements ProviderAuthorization
       // refused; a pasted setup token stays identity-less.
       externalAccountId: exchanged.account?.uuid,
       accessTokenExpiresAt: exchanged.expiresAt,
-      ...metadataField(
+      // Null (not absent) so a reconnect never keeps a previous account's email or
+      // organization when this exchange reports none.
+      metadata:
         buildProviderAccountMetadata({
           email: exchanged.account?.email,
           organizationName: exchanged.organization?.name,
-        })
-      ),
+        }) ?? null,
     };
   }
-}
-
-function metadataField(metadata: ProviderAccountMetadata | undefined) {
-  return metadata ? { metadata } : {};
 }
 
 export class AnthropicModelProviderAccountAdapter implements ModelProviderAccountAdapter<

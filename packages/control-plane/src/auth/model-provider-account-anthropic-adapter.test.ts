@@ -203,7 +203,8 @@ describe("AnthropicProviderAuthorizationCode", () => {
     const capability = new AnthropicProviderAuthorizationCode(undefined, exchange);
     const result = await capability.complete({ codeVerifier: "v", state: "s" }, "code#s");
     expect(result.externalAccountId).toBeUndefined();
-    expect(result).not.toHaveProperty("metadata");
+    // Null so a reconnect clears the previous account's email and organization.
+    expect(result.metadata).toBeNull();
     expect(result.credential).toEqual({
       kind: "setup_token",
       token: "sk-ant-oat01-new",

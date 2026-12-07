@@ -40,6 +40,25 @@ export function serializeProviderAccountMetadata(
   return metadata && Object.keys(metadata).length > 0 ? JSON.stringify(metadata) : null;
 }
 
+/**
+ * Bind values for updating metadata on an existing account, used with
+ * {@link UPDATE_METADATA_SQL}: absent (or empty) keeps what is stored, an object is merged
+ * into it key by key, and `null` clears it.
+ */
+export function metadataUpdateBindings(
+  metadata: ProviderAccountMetadata | null | undefined
+): [number, string | null, string | null] {
+  if (metadata === null) return [1, null, null];
+  const patch = serializeProviderAccountMetadata(metadata);
+  return [0, patch, patch];
+}
+
+export const UPDATE_METADATA_SQL = `metadata = CASE
+               WHEN ? = 1 THEN NULL
+               WHEN ? IS NULL THEN metadata
+               ELSE json_patch(COALESCE(metadata, '{}'), ?)
+             END`;
+
 export interface CreateModelProviderAccount {
   id: string;
   provider: ModelProviderId;
@@ -171,7 +190,7 @@ export class ModelProviderAccountStore {
       actorId: string;
       lastVerifiedAt: number;
       now: number;
-      /** Replaces the stored metadata when present; absent keeps what the account has. */
+      /** Merged into the stored metadata; absent keeps it and null clears it. */
       metadata?: ProviderAccountMetadata | null;
       credentialVersion: number;
       encryptedPayload: string;
@@ -183,7 +202,7 @@ export class ModelProviderAccountStore {
         `UPDATE model_provider_accounts
          SET external_account_id = ?, status = ?, updated_by = ?, last_verified_at = ?,
              updated_at = ?, lifecycle_version = lifecycle_version + 1,
-             metadata = COALESCE(?, metadata)
+             ${UPDATE_METADATA_SQL}
          WHERE id = ? AND archived_at IS NULL AND auth_kind = 'subscription' AND EXISTS (
            SELECT 1 FROM model_provider_account_credentials
            WHERE provider_account_id = model_provider_accounts.id
@@ -197,7 +216,7 @@ export class ModelProviderAccountStore {
         input.actorId,
         input.lastVerifiedAt,
         input.now,
-        serializeProviderAccountMetadata(input.metadata),
+        ...metadataUpdateBindings(input.metadata),
         id,
         input.credentialVersion,
         input.encryptedPayload,

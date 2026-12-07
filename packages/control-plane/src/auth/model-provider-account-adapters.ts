@@ -9,8 +9,8 @@ export interface ProviderConnectionResult<TCredential> {
   credential: TCredential;
   externalAccountId?: string;
   accessTokenExpiresAt?: number;
-  /** Non-secret facts about the provider account; never tokens. */
-  metadata?: ProviderAccountMetadata;
+  /** Non-secret facts about the provider account; never tokens. Null clears what is stored. */
+  metadata?: ProviderAccountMetadata | null;
 }
 
 interface ProviderDeviceAuthorizationStart<TProviderState> {
@@ -97,7 +97,7 @@ export interface ProviderRefreshResult<TCredential> {
   accessToken: string;
   accessTokenExpiresAt: number;
   externalAccountId?: string;
-  metadata?: ProviderAccountMetadata;
+  metadata?: ProviderAccountMetadata | null;
 }
 
 interface CachedProviderAccess {

@@ -10,6 +10,8 @@ import type { ModelProviderAccount, ModelProviderAccountStatus } from "./model-p
 import {
   ModelProviderAccountStore,
   serializeProviderAccountMetadata,
+  metadataUpdateBindings,
+  UPDATE_METADATA_SQL,
 } from "./model-provider-accounts";
 import type { ProviderAccountMetadata } from "@open-inspect/shared/types/provider-accounts";
 import {
@@ -31,7 +33,7 @@ interface CredentialWriteInput {
 export interface AccountConnectionWriteInput extends CredentialWriteInput {
   expectedCredentialVersion: number;
   externalAccountId: string | null;
-  /** Replaces the account's stored metadata when present; absent keeps it. */
+  /** Merged into the stored metadata; absent keeps it and null clears it. */
   metadata?: ProviderAccountMetadata | null;
   status: ModelProviderAccountStatus;
   actorId: string;
@@ -471,7 +473,7 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           `UPDATE model_provider_accounts
            SET status = 'active', external_account_id = ?, updated_by = ?, last_verified_at = ?,
                updated_at = ?, lifecycle_version = lifecycle_version + 1,
-               metadata = COALESCE(?, metadata)
+               ${UPDATE_METADATA_SQL}
            WHERE id = ? AND provider = ? AND external_account_id IS ?
              AND archived_at IS NULL AND status = ? AND lifecycle_version = ?
              AND EXISTS (${authorizationGuard})
@@ -483,7 +485,7 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           input.authorization.userId,
           input.now,
           input.now,
-          serializeProviderAccountMetadata(input.metadata),
+          ...metadataUpdateBindings(input.metadata),
           input.accountId,
           input.authorization.provider,
           input.expectedExternalAccountId,

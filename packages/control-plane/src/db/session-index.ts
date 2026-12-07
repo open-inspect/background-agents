@@ -542,7 +542,7 @@ export class SessionIndexStore {
         `SELECT provider, auth_mode, provider_account_id, api_key_account_id, selection_source,
                 inherited_from_session_id
          FROM session_model_provider_auth
-         WHERE session_id = ? ORDER BY provider`
+         WHERE session_id = ? AND auth_mode <> 'legacy_scoped_oauth' ORDER BY provider`
       )
       .bind(sessionId)
       .all<SessionModelProviderAuthRow>();
@@ -558,7 +558,7 @@ export class SessionIndexStore {
         `SELECT provider, auth_mode, provider_account_id, api_key_account_id, selection_source,
                 inherited_from_session_id
          FROM session_model_provider_auth
-         WHERE session_id = ? AND provider = ?`
+         WHERE session_id = ? AND provider = ? AND auth_mode <> 'legacy_scoped_oauth'`
       )
       .bind(sessionId, provider)
       .first<SessionModelProviderAuthRow>();

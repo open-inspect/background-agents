@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   checkXaiDeviceAuthorization,
-  fetchXaiAccountId,
   fetchXaiUserInfo,
   refreshXaiToken,
   startXaiDeviceAuthorization,
@@ -180,7 +179,7 @@ describe("xAI device authorization", () => {
   it("fetches the stable OIDC subject from xAI", async () => {
     globalThis.fetch = vi.fn().mockResolvedValue(Response.json({ sub: "xai-user" }));
 
-    await expect(fetchXaiAccountId("access-secret")).resolves.toBe("xai-user");
+    await expect(fetchXaiUserInfo("access-secret")).resolves.toEqual({ accountId: "xai-user" });
     const [url, init] = vi.mocked(globalThis.fetch).mock.calls[0];
     expect(url).toBe("https://auth.x.ai/oauth2/userinfo");
     expect(init?.headers).toEqual({

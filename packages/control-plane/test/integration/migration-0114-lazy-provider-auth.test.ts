@@ -102,6 +102,14 @@ describe("migration 0114: lazy provider auth", () => {
     );
     await seedAuth("explicit", "openai", "provider_account", "explicit", "acct-1");
     await seedAuth("explicit", "xai", "api_key", "explicit", null, "key-xai");
+    // Rows that only froze the default key at creation are removed; inherited pins stay.
+    await seedSession("frozen");
+    await env.DB.exec("DELETE FROM session_model_provider_auth WHERE session_id = 'frozen'");
+    await seedAuth("frozen", "openai", "api_key", "installation_default", null, "key-default");
+    await seedAuth("frozen", "xai", "api_key", "unattended_policy", null, "key-default");
+    await env.DB.prepare(
+      "UPDATE session_model_provider_auth SET inherited_from_session_id = 'explicit' WHERE session_id = 'frozen' AND provider = 'xai'"
+    ).run();
 
     await applyMigration();
 
@@ -118,6 +126,13 @@ describe("migration 0114: lazy provider auth", () => {
         provider: "xai",
         mode: "api_key",
         keyId: "key-xai",
+        accountId: null,
+      },
+      {
+        sessionId: "frozen",
+        provider: "xai",
+        mode: "api_key",
+        keyId: "key-default",
         accountId: null,
       },
     ]);

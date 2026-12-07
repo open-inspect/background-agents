@@ -169,10 +169,6 @@ export async function fetchXaiUserInfo(
   return { accountId: result.sub, ...(metadata ? { metadata } : {}) };
 }
 
-export async function fetchXaiAccountId(accessToken: string): Promise<string> {
-  return (await fetchXaiUserInfo(accessToken)).accountId;
-}
-
 function classifyRefreshError(status: number, body: string): XaiTokenRefreshErrorReason {
   try {
     const parsed: unknown = JSON.parse(body);

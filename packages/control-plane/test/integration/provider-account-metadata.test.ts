@@ -106,6 +106,58 @@ describe("provider account metadata", () => {
     });
   });
 
+  it("merges partial claims into stored metadata and clears it on null", async () => {
+    await seedUser("user-1", "Ada Lovelace", null);
+    const key = generateEncryptionKey();
+    const accounts = new ModelProviderAccountStore(env.DB);
+    const credentials = new ProviderCredentialStore(env.DB, key);
+    const writer = new D1ModelProviderAccountAtomicWriter(env.DB, key);
+    await accounts.create({
+      id: "merge",
+      provider: "openai",
+      displayName: "Merge",
+      externalAccountId: "acct-m",
+      metadata: { email: "a@example.com", organizationName: "Org" },
+      now,
+    });
+    await credentials.create({
+      providerAccountId: "merge",
+      provider: "openai",
+      credentialSchemaVersion: 1,
+      payload: { refreshToken: "secret-1" },
+      now,
+    });
+    const base = {
+      providerAccountId: "merge",
+      provider: "openai" as const,
+      credentialSchemaVersion: 1,
+      externalAccountId: "acct-m",
+      status: "active" as const,
+      actorId: "user-1",
+      lastVerifiedAt: now + 1,
+      now: now + 1,
+    };
+
+    await writer.reconnectCredentialAndAccount({
+      ...base,
+      expectedCredentialVersion: 1,
+      payload: { refreshToken: "secret-2" },
+      metadata: { plan: "pro" },
+    });
+    await expect(accounts.getById("merge")).resolves.toMatchObject({
+      metadata: { email: "a@example.com", organizationName: "Org", plan: "pro" },
+    });
+
+    await writer.reconnectCredentialAndAccount({
+      ...base,
+      expectedCredentialVersion: 2,
+      payload: { refreshToken: "secret-3" },
+      metadata: null,
+    });
+    const cleared = await accounts.getById("merge");
+    expect(cleared).not.toHaveProperty("metadata");
+  });
+
   it("ignores malformed stored metadata instead of failing the list", async () => {
     const accounts = new ModelProviderAccountStore(env.DB);
     await accounts.create({ id: "bad", provider: "openai", displayName: "Bad", now });

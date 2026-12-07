@@ -132,12 +132,9 @@ export function getProviderAuthenticationError(
 
   const config = PROVIDER_ENV[provider];
   const mode = providerAuthModes[provider];
-  const available =
-    mode === "provider_account"
-      ? Boolean(sandboxEnv[config.marker])
-      : mode === "api_key"
-        ? Boolean(sandboxEnv[config.apiKey])
-        : Boolean(sandboxEnv[config.apiKey] || sandboxEnv[config.marker]);
+  const available = Boolean(
+    sandboxEnv[mode === "provider_account" ? config.marker : config.apiKey]
+  );
   return available ? null : { provider, message: PROVIDER_AUTH_ERROR[provider] };
 }
 
