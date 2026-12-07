@@ -1,5 +1,5 @@
 import { TEST_MODELS } from "@open-inspect/shared/models";
-import { createExecutionContext, env } from "cloudflare:test";
+import { createExecutionContext, env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyAdmissionRules, type AdmissionRules } from "@open-inspect/shared/admission-settings";
 import { AdmissionPolicyStore } from "../../src/db/admission-policy-store";
@@ -10,8 +10,11 @@ import { TeamStore } from "../../src/db/teams";
 import { UserStore } from "../../src/db/user-store";
 import { GitHubSourceControlProvider } from "../../src/source-control/providers/github-provider";
 import type { WorkerBindings } from "../../src/cloudflare/platform";
+import { seedSearchFacts } from "../conformance/memory-search-fixtures";
 import { cleanD1Tables } from "./cleanup";
-import { routeRequest, serviceRequestHeaders } from "./helpers";
+import { routeRequest, seedSandboxAuthHash, serviceRequestHeaders } from "./helpers";
+import { seedPrompt } from "./memory-test-helpers";
+import { seedEnvironment, seedTeam } from "./ownership-test-helpers";
 
 async function actorRequest(
   provider: "slack" | "linear" | "github",
@@ -398,6 +401,82 @@ describe("GitHub actor admission", () => {
     expect(await new UserStore(env.DB).getIdentity("github", "158243242")).toBeNull();
     const enrollment = await actorRequest("github", {}, {}, "/actors/me", "158243242");
     expect(await enrollment.json()).toMatchObject({ code: "actor_admission_denied" });
+  });
+
+  it.each([false, true])("boots reviews with no memory access (child=%s)", async (spawn) => {
+    await new IntegrationSettingsStore(env.DB).setGlobal("github", {
+      defaults: { additionalTriggerUsers: ["devin[bot]"] },
+    });
+    const repoId = 12345;
+    vi.spyOn(GitHubSourceControlProvider.prototype, "checkRepositoryAccess").mockResolvedValue({
+      repoId,
+      repoOwner: review.repoOwner,
+      repoName: review.repoName,
+      defaultBranch: "main",
+    });
+    await seedTeam("memory-team", []);
+    await seedEnvironment("team-env", "memory-team");
+    await seedSearchFacts(env.DB, "memory-owner", [
+      { id: "personal-fact" },
+      { id: "team-env-fact", partition: { type: "environment", environmentId: "team-env" } },
+      { id: "review-repo-fact", partition: { type: "repository", repoId } },
+      { id: "other-repo-fact", partition: { type: "repository", repoId: repoId + 1 } },
+    ]);
+    const response = await actorRequest("github", review, {}, reviewPath, "158243242");
+    expect(response.status, await response.clone().text()).toBe(201);
+    let { sessionId } = await response.json<{ sessionId: string }>();
+    const stub = env.SESSION.get(env.SESSION.idFromName(sessionId));
+    await seedSandboxAuthHash(stub, { authToken: "review-token", sandboxId: "review-sandbox" });
+    if (spawn) {
+      const parentSessionId = sessionId;
+      await seedPrompt(stub, null);
+      const child = await SELF.fetch(`https://test.local/sessions/${parentSessionId}/children`, {
+        method: "POST",
+        headers: { Authorization: "Bearer review-token", "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Child review", prompt: "Check the tests" }),
+      });
+      expect(child.status, await child.clone().text()).toBe(201);
+      ({ sessionId } = await child.json<{ sessionId: string }>());
+      expect(await new SessionIndexStore(env.DB).get(sessionId)).toMatchObject({
+        parentSessionId,
+        spawnSource: "agent",
+        userId: null,
+        ownerTeamId: null,
+      });
+      await seedSandboxAuthHash(env.SESSION.get(env.SESSION.idFromName(sessionId)), {
+        authToken: "review-token",
+        sandboxId: "review-child-sandbox",
+      });
+    }
+    const sandbox = (path = "", body?: object) =>
+      SELF.fetch(`https://test.local/sessions/${sessionId}/sandbox-memory${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { Authorization: "Bearer review-token", "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+
+    const boot = await sandbox();
+    expect(boot.status).toBe(200);
+    await expect(boot.json()).resolves.toMatchObject({
+      schemaVersion: 1,
+      manifestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      rendered: "",
+    });
+
+    for (const id of ["personal-fact", "team-env-fact", "review-repo-fact", "other-repo-fact"]) {
+      expect((await sandbox(`/${id}`)).status).toBe(404);
+    }
+    const fact = {
+      memoryType: "fact",
+      title: "Review memory",
+      description: "Attempted sandbox memory",
+      content: "Do not save",
+    };
+    for (const scopeType of ["personal", "environment", "repository"]) {
+      expect((await sandbox("", { ...fact, scopeType })).status).toBe(403);
+      expect((await sandbox("/search", { query: "knowledge", scopeType })).status).toBe(403);
+    }
+    expect((await sandbox("/search", { query: "knowledge" })).status).toBe(403);
   });
 
   it.each([

@@ -17,6 +17,8 @@ import type {
 import { bulkInsertStatements } from "./bulk-insert";
 import type { SqlDatabase, SqlStatement } from "./sql-database";
 
+const MAX_BOT_REVIEW_ANCESTOR_HOPS = 8;
+
 interface ManifestRow {
   selection_version: number;
   manifest_sha256: string;
@@ -265,6 +267,22 @@ export class SessionMemorySelectionStore {
         .prepare(
           `SELECT s.user_id, s.owner_team_id, s.harness, s.repo_owner, s.repo_name, s.environment_id,
              s.parent_session_id,
+             CASE
+               WHEN s.user_id IS NOT NULL OR s.owner_team_id IS NOT NULL THEN 0
+               WHEN s.spawn_source IS 'github-bot' AND s.github_review = 1 THEN 1
+               WHEN s.spawn_source IS 'agent' AND s.parent_session_id IS NOT NULL THEN EXISTS (
+                 WITH RECURSIVE ancestors(parent_session_id, spawn_source, github_review, depth) AS (
+                   SELECT s.parent_session_id, s.spawn_source, s.github_review, 0
+                   UNION ALL
+                   SELECT parent.parent_session_id, parent.spawn_source, parent.github_review, child.depth + 1
+                   FROM ancestors child JOIN sessions parent ON parent.id = child.parent_session_id
+                   WHERE child.spawn_source IS 'agent' AND child.depth < ${MAX_BOT_REVIEW_ANCESTOR_HOPS}
+                     AND parent.user_id IS NULL AND parent.owner_team_id IS NULL
+                 )
+                 SELECT 1 FROM ancestors WHERE spawn_source IS 'github-bot' AND github_review = 1
+               )
+               ELSE 0
+             END AS github_bot_review,
              CASE WHEN COALESCE(p.include_personal_memories, 1) = 1 AND owner.suspended_at IS NULL
                THEN m.personal_owner_user_id END AS personal_owner_user_id,
              m.personal_auto_save_eligible
@@ -283,6 +301,7 @@ export class SessionMemorySelectionStore {
     const session = sessions.results[0] as
       | {
           user_id: string | null;
+          github_bot_review: number;
           owner_team_id: string | null;
           harness: HarnessId | null;
           repo_owner: string | null;
@@ -301,6 +320,7 @@ export class SessionMemorySelectionStore {
     }[];
     return {
       id: sessionId,
+      isGitHubBotReview: session.github_bot_review === 1,
       principal: { userId: session.user_id, ownerTeamId: session.owner_team_id },
       sources: {
         personalOwnerUserId: session.personal_owner_user_id,
