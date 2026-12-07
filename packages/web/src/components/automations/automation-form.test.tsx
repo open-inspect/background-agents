@@ -1452,9 +1452,10 @@ describe("repository selection", () => {
     ]);
   });
 
-  it("requires at least one repository, hides No repository, and supports multi-repo selection for GitHub event automations", () => {
+  it("requires at least one repository, hides No repository, and supports multi-repo selection for GitHub event automations", async () => {
+    const user = userEvent.setup();
     const onSubmit = vi.fn();
-    const { container } = render(
+    render(
       <AutomationForm
         mode="create"
         submitting={false}
@@ -1499,15 +1500,15 @@ describe("repository selection", () => {
       )
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText("open-inspect/background-agents"));
-    fireEvent.click(screen.getByLabelText("open-inspect/control-plane"));
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(screen.getByLabelText("open-inspect/background-agents"));
+    await user.click(screen.getByLabelText("open-inspect/control-plane"));
+    await user.click(screen.getByRole("button", { name: "Done" }));
 
     expect(screen.getByRole("button", { name: "Repository Configuration" })).toHaveTextContent(
       `2 repositories2/${MAX_AUTOMATION_REPOSITORIES}`
     );
 
-    fireEvent.submit(container.querySelector("form")!);
+    await user.click(screen.getByRole("button", { name: "Create Automation" }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit.mock.calls[0][0]).toMatchObject({
       triggerType: "github_event",
@@ -1519,9 +1520,10 @@ describe("repository selection", () => {
     });
   });
 
-  it("opens existing multi-repo GitHub event automations in multi-select mode and keeps stored branches", () => {
+  it("opens existing multi-repo GitHub event automations in multi-select mode and keeps stored branches", async () => {
+    const user = userEvent.setup();
     const onSubmit = vi.fn();
-    const { container } = render(
+    render(
       <AutomationForm
         mode="edit"
         submitting={false}
@@ -1550,7 +1552,7 @@ describe("repository selection", () => {
     expect(screen.getByLabelText("open-inspect/background-agents")).toBeChecked();
     expect(screen.getByLabelText("open-inspect/control-plane")).toBeChecked();
 
-    fireEvent.submit(container.querySelector("form")!);
+    await user.click(screen.getByRole("button", { name: "Save Changes" }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit.mock.calls[0][0].repositories).toEqual([
       { repoOwner: "open-inspect", repoName: "background-agents", baseBranch: "release" },

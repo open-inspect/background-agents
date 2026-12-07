@@ -438,4 +438,24 @@ describe("RunHistory", () => {
     expect(screen.getByText("acme/api")).toBeInTheDocument();
     expect(screen.getByText("Review PR #7")).toBeInTheDocument();
   });
+
+  it("keeps repository labels when history snapshots span several repositories", () => {
+    const invocations = [
+      makeInvocation({
+        id: "inv-a",
+        source: "event",
+        runs: [makeRun({ repoOwner: "acme", repoName: "web", sessionTitle: "Older run" })],
+      }),
+      makeInvocation({
+        id: "inv-b",
+        source: "event",
+        runs: [makeRun({ repoOwner: "acme", repoName: "api", sessionTitle: "Newer run" })],
+      }),
+    ];
+
+    render(<RunHistory invocations={invocations} total={2} loading={false} hasMore={false} />);
+
+    expect(screen.getByText("acme/web")).toBeInTheDocument();
+    expect(screen.getByText("acme/api")).toBeInTheDocument();
+  });
 });

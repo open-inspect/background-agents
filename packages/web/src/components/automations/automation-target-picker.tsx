@@ -246,7 +246,10 @@ export function AutomationTargetPicker({
                 if (allowNoRepository) setOpen(false);
               }}
               onToggleSelectionMode={toggleSelectionMode}
-              onDone={() => setOpen(false)}
+              onDone={() => {
+                setOpen(false);
+                setQuery("");
+              }}
             />
           </PopoverContent>
         </Popover>

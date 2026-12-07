@@ -174,7 +174,9 @@ function SingleRunRow({
         <div className="flex items-center gap-2 min-w-0">
           {statusBadge(run.status)}
           {repoLabel && (
-            <span className="text-xs font-medium text-muted-foreground shrink-0">{repoLabel}</span>
+            <span className="text-xs font-medium text-muted-foreground truncate max-w-[40%]">
+              {repoLabel}
+            </span>
           )}
           {run.sessionTitle && (
             <span className="text-sm text-foreground truncate">{run.sessionTitle}</span>
@@ -360,6 +362,16 @@ export function RunHistory({
   const environmentName = (environmentId: string) =>
     environments.find((environment) => environment.id === environmentId)?.name ?? environmentId;
 
+  // Labels follow the firing-time snapshots, so history stays identifiable after targets are edited.
+  const snapshotRepos = new Set(
+    invocations.flatMap((invocation) =>
+      invocation.runs.flatMap((run) =>
+        run.repoOwner && run.repoName ? [`${run.repoOwner}/${run.repoName}`] : []
+      )
+    )
+  );
+  const showRepositoryLabels = showRunRepository || snapshotRepos.size > 1;
+
   if (!loading && invocations.length === 0) {
     return (
       <div className="border border-border-muted rounded-md bg-card p-6 text-center">
@@ -395,7 +407,7 @@ export function RunHistory({
               <SingleRunRow
                 key={invocation.id}
                 invocation={invocation}
-                showRunRepository={showRunRepository}
+                showRunRepository={showRepositoryLabels}
               />
             );
           }

@@ -588,6 +588,13 @@ describe("automation create route", () => {
     });
 
     it("creates a github_event automation targeting multiple repositories", async () => {
+      vi.mocked(resolveRepoOrError).mockImplementation(async (_env, owner, name) => ({
+        repoId: name === "api" ? 67890 : 12345,
+        repoOwner: owner,
+        repoName: name,
+        defaultBranch: name === "api" ? "develop" : "main",
+      }));
+
       mockStore.getById.mockResolvedValue({
         ...sampleRow,
         trigger_type: "github_event",
@@ -613,7 +620,7 @@ describe("automation create route", () => {
         "generated-id",
         [
           { repo_owner: "acme", repo_name: "web-app", repo_id: 12345, base_branch: "main" },
-          { repo_owner: "acme", repo_name: "api", repo_id: 12345, base_branch: "main" },
+          { repo_owner: "acme", repo_name: "api", repo_id: 67890, base_branch: "develop" },
         ],
         expect.any(Number)
       );
