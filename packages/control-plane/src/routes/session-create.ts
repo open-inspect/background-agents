@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import { admit, dispatch } from "../routing/admit";
 import type { ControlPlaneHonoEnv } from "../routing/hono-env";
 import type { RepositoryRef, RepositoryPair } from "@open-inspect/shared/types/repositories";
@@ -26,6 +27,8 @@ import {
 import { resolveEnvironmentTarget, resolveSessionRepositories } from "../repos/resolve";
 import { resolveScmProviderFromEnv } from "../source-control";
 import { EnvironmentStore } from "../db/environments";
+import { GitHubPrReviewStore } from "../db/github-pr-review-store";
+import { IntegrationSettingsStore } from "../db/integration-settings";
 import { UserStore } from "../db/user-store";
 import { TeamMembershipStore } from "../db/team-memberships";
 import { createLogger } from "../logger";
@@ -50,6 +53,7 @@ import { getModelProviderId } from "@open-inspect/shared/models";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
 import { authorizeEnvironmentTarget, authorizeSessionTarget } from "./session-target-authorization";
 import { resolveCreationOwnerTeam, teamRequiredResponse } from "./team-ownership";
+import { findLinkedGitHubReviewTeam } from "./github-route";
 import {
   normalizeOptionalRepositoryPair,
   RepositoryPairValidationError,
@@ -60,7 +64,9 @@ import {
   resolveRepoOrError,
   type RequestContext,
   GITHUB_USER_OR_SERVICE_ROUTE,
+  GITHUB_SERVICE_ROUTE,
   requirePermission,
+  serviceAuthorized,
   type ServiceActorClaimsResult,
 } from "./shared";
 
@@ -69,6 +75,23 @@ const INVALID_SESSION_REQUEST_BODY_ERROR = "Invalid session request body";
 
 // Defense in depth on top of schema validation — matches git ref charsets.
 const BRANCH_NAME_PATTERN = /^[\w.\-/]+$/;
+
+const botReviewFieldsSchema = z.object({
+  pullNumber: z.number().int().positive(),
+  autoReview: z.boolean(),
+  scmLogin: z.string().regex(/^[a-z0-9-]+\[bot\]$/i),
+});
+
+const botReviewKeys = new Set([
+  ...Object.keys(botReviewFieldsSchema.shape),
+  "repoOwner",
+  "repoName",
+  "title",
+  "model",
+  "harness",
+  "reasoningEffort",
+  "scmAvatarUrl",
+]);
 
 /**
  * Whether a new session includes its owner's personal memory; undefined leaves it to their saved
@@ -126,7 +149,8 @@ export async function handleCreateSession(
   request: Request,
   env: Env,
   _params: object,
-  ctx: RequestContext
+  ctx: RequestContext,
+  botReview = false
 ): Promise<Response> {
   const parsed = await parseCreateSessionInput(request);
   if (!parsed.ok) return error(parsed.message, 400);
@@ -138,6 +162,21 @@ export async function handleCreateSession(
   const enforcement = applyIdentityEnforcement(ctx, "session-create", parsed.raw);
   if (enforcement.rejection) return enforcement.rejection;
   const enforced = enforcement.enforced;
+
+  const review = botReview ? botReviewFieldsSchema.safeParse(parsed.raw) : null;
+  if (review) {
+    if (
+      ctx.principal?.kind !== "service" ||
+      ctx.principal.service !== "github-bot" ||
+      enforced.actor?.provider !== "github" ||
+      enforced.canonicalUserId !== null
+    ) {
+      return error("An unenrolled GitHub bot actor is required", 403);
+    }
+    if (!review.success || Object.keys(parsed.raw).some((key) => !botReviewKeys.has(key))) {
+      return error("Invalid repository-scoped GitHub bot review request", 400);
+    }
+  }
 
   // A token's session resolves provider auth as unattended (below) from the provider's default;
   // an explicit selection is resolved first, so it would let a token bind any account instead.
@@ -155,13 +194,32 @@ export async function handleCreateSession(
     throw e;
   }
 
-  const targetAuthorizationError = await authorizeSessionTarget(ctx, {
-    teamId: null,
-    environmentId: body.environmentId,
-    repositories: (body.repositories ?? (repositoryContext ? [repositoryContext] : [])).map(
-      (repository) => ({ owner: repository.repoOwner, name: repository.repoName })
-    ),
-  });
+  if (review?.success) {
+    if (!repositoryContext) return error("A review repository is required", 400);
+    const repo = `${repositoryContext.repoOwner}/${repositoryContext.repoName}`.toLowerCase();
+    const { enabledRepos, settings } = await new IntegrationSettingsStore(ctx.db).getResolvedConfig(
+      "github",
+      repo
+    );
+    const allowed = settings.allowedTriggerUsers ?? settings.additionalTriggerUsers ?? [];
+    if (
+      (enabledRepos !== null && !enabledRepos.includes(repo)) ||
+      (review.data.autoReview && settings.autoReviewOnOpen === false) ||
+      !allowed.some((login) => login.toLowerCase() === review.data.scmLogin.toLowerCase())
+    ) {
+      return error("GitHub bot is not an explicit review trigger for this repository", 403);
+    }
+  }
+
+  const targetAuthorizationError =
+    !review &&
+    (await authorizeSessionTarget(ctx, {
+      teamId: null,
+      environmentId: body.environmentId,
+      repositories: (body.repositories ?? (repositoryContext ? [repositoryContext] : [])).map(
+        (repository) => ({ owner: repository.repoOwner, name: repository.repoName })
+      ),
+    }));
   if (targetAuthorizationError) return targetAuthorizationError;
   if (body.environmentId) {
     const environmentError = await authorizeEnvironmentTarget(ctx, {
@@ -227,7 +285,22 @@ export async function handleCreateSession(
   // consume only that exact subject; it must never perform late identity
   // selection from body profile fields.
   const userStore = new UserStore(ctx.db);
-  const resolution = requireAdmittedCanonicalUserId(ctx, enforced);
+  if (review?.success) {
+    if (repoId === null || repoOwner === null || repoName === null) {
+      return error("Could not resolve the GitHub review repository", 400);
+    }
+    const linked = await findLinkedGitHubReviewTeam(ctx.db, repoId, review.data.pullNumber, {
+      repoOwner,
+      repoName,
+    });
+    if (
+      linked?.team_id ||
+      (await new GitHubPrReviewStore(ctx.db).hasCurrentTeamReview(repoId, review.data.pullNumber))
+    ) {
+      return json({ error: "Not a team member", code: "not_member" }, 403);
+    }
+  }
+  const resolution = review ? null : requireAdmittedCanonicalUserId(ctx, enforced);
   if (resolution instanceof Response) return resolution;
   const resolvedUserId = resolution;
   const teamId = body.teamId ?? null;
@@ -241,17 +314,19 @@ export async function handleCreateSession(
       return json({ error: "Not a team member", code: "not_member" }, 403);
     }
   }
-  const resolvedTargetAuthorizationError = await authorizeSessionTarget(ctx, {
-    teamId,
-    environmentId,
-    repositories: (
-      repositories ?? (repoOwner && repoName ? [{ repoOwner, repoName, repoId }] : [])
-    ).map((repository) => ({
-      owner: repository.repoOwner,
-      name: repository.repoName,
-      repoId: repository.repoId,
-    })),
-  });
+  const resolvedTargetAuthorizationError =
+    !review &&
+    (await authorizeSessionTarget(ctx, {
+      teamId,
+      environmentId,
+      repositories: (
+        repositories ?? (repoOwner && repoName ? [{ repoOwner, repoName, repoId }] : [])
+      ).map((repository) => ({
+        owner: repository.repoOwner,
+        name: repository.repoName,
+        repoId: repository.repoId,
+      })),
+    }));
   if (resolvedTargetAuthorizationError) return resolvedTargetAuthorizationError;
   const visibility = body.visibility ?? team?.defaultVisibility ?? "workspace";
   if (visibility === "team" && !teamId) return teamRequiredResponse();
@@ -269,7 +344,7 @@ export async function handleCreateSession(
   // Resolve linked GitHub identity and credentials through Better Auth only
   // when SCM enrichment is needed. A user without a linked GitHub account uses
   // the GitHub App fallback; account linking is intentionally deferred.
-  if (githubDeployment) {
+  if (githubDeployment && resolvedUserId) {
     const enrichment = await resolveGitHubEnrichmentForRequest(
       userStore,
       resolvedUserId,
@@ -435,7 +510,7 @@ export async function handleCreateSession(
     sandboxSettings,
     spawnSource,
     // Only the GitHub bot's own service principal can mark a review session.
-    githubReview: spawnSource === "github-bot" && body.githubReview === true,
+    githubReview: spawnSource === "github-bot" && (botReview || body.githubReview === true),
     managedSkills: resolvedPin(managedSkillsManifest),
     providerAuth,
   };
@@ -471,4 +546,14 @@ sessionCreateRoutes.post(
     personalAccessTokens: "accept",
   }),
   (c) => dispatch(c, handleCreateSession)
+);
+
+sessionCreateRoutes.post(
+  "/internal/github-bot/reviews",
+  admit({
+    ...GITHUB_SERVICE_ROUTE,
+    authorization: serviceAuthorized("github-bot", "required"),
+  }),
+  (c) =>
+    dispatch(c, (request, env, params, ctx) => handleCreateSession(request, env, params, ctx, true))
 );

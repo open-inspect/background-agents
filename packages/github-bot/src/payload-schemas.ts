@@ -7,6 +7,7 @@ const githubUserSchema = z.object({
 const githubSenderSchema = githubUserSchema.extend({
   id: z.number(),
   avatar_url: z.string(),
+  type: z.string().optional(),
 });
 
 const repositorySchema = z.object({

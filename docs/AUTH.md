@@ -135,6 +135,10 @@ successful real-provider or hosting validation; verify them in the target deploy
 
 ### Bot enrollment
 
+The GitHub bot can run a dedicated, single-repository workspace review for an explicitly configured
+GitHub App trigger without enrolling the sender. This exception is not a workspace identity or
+authorization grant and does not extend to mention sessions or team-owned reviews.
+
 Creating a new user through a bot also requires admission against the effective union of deployment
 and SQL-managed rules. Slack and Linear must provide an attested email matching an effective exact
 email or domain rule: `ALLOWED_EMAILS` / `ALLOWED_EMAIL_DOMAINS` plus their settings-managed

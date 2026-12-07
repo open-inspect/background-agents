@@ -252,7 +252,8 @@ export async function startSession(
         ghToken,
         traceId,
       });
-      const creation = await createSession(env, traceId, {
+      const isReview = action === "review" || action === "auto_review";
+      const session = {
         target,
         teamId,
         title: params.title,
@@ -263,8 +264,29 @@ export async function startSession(
         scmUserId: String(sender.id),
         scmAvatarUrl: sender.avatar_url,
         // Comment and review-thread sessions answer a mention; only these submit a review.
-        githubReview: action === "review" || action === "auto_review",
-      });
+        githubReview: isReview,
+      };
+      let creation = await createSession(env, traceId, session);
+      const explicitTrigger = config.allowedTriggerUsers
+        ? config.allowedTriggerUsers.some(
+            (login) => login.toLowerCase() === sender.login.toLowerCase()
+          )
+        : isAdditionalTriggerUser(config, sender.login);
+      const botReview =
+        !creation.ok &&
+        creation.status === 403 &&
+        creation.code === "actor_admission_denied" &&
+        isReview &&
+        teamId === null &&
+        sender.type === "Bot" &&
+        explicitTrigger;
+      if (botReview) {
+        creation = await createSession(env, traceId, {
+          ...session,
+          target: { repoOwner: owner, repoName },
+          botReview: { pullNumber, autoReview: action === "auto_review" },
+        });
+      }
       if (!creation.ok) {
         const { status, code, body } = creation;
         if (
@@ -325,7 +347,6 @@ export async function startSession(
         inline_model_override: modelSelection.overridden,
       });
 
-      const isReview = action === "review" || action === "auto_review";
       // Written before supersession cancels the previous review, so that review's completion
       // finds this one's status on a shared head and leaves it alone.
       const statusTarget =
@@ -374,6 +395,7 @@ export async function startSession(
         messageId = await sendPrompt(env, traceId, sessionId, {
           content: prompt,
           authorId: `github:${sender.id}`,
+          botReview,
           callbackContext,
         });
       } catch (err) {

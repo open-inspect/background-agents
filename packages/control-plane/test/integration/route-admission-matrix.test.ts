@@ -118,7 +118,7 @@ function environmentRequirementFor(route: RouteContract) {
     : undefined;
 }
 
-function actorlessServicesFor(route: RouteContract) {
+function allowedServicesFor(route: RouteContract) {
   const authorization = route.authorization;
   if (authorization.kind === "service") return authorization.services;
   if (authorization.kind === "active-user" && authorization.service.kind === "actor") {
@@ -126,6 +126,16 @@ function actorlessServicesFor(route: RouteContract) {
     if (grants?.length) return grants.map((grant) => grant.service);
   }
   throw new Error(`${route.method} ${route.path} has no explicit service policy`);
+}
+
+function requiredServiceActor(route: RouteContract, service: string): string | undefined {
+  if (route.authorization.kind !== "service" || route.authorization.actor !== "required") {
+    return undefined;
+  }
+  if (service === "github-bot") return "github:158243242";
+  if (service === "slack-bot") return "slack:U-SENTINEL";
+  if (service === "linear-bot") return "linear:123";
+  throw new Error(`No actor fixture for ${service}`);
 }
 
 let automationSequence = 0;
@@ -288,7 +298,7 @@ describe("route admission matrix", { timeout: MATRIX_TIMEOUT_MS }, () => {
     for (const route of serviceRoutes) {
       const identity = `${route.method} ${route.path}`;
       const url = `${BASE}${materialize(route, {})}`;
-      const allowedServices = actorlessServicesFor(route);
+      const allowedServices = allowedServicesFor(route);
       const services: readonly string[] = allowedServices;
       const allowedService = allowedServices[0];
       const deniedService = BOT_SERVICES.find((service) => !services.includes(service));
@@ -301,6 +311,7 @@ describe("route admission matrix", { timeout: MATRIX_TIMEOUT_MS }, () => {
       const admitted = await serviceFetch(url, {
         method: route.method,
         service: allowedService,
+        actor: requiredServiceActor(route, allowedService),
         ...(isMutation(route) ? { body: "{}" } : {}),
       });
       expect(PROTECTED_STATUSES.has(admitted.status), `${identity} allowed bot`).toBe(false);
@@ -639,11 +650,19 @@ describe("route admission sentinel", { timeout: MATRIX_TIMEOUT_MS }, () => {
           await expectReach(wrongSandbox, "bearer", false);
           break;
         case "service": {
-          const allowedServices = actorlessServicesFor(route);
+          const allowedServices = allowedServicesFor(route);
           const services: readonly string[] = allowedServices;
           const denied = BOT_SERVICES.find((service) => !services.includes(service));
           if (!denied) throw new Error(`${identity} admits every bot service`);
-          await expectReach(await botHeaders(url, method, allowedServices[0]), "bot", true);
+          const actor = requiredServiceActor(route, allowedServices[0]);
+          await expectReach(await botHeaders(url, method, allowedServices[0], actor), "bot", true);
+          if (actor) {
+            await expectReach(
+              await botHeaders(url, method, allowedServices[0]),
+              "actorless bot",
+              false
+            );
+          }
           await expectReach(await botHeaders(url, method, denied), "wrong bot", false);
           await expectReach(owner, "web", false);
           await expectReach({}, "anonymous", false);
