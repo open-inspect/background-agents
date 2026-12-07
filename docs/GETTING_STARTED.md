@@ -1623,8 +1623,9 @@ them. Sessions pin the account or key they chose, and a subscription account cho
 stays pinned to it. Sessions resolved to the default API key without a pinned key follow the current
 default API key when their sandbox starts, so changing that default moves them too. Legacy
 `OPENAI_OAUTH_*`/`XAI_OAUTH_*` secrets are no longer read; after deploying, run the Settings >
-Migrations secret migration to move them into Model Providers. Rebuild all sandbox runtime images,
-templates, and provider snapshots so new sessions use the generic broker.
+Migrations secret migration to move global ones into Model Providers, and reconnect accounts that
+used repository- or environment-scoped secrets there. Rebuild all sandbox runtime images, templates,
+and provider snapshots so new sessions use the generic broker.
 
 ---
 

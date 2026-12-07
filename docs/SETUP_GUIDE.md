@@ -226,7 +226,9 @@ Critical notes before deploy:
 - Existing sessions keep a pinned account or API key. Sessions resolved to the default API key
   without a pinned key use the current default at sandbox start, and legacy scoped-OAuth bindings
   are removed: after the admin migration, start new sessions with the connected account. Legacy
-  `OPENAI_OAUTH_*`/`XAI_OAUTH_*` secrets are no longer read.
+  `OPENAI_OAUTH_*`/`XAI_OAUTH_*` secrets are no longer read. The migration moves only global
+  secrets; reconnect accounts that used repository- or environment-scoped secrets in Model
+  Providers.
 
 ## Common Issues and Fixes
 
