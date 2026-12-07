@@ -34,7 +34,7 @@ Slack and Linear can use these models to pick a repository, but only with a Bedr
 
 ## Create an IAM policy
 
-Attach a policy like the following to the identity that makes the calls: the IAM user behind a long-term API key, or the role used for [keyless access](#connect-keyless-aws-default-credentials). It allows invoking the four models. AWS requires the foundation-model ARN of each Region an inference profile can route to, so the foundation-model resources use a Region wildcard.
+Attach a policy like the following to the identity that makes the calls: the IAM user behind a long-term API key, or the role used for [keyless access](#connect-keyless-aws-default-credentials). This policy allows invoking any Amazon Bedrock model or inference profile, not just the models currently supported by Open-Inspect. It also includes the permission used by **Verify**. The `Resource: "*"` entries are intentionally broad; use them only if this access level is appropriate for the identity.
 
 ```json
 {
@@ -43,32 +43,22 @@ Attach a policy like the following to the identity that makes the calls: the IAM
     {
       "Effect": "Allow",
       "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-      "Resource": [
-        "arn:aws:bedrock:*:*:inference-profile/global.amazon.ergo-1.0",
-        "arn:aws:bedrock:*:*:inference-profile/global.amazon.nova-2-lite-v1:0",
-        "arn:aws:bedrock:*::foundation-model/amazon.ergo-1.0",
-        "arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0",
-        "arn:aws:bedrock:*::foundation-model/amazon.nova-pro-v1:0",
-        "arn:aws:bedrock:*::foundation-model/amazon.nova-micro-v1:0"
-      ]
+      "Resource": "*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "bedrock:ListFoundationModels",
+      "Resource": "*"
     }
   ]
 }
 ```
 
-Nova Pro and Nova Micro are called by their in-region id where the Region serves them, and otherwise through a geo inference profile. In the default Region (`us-east-1`) both are served in-region, so the policy above is enough. In other Regions, add the profile ARNs the Region uses, for example `arn:aws:bedrock:*:*:inference-profile/us.amazon.nova-pro-v1:0` for `us-west-2`, or the matching `eu.` and `apac.` ARNs (Nova Micro has no `apac.` profile). The foundation-model Region wildcard above already covers the Regions a profile routes to.
+Nova Pro and Nova Micro are called by their in-region id where the Region serves them, and otherwise through a geo inference profile. In the default Region (`us-east-1`) both are served in-region. The policy above covers inference profiles in other Regions too; the model must still be available in the Region and enabled for your account.
 
 **Data residency:** a geo profile can route a request to another Region in its geography, possibly outside the country of the Region you select (the `apac.` profile, for example, reaches Tokyo, Seoul, Mumbai, Singapore and Sydney). Where residency matters, choose a Region that serves the model in-region: for both models that is `us-east-1`, `eu-west-2` or `ap-southeast-2` (Nova Micro has no `apac.` profile, so it uses the in-region id elsewhere in APAC and fails in Regions that lack it).
 
-**Verify** also needs `bedrock:ListFoundationModels`. It calls the Bedrock control-plane `foundation-models` list with your key. A key limited to invoking models gets a 403 there, which Verify reports as "could not verify" even though sessions would work. Add the permission, or skip Verify and save:
-
-```json
-{
-  "Effect": "Allow",
-  "Action": "bedrock:ListFoundationModels",
-  "Resource": "*"
-}
-```
+**Verify** calls the Bedrock control-plane `foundation-models` list. The policy above includes `bedrock:ListFoundationModels`; without it, Verify reports "could not verify" even though sessions might still work.
 
 For Ergo, AWS publishes the same policy shape for the US and Global inference profiles. See AWS's [Ergo coding tools page](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0-coding-tools.html) and [inference profile prerequisites](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-prereq.html).
 
