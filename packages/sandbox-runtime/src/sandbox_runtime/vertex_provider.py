@@ -45,10 +45,16 @@ VERTEX_MODEL_IDS: Final = (
     "claude-haiku-5-5@default",
     "claude-sonnet-5-5@default",
     "claude-opus-5-5@default",
+    "claude-fable-5-1@default",
     "claude-fable-5-2@default",
     "gemini-4-carbon",
     "gemini-4-neon",
     "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "xai/grok-4.7",
+    "xai/grok-4.6",
+    "deepseek-ai/deepseek-v4.1-flash-1017-maas",
+    "deepseek-ai/deepseek-v4.1-flash-maas",
 )
 
 
