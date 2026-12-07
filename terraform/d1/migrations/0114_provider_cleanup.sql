@@ -9,3 +9,8 @@ DELETE FROM session_model_provider_auth WHERE auth_mode = 'legacy_scoped_oauth';
 -- The default API key with no pinned key is what a missing row means.
 DELETE FROM session_model_provider_auth
 WHERE auth_mode = 'api_key' AND api_key_account_id IS NULL;
+
+-- Non-secret facts about the provider account behind a subscription connection
+-- (email, organization, plan, display name), captured at connect and refreshed on
+-- reconnect. JSON text; NULL for accounts that never reported any and for API keys.
+ALTER TABLE model_provider_accounts ADD COLUMN metadata TEXT;

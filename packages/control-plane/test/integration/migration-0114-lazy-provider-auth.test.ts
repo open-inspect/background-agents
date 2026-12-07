@@ -59,7 +59,8 @@ async function applyMigration(): Promise<void> {
   if (!migration) throw new Error("Migration 0114 not found in TEST_MIGRATIONS");
   const statements = migration.queries
     .map((query) => query.replace(/^\s*--.*$/gm, "").trim())
-    .filter((query) => query.length > 0);
+    // The column addition is not re-runnable; the harness already applied it.
+    .filter((query) => query.length > 0 && !/^ALTER TABLE/i.test(query));
   expect(statements.length).toBeGreaterThan(0);
   await env.DB.batch(statements.map((query) => env.DB.prepare(query)));
 }
