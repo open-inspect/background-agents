@@ -1619,10 +1619,12 @@ Variables that moved to the deploy only produce "undeclared variable" warnings i
 ### Configure Model Providers
 
 Open **Settings > Model Providers** to connect providers by API key or subscription, and to verify
-them. Setting a provider default changes only sessions created afterward; existing sessions remain
-pinned to a specific account or key when they chose one. Legacy `OPENAI_OAUTH_*`/`XAI_OAUTH_*`
-secrets are no longer read; run the Settings > Migrations secret migration first. Rebuild all
-sandbox runtime images, templates, and provider snapshots so new sessions use the generic broker.
+them. Sessions pin the account or key they chose, and a subscription account chosen as the default
+stays pinned to it. Sessions resolved to the default API key without a pinned key follow the current
+default API key when their sandbox starts, so changing that default moves them too. Legacy
+`OPENAI_OAUTH_*`/`XAI_OAUTH_*` secrets are no longer read; run the Settings > Migrations secret
+migration first. Rebuild all sandbox runtime images, templates, and provider snapshots so new
+sessions use the generic broker.
 
 ---
 

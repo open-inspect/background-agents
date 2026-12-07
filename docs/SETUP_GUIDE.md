@@ -223,8 +223,10 @@ Critical notes before deploy:
 - Modal's legacy `github-app` secret is not required for fresh or restored sandbox Git credentials;
   keep the App private key in the control plane (and the GitHub bot's own bindings when enabled).
   Retain the required Modal `internal-api` secret object.
-- Existing sessions keep their pinned authentication. Legacy `OPENAI_OAUTH_*`/`XAI_OAUTH_*` secrets
-  are no longer read.
+- Existing sessions keep a pinned account or API key. Sessions without a pinned key use the current
+  default API key at sandbox start, and legacy scoped-OAuth bindings are removed: after the admin
+  migration, start new sessions with the connected account. Legacy `OPENAI_OAUTH_*`/`XAI_OAUTH_*`
+  secrets are no longer read.
 
 ## Common Issues and Fixes
 

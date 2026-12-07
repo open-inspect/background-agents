@@ -455,6 +455,48 @@ describe("extractOpenAIAccountProfile", () => {
     expect(profile?.plan).toHaveLength(200);
   });
 
+  it("decodes the payload as UTF-8", () => {
+    const utf8 = (payload: unknown) =>
+      `${btoa("{}")}.${btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(payload))))}.sig`;
+    const profile = extractOpenAIAccountProfile({
+      id_token: utf8({ organizations: [{ id: "org-1", title: "M\u00fcnchen" }] }),
+      access_token: makeJwt({}),
+      refresh_token: "rt",
+    });
+    expect(profile?.organizationName).toBe("M\u00fcnchen");
+  });
+
+  it("skips empty email candidates in favour of a usable one", () => {
+    expect(
+      extractOpenAIAccountProfile({
+        id_token: makeJwt({ email: "  ", "https://api.openai.com/profile": { email: "n@x.io" } }),
+        access_token: makeJwt({ email: "a@x.io" }),
+        refresh_token: "rt",
+      })?.email
+    ).toBe("n@x.io");
+    expect(
+      extractOpenAIAccountProfile({
+        id_token: makeJwt({ email: "" }),
+        access_token: makeJwt({ email: "a@x.io" }),
+        refresh_token: "rt",
+      })?.email
+    ).toBe("a@x.io");
+  });
+
+  it("keeps the account id when display claims have odd shapes", () => {
+    const tokens: OpenAITokenResponse = {
+      id_token: makeJwt({
+        chatgpt_account_id: "acct-1",
+        "https://api.openai.com/auth": { chatgpt_plan_type: null },
+        organizations: [{ id: "org-1", title: null, is_default: "yes" }],
+      }),
+      access_token: makeJwt({}),
+      refresh_token: "rt",
+    };
+    expect(extractOpenAIAccountId(tokens)).toBe("acct-1");
+    expect(extractOpenAIAccountProfile(tokens)).toBeUndefined();
+  });
+
   it("returns undefined when no claim is present or the tokens are malformed", () => {
     expect(
       extractOpenAIAccountProfile({

@@ -256,6 +256,41 @@ export class ModelProviderAccountStore {
       );
   }
 
+  /**
+   * Metadata-only update guarded on the credential row the same batch just wrote, so it applies
+   * only together with that credential write and not over a concurrent metadata change.
+   */
+  bindMetadataUpdate(
+    id: string,
+    input: {
+      metadataWrite: MetadataWrite;
+      credentialVersion: number;
+      encryptedPayload: string;
+      now: number;
+    }
+  ): SqlStatement {
+    return this.db
+      .prepare(
+        `UPDATE model_provider_accounts
+         SET metadata = ?, updated_at = ?
+         WHERE id = ? AND archived_at IS NULL AND auth_kind = 'subscription'
+           AND (? = 0 OR metadata IS ?) AND EXISTS (
+           SELECT 1 FROM model_provider_account_credentials
+           WHERE provider_account_id = model_provider_accounts.id
+             AND credential_version = ? AND encrypted_payload = ?
+         )`
+      )
+      .bind(
+        input.metadataWrite.value,
+        input.now,
+        id,
+        input.metadataWrite.expectedRaw !== undefined ? 1 : 0,
+        input.metadataWrite.expectedRaw ?? null,
+        input.credentialVersion,
+        input.encryptedPayload
+      );
+  }
+
   async list(provider?: ModelProviderId, includeArchived = false): Promise<ModelProviderAccount[]> {
     if (provider) assertModelProviderId(provider);
     // Qualified with `accounts.` because `users` shares column names such as email.

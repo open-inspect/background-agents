@@ -15,6 +15,7 @@ import {
 import type { ProviderAccountMetadata } from "@open-inspect/shared/types/provider-accounts";
 import {
   ProviderCredentialStore,
+  type CompleteProviderExchangeInput,
   type ProviderCredentialExchangeAccountStatus,
 } from "./provider-account-credentials";
 import type { SqlDatabase, SqlStatement } from "./sql-database";
@@ -114,6 +115,11 @@ export interface ModelProviderAccountAtomicWriter {
     input: FinalizeDeviceAuthorizationReconnectInput
   ): Promise<DeviceAuthorizationReconnectOutcome>;
   fenceExchangeAndRequireReconnect(input: FenceProviderCredentialExchangeInput): Promise<boolean>;
+  /** Complete a refresh and merge the refreshed account metadata in one batch. */
+  completeRefreshCredentialAndMetadata(
+    input: CompleteProviderExchangeInput & { now: number },
+    metadata: ProviderAccountMetadata | null
+  ): Promise<boolean>;
 }
 
 export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountAtomicWriter {
@@ -358,6 +364,28 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
       }),
     ]);
     return results[0].meta.changes === 1 && results[1].meta.changes === 1;
+  }
+
+  async completeRefreshCredentialAndMetadata(
+    input: CompleteProviderExchangeInput & { now: number },
+    metadata: ProviderAccountMetadata | null
+  ): Promise<boolean> {
+    const prepared = await this.credentials.prepareCompleteExchange(input);
+    const metadataWrite = await this.accounts.planMetadataWrite(input.providerAccountId, metadata);
+    if (!metadataWrite) {
+      return (await prepared.statement.run()).meta.changes > 0;
+    }
+    const results = await this.db.batch([
+      prepared.statement,
+      this.accounts.bindMetadataUpdate(input.providerAccountId, {
+        metadataWrite,
+        credentialVersion: input.expectedCredentialVersion + 1,
+        encryptedPayload: prepared.encryptedPayload,
+        now: input.now,
+      }),
+    ]);
+    // Metadata is display-only: a concurrent metadata change skips it without failing the refresh.
+    return results[0].meta.changes > 0;
   }
 
   async finalizeDeviceAuthorizationCreate(

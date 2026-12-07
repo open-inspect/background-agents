@@ -152,7 +152,7 @@ Removing a key that is the default API key promotes the oldest remaining key. If
 
 A session with an explicitly chosen key records it and injects only that key, never the provider's other keys. If that key is removed later, the session stops receiving a key and never silently switches to another one.
 
-A session uses the provider's current default API key unless a key or subscription was explicitly chosen, for every provider. Sessions without an explicit choice record nothing, so they follow the default as it is when the sandbox starts. A session with an explicit choice stays on it when a default changes.
+A session records an explicit choice, and a subscription account chosen as the installation default stays pinned to that account. A session resolved to the default API key without a pinned key records nothing, so it follows the current default API key when the sandbox starts. Sessions bound only through legacy scoped OAuth lose that binding; after the admin migration, start new sessions with the connected account.
 
 <Callout type="info" title="Anthropic defaults reach only Claude Agent">
   A default Claude account applies to Claude Agent sessions, including automations configured for

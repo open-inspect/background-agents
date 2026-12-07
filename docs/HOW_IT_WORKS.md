@@ -787,8 +787,9 @@ authentication but does not replicate provider-account bindings. An interactive 
 provider policy, select an active account, or choose API-key mode. Automations can pin the same
 choices or resolve current defaults each run. Child sessions copy their parent's D1 auth rows, and
 later default changes do not move existing sessions between accounts. The exception is a session
-with no explicit selection (every provider): it stores no row and resolves the default API key when
-its sandbox starts, so a later default change moves it; explicit pins stay frozen.
+resolved to the default API key without a pinned key (every provider): it stores no row and resolves
+the current default API key when its sandbox starts, so a later default change moves it. Explicit
+choices and subscription accounts chosen as the default stay pinned.
 
 In account mode, the sandbox receives a managed marker in place of the provider's credentials.
 Provider API keys for that provider are suppressed, and the withheld key is not exposed under
@@ -796,7 +797,7 @@ another name. The runtime plugin calls the sandbox-authenticated
 `POST /sessions/:id/provider-auth/:provider/access-token` endpoint; the control plane reads the
 trusted D1 session binding using the sandbox-authenticated session ID, refreshes the encrypted
 account credential, and returns short-lived access with `Cache-Control: no-store`. Sandbox startup
-also reads the complete D1 auth snapshot and fails closed if it is unavailable or incomplete.
+also reads the D1 auth snapshot and fails closed if it is unavailable.
 
 Legacy `OPENAI_OAUTH_*`/`XAI_OAUTH_*` secrets are no longer read; the admin migration moves global
 ones into accounts. New sessions use an explicit choice, then the provider defaults. See

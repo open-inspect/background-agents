@@ -200,6 +200,8 @@ export class AnthropicModelProviderAccountAdapter implements ModelProviderAccoun
         scopes: [ANTHROPIC_SETUP_TOKEN_SCOPE],
       },
       accessTokenExpiresAt: expiresAt,
+      // A pasted token has no identity; null clears a previous account's email and organization.
+      metadata: null,
     };
   }
 

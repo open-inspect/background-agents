@@ -778,9 +778,10 @@ them as interchangeable during an incident:
   lost, remove affected defaults and archive/recreate the accounts; sessions bound to the lost
   credentials are unrecoverable and must be recreated.
 
-Legacy `OPENAI_OAUTH_*`/`XAI_OAUTH_*` secrets are no longer read. Explicit choices apply to newly
-created sessions; sessions without one store no auth row and use the provider's current default API
-key at sandbox start.
+Legacy `OPENAI_OAUTH_*`/`XAI_OAUTH_*` secrets are no longer read. Explicit choices and subscription
+accounts chosen as the default are pinned at creation; sessions resolved to the default API key
+without a pinned key store no auth row and use the provider's current default API key at sandbox
+start. Sessions bound only through legacy scoped OAuth lose that binding.
 
 ## Security Model
 

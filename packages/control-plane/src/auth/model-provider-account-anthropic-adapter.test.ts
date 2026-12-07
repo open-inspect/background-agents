@@ -58,6 +58,7 @@ describe("AnthropicModelProviderAccountAdapter", () => {
         scopes: ["user:inference"],
       },
       accessTokenExpiresAt: NOW + ANTHROPIC_SETUP_TOKEN_LIFETIME_MS,
+      metadata: null,
     });
   });
 

@@ -158,6 +158,53 @@ describe("provider account metadata", () => {
     expect(cleared).not.toHaveProperty("metadata");
   });
 
+  it("merges refreshed metadata with the fenced refresh completion", async () => {
+    const key = generateEncryptionKey();
+    const accounts = new ModelProviderAccountStore(env.DB);
+    const credentials = new ProviderCredentialStore(env.DB, key);
+    const writer = new D1ModelProviderAccountAtomicWriter(env.DB, key);
+    await accounts.create({
+      id: "refresh",
+      provider: "openai",
+      displayName: "Refresh",
+      externalAccountId: "acct-f",
+      metadata: { email: "a@example.com", plan: "plus" },
+      now,
+    });
+    await credentials.create({
+      providerAccountId: "refresh",
+      provider: "openai",
+      credentialSchemaVersion: 1,
+      payload: { refreshToken: "secret-1" },
+      now,
+    });
+    const complete = async (version: number, metadata: { plan: string } | null) => {
+      const claim = await credentials.tryBeginExchange("refresh", version, "owner", "active", now);
+      if (!claim.acquired) throw new Error("claim not acquired");
+      return writer.completeRefreshCredentialAndMetadata(
+        {
+          providerAccountId: "refresh",
+          provider: "openai",
+          credentialSchemaVersion: 1,
+          payload: { refreshToken: `secret-${version + 1}` },
+          expectedCredentialVersion: version,
+          exchangeGeneration: claim.generation,
+          exchangeOwner: "owner",
+          expectedAccountStatus: "active",
+          now: now + version,
+        },
+        metadata
+      );
+    };
+
+    await expect(complete(1, { plan: "pro" })).resolves.toBe(true);
+    await expect(accounts.getById("refresh")).resolves.toMatchObject({
+      metadata: { email: "a@example.com", plan: "pro" },
+    });
+    await expect(complete(2, null)).resolves.toBe(true);
+    expect(await accounts.getById("refresh")).not.toHaveProperty("metadata");
+  });
+
   it("ignores malformed stored metadata instead of failing the list", async () => {
     const accounts = new ModelProviderAccountStore(env.DB);
     await accounts.create({ id: "bad", provider: "openai", displayName: "Bad", now });

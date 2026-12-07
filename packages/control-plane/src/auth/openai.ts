@@ -55,15 +55,12 @@ const openAIIdentityClaimsSchema = z.object({
   "https://api.openai.com/auth": z
     .object({
       chatgpt_account_id: openAIAccountIdSchema.optional(),
-      chatgpt_plan_type: z.string().optional(),
     })
     .optional(),
   organizations: z
     .array(
       z.object({
         id: openAIAccountIdSchema,
-        title: z.string().optional(),
-        is_default: z.boolean().optional(),
       })
     )
     .optional(),
@@ -71,9 +68,19 @@ const openAIIdentityClaimsSchema = z.object({
 
 /** Claims that carry display facts only; parsed loosely so an odd shape never blocks sign-in. */
 const openAIProfileClaimsSchema = z.object({
-  email: z.string().optional(),
-  "https://api.openai.com/profile": z.object({ email: z.string().optional() }).optional(),
+  email: z.unknown().optional(),
+  "https://api.openai.com/profile": z.object({ email: z.unknown().optional() }).optional(),
+  "https://api.openai.com/auth": z.object({ chatgpt_plan_type: z.unknown().optional() }).optional(),
+  organizations: z
+    .array(z.object({ title: z.unknown().optional(), is_default: z.unknown().optional() }))
+    .optional(),
 });
+
+function usableString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
 
 export type OpenAITokenResponse = z.infer<typeof openAITokenResponseSchema>;
 export type OpenAIDeviceAuthorization = {
@@ -257,7 +264,7 @@ export function extractOpenAIAccountId(tokens: OpenAITokenResponse): string | un
       // JWTs use base64url encoding; atob() requires standard base64 with padding
       const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
       const parsed = openAIIdentityClaimsSchema.safeParse(
-        JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "=")))
+        JSON.parse(decodeBase64Utf8(b64.padEnd(Math.ceil(b64.length / 4) * 4, "=")))
       );
       if (!parsed.success) continue;
       const payload = parsed.data;
@@ -274,13 +281,19 @@ export function extractOpenAIAccountId(tokens: OpenAITokenResponse): string | un
   return undefined;
 }
 
+function decodeBase64Utf8(base64: string): string {
+  const binary = atob(base64);
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
 function decodeJwtPayload(token: string | undefined): unknown {
   if (!token) return undefined;
   try {
     const parts = token.split(".");
     if (parts.length < 2) return undefined;
     const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    return JSON.parse(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "=")));
+    return JSON.parse(decodeBase64Utf8(b64.padEnd(Math.ceil(b64.length / 4) * 4, "=")));
   } catch {
     return undefined;
   }
@@ -296,16 +309,16 @@ export function extractOpenAIAccountProfile(
   const values: Parameters<typeof buildProviderAccountMetadata>[0] = {};
   for (const token of [tokens.id_token, tokens.access_token]) {
     const payload = decodeJwtPayload(token);
-    const identity = openAIIdentityClaimsSchema.safeParse(payload);
     const profile = openAIProfileClaimsSchema.safeParse(payload);
-    if (profile.success) {
-      values.email ??= profile.data.email ?? profile.data["https://api.openai.com/profile"]?.email;
-    }
-    if (identity.success) {
-      values.plan ??= identity.data["https://api.openai.com/auth"]?.chatgpt_plan_type;
-      const orgs = identity.data.organizations ?? [];
-      values.organizationName ??= (orgs.find((org) => org.is_default) ?? orgs[0])?.title;
-    }
+    if (!profile.success) continue;
+    const claims = profile.data;
+    values.email ??=
+      usableString(claims.email) ?? usableString(claims["https://api.openai.com/profile"]?.email);
+    values.plan ??= usableString(claims["https://api.openai.com/auth"]?.chatgpt_plan_type);
+    const orgs = claims.organizations ?? [];
+    values.organizationName ??= usableString(
+      (orgs.find((org) => org.is_default === true) ?? orgs[0])?.title
+    );
   }
   return buildProviderAccountMetadata(values);
 }

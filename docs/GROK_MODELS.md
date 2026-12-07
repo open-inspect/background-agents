@@ -41,9 +41,10 @@ sessions that follow provider policy, and Slack, GitHub, Linear, and unpinned au
 use SuperGrok. To default to the metered API-key path, choose **Make default** on an xAI API-key row
 instead. The default applies to interactive and unattended sessions alike.
 
-Defaults affect newly created sessions only. Existing sessions keep their pinned provider-account or
-API-key selection. A session with no explicit selection stores no row and uses the xAI default API
-key when its sandbox starts.
+A session pins an explicit selection, and a SuperGrok account chosen as the default stays pinned to
+the account at creation. A session resolved to the default API key without a pinned key stores no
+row and uses the current xAI default API key when its sandbox starts, so changing that default also
+moves existing such sessions.
 
 ### Step 3: Enable and Select Grok
 
@@ -96,7 +97,9 @@ Before production rollout, run a staging session with an eligible SuperGrok acco
 
 `XAI_OAUTH_*` secrets are no longer read. Run the admin migration in **Settings > Migrations** to
 move global ones into a connected account. Set an xAI default when new sessions should use the
-connected account; existing sessions keep their pinned authentication. See
+connected account; existing sessions keep a pinned account or API key. Sessions bound only through
+legacy scoped OAuth lose that binding: start new sessions with the connected account (existing ones
+fall back to the default API key). See
 [Using OpenAI Models](OPENAI_MODELS.md#deployment-and-coexistence).
 
 ---
@@ -111,7 +114,8 @@ The xAI group is opt-in and is not part of the default enabled model set.
 ### Session uses API-key mode unexpectedly
 
 Inspect the session or automation authentication selector and verify the xAI default connection and
-default API key. Without an explicit choice, new sessions use the default API key.
+default API key. Without an explicit choice or pinned key, sessions use the current default API key
+at sandbox start.
 
 ### `xAI token refresh failed: unauthorized` or `invalid_grant`
 
