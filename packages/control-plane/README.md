@@ -778,9 +778,9 @@ them as interchangeable during an incident:
   lost, remove affected defaults and archive/recreate the accounts; sessions bound to the lost
   credentials are unrecoverable and must be recreated.
 
-Legacy scoped OpenAI/xAI OAuth and provider accounts can coexist. Explicit choices and provider
-defaults apply to newly created sessions; sessions without either retain legacy scoped behavior.
-Existing sessions remain pinned to their stored authentication mode.
+Legacy `OPENAI_OAUTH_*`/`XAI_OAUTH_*` secrets are no longer read. Explicit choices apply to newly
+created sessions; sessions without one store no auth row and use the provider's current default API
+key at sandbox start.
 
 ## Security Model
 

@@ -38,7 +38,7 @@ const SKIP_REASONS: Record<MigrationSkipReason, string> = {
   invalid: "has invalid values",
 };
 
-/** Legacy scoped OAuth secrets (OPENAI_OAUTH_*, XAI_OAUTH_*) that become subscription accounts. */
+/** Global legacy OAuth secrets (OPENAI_OAUTH_*, XAI_OAUTH_*) that become subscription accounts. */
 const LEGACY_OAUTH_KEY_PATTERN = /^(OPENAI|XAI)_OAUTH_/;
 
 /** What happened to a provider's global legacy OAuth secrets; dry runs say what would happen. */
