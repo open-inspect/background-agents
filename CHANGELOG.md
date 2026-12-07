@@ -4,7 +4,7 @@ New features, integrations, and notable improvements to Open-Inspect — newest 
 
 ## December 7, 2026
 
-**Sync model catalog (3 removals, 11 additions).** Adds new OpenCode models and the full Google
+**Sync model catalog (3 removals, 10 additions).** Adds new OpenCode models and the full Google
 Vertex AI lineup; retired models map to their replacements.
 
 **Start a GitHub review from a comment.** Comment `/oi-review` on a pull request to ask the bot for

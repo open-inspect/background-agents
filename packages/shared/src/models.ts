@@ -699,12 +699,6 @@ export const MODEL_CATALOG = [
         },
       },
       {
-        id: "google-vertex/gemini-4-argon",
-        name: "Gemini 4 Argon",
-        description: "Fast Gemini, on Google Vertex AI",
-        reasoning: { efforts: ["low", "medium", "high"], default: "high" },
-      },
-      {
         id: "google-vertex/gemini-4-carbon",
         name: "Gemini 4 Carbon",
         description: "Most capable Gemini, on Google Vertex AI",
