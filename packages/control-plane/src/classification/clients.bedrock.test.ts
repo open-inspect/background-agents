@@ -86,7 +86,7 @@ describe("amazon-bedrock classification client", () => {
   });
 
   it.each([
-    ["us-east-1", "amazon.nova-pro-v1:0", "us.amazon.nova-pro-v1%3A0"],
+    ["us-east-1", "amazon.nova-pro-v1:0", "amazon.nova-pro-v1%3A0"],
     ["eu-west-1", "amazon.nova-pro-v1:0", "eu.amazon.nova-pro-v1%3A0"],
     ["ap-northeast-1", "amazon.nova-pro-v1:0", "apac.amazon.nova-pro-v1%3A0"],
     ["eu-central-1", "amazon.nova-micro-v1:0", "eu.amazon.nova-micro-v1%3A0"],

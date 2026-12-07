@@ -210,4 +210,62 @@ describe("ProviderConfigureDialog for AWS default credentials", () => {
       fields: { region: "eu-west-1" },
     });
   });
+
+  it("shows an error message and disables save when editing a keyless account with no config", () => {
+    const account = {
+      id: "d".repeat(32),
+      provider: "amazon-bedrock",
+      displayName: "AWS default credentials",
+      status: "active",
+      config: undefined,
+    } as unknown as Parameters<typeof ProviderConfigureDialog>[0]["account"];
+    render(
+      <ProviderConfigureDialog
+        provider="amazon-bedrock"
+        account={account}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+
+    expect(
+      screen.getByRole("alert", {
+        name: "",
+      })
+    ).toHaveTextContent(
+      "This connection's settings couldn't be loaded. Reload the page and try again."
+    );
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    expect(reconnect).not.toHaveBeenCalled();
+  });
+
+  it("prefills and allows save when editing a keyless account with config", async () => {
+    const account = {
+      id: "d".repeat(32),
+      provider: "amazon-bedrock",
+      displayName: "AWS default credentials",
+      status: "active",
+      config: { region: "ap-southeast-2" },
+    } as unknown as Parameters<typeof ProviderConfigureDialog>[0]["account"];
+    render(
+      <ProviderConfigureDialog
+        provider="amazon-bedrock"
+        account={account}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+
+    expect(screen.getByRole("combobox", { name: "AWS region (optional)" })).toHaveTextContent(
+      "ap-southeast-2"
+    );
+    expect(screen.getByRole("button", { name: "Save changes" })).not.toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ operation: "reconnect" }));
+    expect(reconnect).toHaveBeenCalledWith("d".repeat(32), {
+      provider: "amazon-bedrock",
+      fields: { region: "ap-southeast-2" },
+    });
+  });
 });

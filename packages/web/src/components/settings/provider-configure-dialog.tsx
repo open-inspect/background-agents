@@ -68,6 +68,8 @@ export function ProviderConfigureDialog({
   const enables = account?.status === "disabled";
   const accountName = keylessAccountName(provider);
   const idPrefix = useId();
+  // In edit mode with no config, disable the form
+  const configMissing = editing && account && !account.config;
   const [state, setState] = useState<CredentialFormState>(() =>
     initialCredentialFormState(fields, stored)
   );
@@ -122,48 +124,57 @@ export function ProviderConfigureDialog({
             void save();
           }}
         >
-          {!editing && (
-            <div className="space-y-1.5">
-              <Label htmlFor={`${idPrefix}-name`}>Name</Label>
-              <Input
-                id={`${idPrefix}-name`}
-                autoComplete="off"
-                maxLength={100}
-                disabled={saving}
-                value={displayName}
-                onChange={(event) => {
-                  setDisplayName(event.target.value);
-                  setFormError(null);
-                }}
-              />
-            </div>
+          {configMissing ? (
+            <ErrorBanner role="alert">
+              This connection&apos;s settings couldn&apos;t be loaded. Reload the page and try
+              again.
+            </ErrorBanner>
+          ) : (
+            <>
+              {!editing && (
+                <div className="space-y-1.5">
+                  <Label htmlFor={`${idPrefix}-name`}>Name</Label>
+                  <Input
+                    id={`${idPrefix}-name`}
+                    autoComplete="off"
+                    maxLength={100}
+                    disabled={saving}
+                    value={displayName}
+                    onChange={(event) => {
+                      setDisplayName(event.target.value);
+                      setFormError(null);
+                    }}
+                  />
+                </div>
+              )}
+              {fields.map((field) => (
+                <CredentialFieldInput
+                  key={field.name}
+                  field={field}
+                  idPrefix={idPrefix}
+                  state={state}
+                  onChange={(update) => {
+                    setState(update);
+                    setFormError(null);
+                    setFieldErrors((current) => {
+                      if (!(field.name in current)) return current;
+                      const { [field.name]: _cleared, ...rest } = current;
+                      return rest;
+                    });
+                  }}
+                  error={fieldErrors[field.name]}
+                  disabled={saving}
+                  stored={stored}
+                />
+              ))}
+              {formError && <ErrorBanner role="alert">{formError}</ErrorBanner>}
+            </>
           )}
-          {fields.map((field) => (
-            <CredentialFieldInput
-              key={field.name}
-              field={field}
-              idPrefix={idPrefix}
-              state={state}
-              onChange={(update) => {
-                setState(update);
-                setFormError(null);
-                setFieldErrors((current) => {
-                  if (!(field.name in current)) return current;
-                  const { [field.name]: _cleared, ...rest } = current;
-                  return rest;
-                });
-              }}
-              error={fieldErrors[field.name]}
-              disabled={saving}
-              stored={stored}
-            />
-          ))}
-          {formError && <ErrorBanner role="alert">{formError}</ErrorBanner>}
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="subtle" disabled={saving} onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={saving}>
+            <Button type="submit" disabled={saving || configMissing}>
               {saving
                 ? "Saving…"
                 : editing

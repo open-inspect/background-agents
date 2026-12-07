@@ -676,31 +676,84 @@ export function parseProviderConnections(value: unknown): ProviderConnection[] |
   });
 }
 
-/** Geography prefix of the Bedrock inference profiles per region family (the `us.`, `eu.`, `apac.` ids). */
-const BEDROCK_GEO_PREFIX: ReadonlyArray<{ regionPrefix: string; profile: string }> = [
-  { regionPrefix: "us-", profile: "us" },
-  { regionPrefix: "eu-", profile: "eu" },
-  { regionPrefix: "ap-", profile: "apac" },
-];
+interface BedrockNovaAvailability {
+  /** Regions that serve the base id directly. */
+  inRegion: ReadonlySet<string>;
+  /** Geo inference profile prefix to the source regions that can call it. */
+  profiles: ReadonlyArray<readonly [string, ReadonlySet<string>]>;
+}
 
-/** In-region Nova models with no `apac.` profile (they keep the base id in `ap-*` regions). */
-const BEDROCK_NO_APAC_PROFILE = /^amazon\.nova-micro-/;
+const BEDROCK_EU_SOURCE_REGIONS = new Set([
+  "eu-central-1",
+  "eu-north-1",
+  "eu-south-1",
+  "eu-south-2",
+  "eu-west-1",
+  "eu-west-3",
+  "il-central-1",
+]);
+
+/**
+ * Per-model availability of the in-region Amazon ids, from the AWS model cards ("Regional
+ * availability" and "Geo inference details"):
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-pro.html
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-micro.html
+ * The sandbox runtime mirrors this table.
+ */
+const BEDROCK_NOVA_AVAILABILITY: Readonly<Record<string, BedrockNovaAvailability>> = {
+  "amazon.nova-pro-v1:0": {
+    inRegion: new Set([
+      "us-east-1",
+      "us-gov-west-1",
+      "eu-west-2",
+      "ap-southeast-2",
+      "ap-southeast-3",
+      "me-central-1",
+    ]),
+    profiles: [
+      ["us.", new Set(["us-east-1", "us-east-2", "us-west-1", "us-west-2"])],
+      ["eu.", BEDROCK_EU_SOURCE_REGIONS],
+      [
+        "apac.",
+        new Set([
+          "ap-east-2",
+          "ap-northeast-1",
+          "ap-northeast-2",
+          "ap-south-1",
+          "ap-southeast-1",
+          "ap-southeast-2",
+          "ap-southeast-3",
+          "ap-southeast-4",
+          "ap-southeast-5",
+          "ap-southeast-7",
+          "me-central-1",
+        ]),
+      ],
+    ],
+  },
+  // Nova Micro has no apac. profile.
+  "amazon.nova-micro-v1:0": {
+    inRegion: new Set(["us-east-1", "us-gov-west-1", "eu-west-2", "ap-southeast-2"]),
+    profiles: [
+      ["us.", new Set(["us-east-1", "us-east-2", "us-west-2"])],
+      ["eu.", BEDROCK_EU_SOURCE_REGIONS],
+    ],
+  },
+};
 
 /**
  * The model id to send Bedrock for a catalog model id (without the `amazon-bedrock/` prefix) in a
- * region. Ids that already name a profile (`global.`, `us.`, ...) are unchanged. An in-region
- * Amazon id (`amazon.nova-pro-v1:0`) only works in a few regions, elsewhere it needs the geo
- * profile: `us-*` gives `us.`, `eu-*` gives `eu.`, `ap-*` gives `apac.` (not for Nova Micro, which
- * has none), and any other region (including `us-gov-*`) keeps the base id. The catalog id never
- * changes; only the id on the wire does. The sandbox runtime implements the same rule.
+ * region. For Nova Pro and Nova Micro: the base id when the model is served in the region itself;
+ * else the geo inference profile (`us.`, `eu.`, `apac.`) whose source regions include it; else the
+ * base id, and Bedrock's own error reports the model as unavailable. Every other id (`global.`
+ * profiles) is unchanged. The catalog id never changes; only the id on the wire does. The sandbox
+ * runtime implements the same rule.
  */
 export function bedrockInferenceModelId(modelId: string, region: string): string {
-  if (!modelId.startsWith("amazon.")) return modelId;
-  if (region.startsWith("us-gov-")) return modelId;
-  const geo = BEDROCK_GEO_PREFIX.find((entry) => region.startsWith(entry.regionPrefix));
-  if (!geo) return modelId;
-  if (geo.profile === "apac" && BEDROCK_NO_APAC_PROFILE.test(modelId)) return modelId;
-  return `${geo.profile}.${modelId}`;
+  const availability = BEDROCK_NOVA_AVAILABILITY[modelId];
+  if (!availability || availability.inRegion.has(region)) return modelId;
+  const profile = availability.profiles.find(([, sources]) => sources.has(region));
+  return profile ? `${profile[0]}${modelId}` : modelId;
 }
 
 /** AWS region as a hostname-safe label ("us-east-1"); also the save-time rule for the field. */

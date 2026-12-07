@@ -230,6 +230,23 @@ describe("bedrockInferenceModelId", () => {
     }
   });
 
+  it("applies the per-model rules AWS documents", () => {
+    const pro = "amazon.nova-pro-v1:0";
+    const micro = "amazon.nova-micro-v1:0";
+    // In-region wins over a profile, including the default region.
+    expect(bedrockInferenceModelId(pro, "us-east-1")).toBe(pro);
+    expect(bedrockInferenceModelId(micro, "us-east-1")).toBe(micro);
+    // London serves both directly and is no EU profile source.
+    expect(bedrockInferenceModelId(pro, "eu-west-2")).toBe(pro);
+    expect(bedrockInferenceModelId(micro, "eu-west-2")).toBe(micro);
+    // Tokyo: Pro has an apac. profile, Micro has none at all.
+    expect(bedrockInferenceModelId(pro, "ap-northeast-1")).toBe(`apac.${pro}`);
+    expect(bedrockInferenceModelId(micro, "ap-northeast-1")).toBe(micro);
+    // Neither in-region nor a source region: the base id, so AWS reports it.
+    expect(bedrockInferenceModelId(pro, "sa-east-1")).toBe(pro);
+    expect(bedrockInferenceModelId(pro, "us-gov-east-1")).toBe(pro);
+  });
+
   it("leaves a profile id unchanged", () => {
     expect(bedrockInferenceModelId("eu.amazon.nova-pro-v1:0", "ap-northeast-1")).toBe(
       "eu.amazon.nova-pro-v1:0"
