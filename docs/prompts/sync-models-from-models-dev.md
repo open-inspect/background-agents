@@ -72,14 +72,16 @@ before editing anything.
    `openai/*`, or `xai/*`). Zen is curated for third-party families (Kimi, GLM, Qwen, MiniMax,
    Gemini, DeepSeek). `opencode-go` mirrors the models Go serves, so a duplicate there is acceptable
    when it is on the live Go list above (`opencode-go/gpt-5.6-luna` and `opencode-go/grok-4.7` are
-   precedent). `google-vertex` is exempt from rules 1 and 2. It excludes nothing: add every NEW
-   `google-vertex` model the report lists, Claude, Gemini, and partner models (`xai/*`,
-   `deepseek-ai/*`) alike, including beta releases and duplicate routes, because Vertex bills the
-   user's own Google Cloud project. Keep the publisher prefix in the ID
-   (`google-vertex/xai/grok-4.7`) and Claude's `@` version suffix. Use the plain model name, with no
-   provider suffix. Also update `docs/AVAILABLE_MODELS.md`, `choosing-a-model.mdx`, and
-   `packages/docs/content/docs/models/google-vertex.mdx` (step 5 below), and the Vertex expectations
-   in `models.test.ts`.
+   precedent). `google-vertex` is exempt from rules 1 and 2 for what it supports: add every NEW
+   Gemini model and every NEW Anthropic or Mistral partner model, including beta releases and
+   duplicate routes, because Vertex bills the user's own Google Cloud project. Keep Claude's `@`
+   version suffix and use the plain model name, with no provider suffix. Skip every other partner
+   publisher (`xai/*`, `deepseek-ai/*`, and so on): Vertex accepts request labels only on Google,
+   Anthropic, and Mistral models, every Vertex request carries the user's labels, and any other
+   model rejects them. Also update `VERTEX_MODEL_IDS` in
+   `packages/sandbox-runtime/src/sandbox_runtime/vertex_provider.py` (a test compares it to the
+   catalog), `docs/AVAILABLE_MODELS.md`, `choosing-a-model.mdx`, and
+   `packages/docs/content/docs/models/google-vertex.mdx`.
 3. **First-party providers (`anthropic`, `openai`, `xai`) are always added** when the model is
    generally available. Pick the name and description in the voice of the neighbouring entries.
 4. **Reasoning efforts**

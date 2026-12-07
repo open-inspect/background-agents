@@ -52,7 +52,6 @@ const KEYLESS: ProviderConnection = { id: "google-vertex", apiKey: false, subscr
 const ALL_VERTEX = VALID_MODELS.filter((id) => id.startsWith("google-vertex/"));
 const CLAUDE = ALL_VERTEX.find((id) => id.includes("@"))!;
 const GEMINI = ALL_VERTEX.find((id) => !id.includes("@"))!;
-const PARTNER = ALL_VERTEX.find((id) => id.split("/").length > 2)!;
 
 describe("google-vertex catalog entry", () => {
   const vertex = getModelProvider("google-vertex")!;
@@ -175,12 +174,11 @@ describe("vertex models", () => {
     expect(DEFAULT_ENABLED_MODELS.some((id) => id.startsWith("google-vertex/"))).toBe(false);
   });
 
-  it("keeps the publisher prefix of partner models in the model part", () => {
-    expect(extractProviderAndModel(PARTNER)).toEqual({
-      provider: "google-vertex",
-      model: PARTNER.slice("google-vertex/".length),
-    });
-    expect(getModelProviderId(PARTNER)).toBe("google-vertex");
+  it("ships only models Vertex accepts request labels for", () => {
+    // Google models and the Anthropic and Mistral partner models; nothing else takes labels.
+    for (const id of vertexModels) {
+      expect(id).toMatch(/^google-vertex\/(claude-|mistral-|codestral-|gemini-)/);
+    }
   });
 
   it("resolves ids containing @ through the id helpers", () => {

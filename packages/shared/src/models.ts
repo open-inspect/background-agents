@@ -722,29 +722,6 @@ export const MODEL_CATALOG = [
         description: "Previous-generation fast Gemini, on Google Vertex AI",
         reasoning: { efforts: ["low", "medium", "high"], default: "high" },
       },
-      // Partner models served through Vertex Model Garden; the upstream id keeps its publisher prefix.
-      {
-        id: "google-vertex/xai/grok-4.7",
-        name: "Grok 4.7",
-        description: "Latest Grok, on Google Vertex AI",
-        reasoning: { efforts: ["low", "medium", "high"], default: "high" },
-      },
-      {
-        id: "google-vertex/xai/grok-4.6",
-        name: "Grok 4.6",
-        description: "Grok for chat, coding, and agentic tools, on Google Vertex AI",
-        reasoning: { efforts: ["low", "medium", "high"], default: "high" },
-      },
-      {
-        id: "google-vertex/deepseek-ai/deepseek-v4.1-flash-1017-maas",
-        name: "DeepSeek V4.1 Flash 1017",
-        description: "Fast DeepSeek, October 17 release, on Google Vertex AI",
-      },
-      {
-        id: "google-vertex/deepseek-ai/deepseek-v4.1-flash-maas",
-        name: "DeepSeek V4.1 Flash",
-        description: "Fast DeepSeek, on Google Vertex AI",
-      },
     ],
   },
   {
