@@ -66,15 +66,21 @@ const openAIIdentityClaimsSchema = z.object({
     .optional(),
 });
 
-/** Claims that carry display facts only; parsed loosely so an odd shape never blocks sign-in. */
-const openAIProfileClaimsSchema = z.object({
-  email: z.unknown().optional(),
-  "https://api.openai.com/profile": z.object({ email: z.unknown().optional() }).optional(),
-  "https://api.openai.com/auth": z.object({ chatgpt_plan_type: z.unknown().optional() }).optional(),
-  organizations: z
-    .array(z.object({ title: z.unknown().optional(), is_default: z.unknown().optional() }))
-    .optional(),
+/**
+ * Display facts only. Each optional container is parsed on its own, so a malformed one never
+ * discards usable fields from the others or blocks sign-in.
+ */
+const openAIProfileContainerSchema = z.object({ email: z.unknown().optional() });
+const openAIAuthContainerSchema = z.object({ chatgpt_plan_type: z.unknown().optional() });
+const openAIOrganizationSchema = z.object({
+  title: z.unknown().optional(),
+  is_default: z.unknown().optional(),
 });
+
+function parseContainer<T>(schema: z.ZodType<T>, value: unknown): T | undefined {
+  const parsed = schema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
 
 function usableString(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -309,13 +315,21 @@ export function extractOpenAIAccountProfile(
   const values: Parameters<typeof buildProviderAccountMetadata>[0] = {};
   for (const token of [tokens.id_token, tokens.access_token]) {
     const payload = decodeJwtPayload(token);
-    const profile = openAIProfileClaimsSchema.safeParse(payload);
-    if (!profile.success) continue;
-    const claims = profile.data;
+    if (!payload || typeof payload !== "object") continue;
+    const claims = payload as Record<string, unknown>;
     values.email ??=
-      usableString(claims.email) ?? usableString(claims["https://api.openai.com/profile"]?.email);
-    values.plan ??= usableString(claims["https://api.openai.com/auth"]?.chatgpt_plan_type);
-    const orgs = claims.organizations ?? [];
+      usableString(claims.email) ??
+      usableString(
+        parseContainer(openAIProfileContainerSchema, claims["https://api.openai.com/profile"])
+          ?.email
+      );
+    values.plan ??= usableString(
+      parseContainer(openAIAuthContainerSchema, claims["https://api.openai.com/auth"])
+        ?.chatgpt_plan_type
+    );
+    const orgs = Array.isArray(claims.organizations)
+      ? claims.organizations.flatMap((org) => parseContainer(openAIOrganizationSchema, org) ?? [])
+      : [];
     values.organizationName ??= usableString(
       (orgs.find((org) => org.is_default === true) ?? orgs[0])?.title
     );

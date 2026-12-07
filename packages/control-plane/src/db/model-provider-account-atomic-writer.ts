@@ -10,7 +10,6 @@ import type { ModelProviderAccount, ModelProviderAccountStatus } from "./model-p
 import {
   ModelProviderAccountStore,
   serializeProviderAccountMetadata,
-  mergeProviderAccountMetadata,
 } from "./model-provider-accounts";
 import type { ProviderAccountMetadata } from "@open-inspect/shared/types/provider-accounts";
 import {
@@ -502,8 +501,9 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
     const encryptedPayload = await this.encryptDeviceCredential(input, input.accountId);
     const nextCredentialVersion = currentCredential.credentialVersion + 1;
     const nextLifecycleVersion = snapshot.lifecycleVersion + 1;
-    // The statement is guarded on lifecycle_version, so merging into the snapshot cannot race.
-    const metadataValue = mergeProviderAccountMetadata(snapshot.account.metadata, input.metadata);
+    // A refresh changes metadata without bumping lifecycle_version, so the metadata write is
+    // guarded on the raw value it merged over; a concurrent change skips only that write.
+    const metadataWrite = await this.accounts.planMetadataWrite(input.accountId, input.metadata);
     const authorizationGuard = this.deviceAuthorizationGuard();
     const guardValues = this.deviceAuthorizationGuardValues(input.authorization, input.now);
     const results = await this.db.batch([
@@ -512,7 +512,7 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           `UPDATE model_provider_accounts
            SET status = 'active', external_account_id = ?, updated_by = ?, last_verified_at = ?,
                updated_at = ?, lifecycle_version = lifecycle_version + 1,
-               metadata = CASE WHEN ? = 1 THEN ? ELSE metadata END
+               metadata = CASE WHEN ? = 1 AND (? = 0 OR metadata IS ?) THEN ? ELSE metadata END
            WHERE id = ? AND provider = ? AND external_account_id IS ?
              AND archived_at IS NULL AND status = ? AND lifecycle_version = ?
              AND EXISTS (${authorizationGuard})
@@ -524,8 +524,10 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           input.authorization.userId,
           input.now,
           input.now,
-          metadataValue === undefined ? 0 : 1,
-          metadataValue ?? null,
+          metadataWrite ? 1 : 0,
+          metadataWrite?.expectedRaw !== undefined ? 1 : 0,
+          metadataWrite?.expectedRaw ?? null,
+          metadataWrite?.value ?? null,
           input.accountId,
           input.authorization.provider,
           input.expectedExternalAccountId,

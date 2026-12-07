@@ -483,6 +483,20 @@ describe("extractOpenAIAccountProfile", () => {
     ).toBe("a@x.io");
   });
 
+  it("keeps usable fields when a sibling display container is malformed", () => {
+    const profile = extractOpenAIAccountProfile({
+      id_token: makeJwt({
+        email: "a@x.io",
+        "https://api.openai.com/profile": null,
+        "https://api.openai.com/auth": { chatgpt_plan_type: "pro" },
+        organizations: [null, { id: "org-1", title: "Org", is_default: true }],
+      }),
+      access_token: makeJwt({}),
+      refresh_token: "rt",
+    });
+    expect(profile).toEqual({ email: "a@x.io", plan: "pro", organizationName: "Org" });
+  });
+
   it("keeps the account id when display claims have odd shapes", () => {
     const tokens: OpenAITokenResponse = {
       id_token: makeJwt({
