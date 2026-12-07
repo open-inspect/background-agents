@@ -154,15 +154,28 @@ function SkippedInvocationRow({ invocation }: { invocation: AutomationInvocation
   );
 }
 
-/** A firing with one repository — today's single-row rendering, unchanged. */
-function SingleRunRow({ invocation }: { invocation: AutomationInvocation }) {
+/** A firing with one repository — flat row, optionally tagged with its repository. */
+function SingleRunRow({
+  invocation,
+  showRunRepository,
+}: {
+  invocation: AutomationInvocation;
+  showRunRepository: boolean;
+}) {
   const run = invocation.runs[0];
   const duration = formatDuration(run.startedAt, run.completedAt);
+  const repoLabel =
+    showRunRepository && run.repoOwner && run.repoName
+      ? formatRepoLabel(run.repoOwner, run.repoName)
+      : null;
   return (
     <div className="px-4 py-3">
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-2 min-w-0">
           {statusBadge(run.status)}
+          {repoLabel && (
+            <span className="text-xs font-medium text-muted-foreground shrink-0">{repoLabel}</span>
+          )}
           {run.sessionTitle && (
             <span className="text-sm text-foreground truncate">{run.sessionTitle}</span>
           )}
@@ -327,11 +340,19 @@ interface RunHistoryProps {
   invocations: AutomationInvocation[];
   total: number;
   loading: boolean;
+  showRunRepository?: boolean;
   onLoadMore?: () => void;
   hasMore: boolean;
 }
 
-export function RunHistory({ invocations, total, loading, onLoadMore, hasMore }: RunHistoryProps) {
+export function RunHistory({
+  invocations,
+  total,
+  loading,
+  showRunRepository = false,
+  onLoadMore,
+  hasMore,
+}: RunHistoryProps) {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const { environments } = useEnvironments();
   // Falls back to the raw id when the environment was renamed away or deleted
@@ -370,7 +391,13 @@ export function RunHistory({ invocations, total, loading, onLoadMore, hasMore }:
             );
           }
           if (invocation.runs.length === 1) {
-            return <SingleRunRow key={invocation.id} invocation={invocation} />;
+            return (
+              <SingleRunRow
+                key={invocation.id}
+                invocation={invocation}
+                showRunRepository={showRunRepository}
+              />
+            );
           }
           return <SkippedInvocationRow key={invocation.id} invocation={invocation} />;
         })}
