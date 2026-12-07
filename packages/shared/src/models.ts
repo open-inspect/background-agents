@@ -946,6 +946,8 @@ const RETIRED_MODEL_REPLACEMENTS: Readonly<Record<string, ValidModel>> = {
   "opencode-go/kimi-k2.7-code": "opencode-go/kimi-k3",
   "opencode-go/hy4-preview": "opencode-go/hy4",
   "opencode-go/hy3": "opencode-go/hy4",
+  // Kept for forks that already list this id: Vertex never shipped it here, but OpenCode did.
+  "google-vertex/gemini-4-argon": "google-vertex/gemini-4-carbon",
   "zai-coding-plan/glm-5.2": "zai-coding-plan/glm-5.4",
   "deepseek/deepseek-v4-flash": "deepseek/deepseek-flash",
 };

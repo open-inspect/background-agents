@@ -737,6 +737,13 @@ describe("model utilities", () => {
 });
 
 describe("Google Vertex reasoning efforts", () => {
+  it("maps the retired Vertex gemini-4-argon id to its replacement", () => {
+    const replacement = getValidModelOrReplacement("google-vertex/gemini-4-argon");
+    expect(replacement).toBe("google-vertex/gemini-4-carbon");
+    expect(isValidModel(replacement!)).toBe(true);
+    expect(isValidModel("google-vertex/gemini-4-argon")).toBe(false);
+  });
+
   it("lists a default effort that is among the model's efforts", () => {
     const models = MODEL_CATALOG.flatMap((group) => group.models).filter((model) =>
       model.id.startsWith("google-vertex/")
