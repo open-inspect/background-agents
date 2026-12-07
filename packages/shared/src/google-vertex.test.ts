@@ -171,12 +171,29 @@ describe("vertex models", () => {
       "google-vertex/claude-haiku-5-5@default",
       "google-vertex/claude-sonnet-5-5@default",
       "google-vertex/claude-opus-5-5@default",
+      "google-vertex/claude-fable-5-1@default",
       "google-vertex/claude-fable-5-2@default",
+      "google-vertex/gemini-4-argon",
       "google-vertex/gemini-4-carbon",
       "google-vertex/gemini-4-neon",
       GEMINI,
+      "google-vertex/gemini-3.8-flash",
+      "google-vertex/xai/grok-4.7",
+      "google-vertex/xai/grok-4.6",
+      "google-vertex/deepseek-ai/deepseek-v4.1-flash-1017-maas",
+      "google-vertex/deepseek-ai/deepseek-v4.1-flash-maas",
     ]);
     expect(DEFAULT_ENABLED_MODELS.some((id) => id.startsWith("google-vertex/"))).toBe(false);
+  });
+
+  it("keeps the publisher prefix of partner models in the model part", () => {
+    expect(extractProviderAndModel("google-vertex/xai/grok-4.7")).toEqual({
+      provider: "google-vertex",
+      model: "xai/grok-4.7",
+    });
+    expect(getModelProviderId("google-vertex/deepseek-ai/deepseek-v4.1-flash-maas")).toBe(
+      "google-vertex"
+    );
   });
 
   it("resolves ids containing @ through the id helpers", () => {

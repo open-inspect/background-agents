@@ -76,7 +76,6 @@ const ZEN_MODELS = [
   "opencode/gemini-4-carbon",
   "opencode/gemini-4-argon",
   "opencode/gemini-3.8-flash",
-  "opencode/gemini-3.7-flash",
 ] as const;
 
 const GO_MODELS = [
@@ -744,18 +743,34 @@ describe("Google Vertex reasoning efforts", () => {
     "google-vertex/claude-haiku-5-5@default": ["none", ...CLAUDE],
     "google-vertex/claude-sonnet-5-5@default": CLAUDE,
     "google-vertex/claude-opus-5-5@default": CLAUDE,
+    "google-vertex/claude-fable-5-1@default": CLAUDE,
     "google-vertex/claude-fable-5-2@default": CLAUDE,
+    "google-vertex/gemini-4-argon": ["low", "medium", "high"],
     "google-vertex/gemini-4-carbon": ["low", "medium", "high"],
     "google-vertex/gemini-4-neon": ["low", "medium", "high", "xhigh"],
     "google-vertex/gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
+    "google-vertex/gemini-3.8-flash": ["low", "medium", "high"],
+    "google-vertex/xai/grok-4.7": ["low", "medium", "high"],
+    "google-vertex/xai/grok-4.6": ["low", "medium", "high"],
   };
+  // Toggle-only upstream: no effort variants.
+  const NO_EFFORTS = [
+    "google-vertex/deepseek-ai/deepseek-v4.1-flash-1017-maas",
+    "google-vertex/deepseek-ai/deepseek-v4.1-flash-maas",
+  ];
 
   it("lists exactly the OpenCode variants per model, with the default among them", () => {
     const models = MODEL_CATALOG.flatMap((group) => group.models).filter((model) =>
       model.id.startsWith("google-vertex/")
     );
-    expect(models.map((model) => model.id).sort()).toEqual(Object.keys(EXPECTED).sort());
+    expect(models.map((model) => model.id).sort()).toEqual(
+      [...Object.keys(EXPECTED), ...NO_EFFORTS].sort()
+    );
     for (const model of models) {
+      if (NO_EFFORTS.includes(model.id)) {
+        expect("reasoning" in model).toBe(false);
+        continue;
+      }
       expect("reasoning" in model && model.reasoning.efforts).toEqual(EXPECTED[model.id]);
       expect(EXPECTED[model.id]).toContain("reasoning" in model ? model.reasoning.default : "");
     }

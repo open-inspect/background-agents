@@ -117,7 +117,6 @@ so the Muse entries offer the levels above it.
 | `opencode/gemini-4-carbon`                | Gemini 4 Carbon                | Google        | low, medium, high             | high           |
 | `opencode/gemini-4-argon`                 | Gemini 4 Argon                 | Google        | low, medium, high             | high           |
 | `opencode/gemini-3.8-flash`               | Gemini 3.8 Flash               | Google        | low, medium, high             | high           |
-| `opencode/gemini-3.7-flash`               | Gemini 3.7 Flash               | Google        | low, medium, high             | high           |
 
 ## OpenCode Go
 
@@ -225,15 +224,22 @@ Runs on OpenCode only. Opt-in group. Credential: a Google Vertex AI service acco
 access (application default credentials supplied by the sandbox), connected under Settings > Model
 Providers. Setup guide: <https://docs.backgroundagents.dev/models/google-vertex>.
 
-| Model ID                                  | Display name               | Description                                      | Reasoning efforts                   | Default effort |
-| ----------------------------------------- | -------------------------- | ------------------------------------------------ | ----------------------------------- | -------------- |
-| `google-vertex/claude-haiku-5-5@default`  | Claude Haiku 5.5 (Vertex)  | Fast and efficient, on Google Vertex AI          | none, low, medium, high, xhigh, max | high           |
-| `google-vertex/claude-sonnet-5-5@default` | Claude Sonnet 5.5 (Vertex) | Balanced and intelligent, on Google Vertex AI    | low, medium, high, xhigh, max       | high           |
-| `google-vertex/claude-opus-5-5@default`   | Claude Opus 5.5 (Vertex)   | Long-running agentic coding, on Google Vertex AI | low, medium, high, xhigh, max       | high           |
-| `google-vertex/claude-fable-5-2@default`  | Claude Fable 5.2 (Vertex)  | Most capable Claude, on Google Vertex AI         | low, medium, high, xhigh, max       | high           |
-| `google-vertex/gemini-4-carbon`           | Gemini 4 Carbon            | Most capable Gemini, on Google Vertex AI         | low, medium, high                   | high           |
-| `google-vertex/gemini-4-neon`             | Gemini 4 Neon              | Balanced Gemini, on Google Vertex AI             | low, medium, high, xhigh            | high           |
-| `google-vertex/gemini-4-hydrogen`         | Gemini 4 Hydrogen          | Cheapest Gemini, on Google Vertex AI             | low, medium, high, xhigh            | medium         |
+| Model ID                                                  | Display name             | Description                                                            | Reasoning efforts                   | Default effort |
+| --------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------- | ----------------------------------- | -------------- |
+| `google-vertex/claude-haiku-5-5@default`                  | Claude Haiku 5.5         | Fast and efficient, on Google Vertex AI                                | none, low, medium, high, xhigh, max | high           |
+| `google-vertex/claude-sonnet-5-5@default`                 | Claude Sonnet 5.5        | Balanced and intelligent, on Google Vertex AI                          | low, medium, high, xhigh, max       | high           |
+| `google-vertex/claude-opus-5-5@default`                   | Claude Opus 5.5          | Long-running agentic coding, on Google Vertex AI                       | low, medium, high, xhigh, max       | high           |
+| `google-vertex/claude-fable-5-1@default`                  | Claude Fable 5.1         | Demanding reasoning and long-horizon agentic work, on Google Vertex AI | low, medium, high, xhigh, max       | high           |
+| `google-vertex/claude-fable-5-2@default`                  | Claude Fable 5.2         | Most capable Claude, on Google Vertex AI                               | low, medium, high, xhigh, max       | high           |
+| `google-vertex/gemini-4-argon`                            | Gemini 4 Argon           | Fast Gemini, on Google Vertex AI                                       | low, medium, high                   | high           |
+| `google-vertex/gemini-4-carbon`                           | Gemini 4 Carbon          | Most capable Gemini, on Google Vertex AI                               | low, medium, high                   | high           |
+| `google-vertex/gemini-4-neon`                             | Gemini 4 Neon            | Balanced Gemini, on Google Vertex AI                                   | low, medium, high, xhigh            | high           |
+| `google-vertex/gemini-4-hydrogen`                         | Gemini 4 Hydrogen        | Cheapest Gemini, on Google Vertex AI                                   | low, medium, high, xhigh            | medium         |
+| `google-vertex/gemini-3.8-flash`                          | Gemini 3.8 Flash         | Previous-generation fast Gemini, on Google Vertex AI                   | low, medium, high                   | high           |
+| `google-vertex/xai/grok-4.7`                              | Grok 4.7                 | Latest Grok, on Google Vertex AI                                       | low, medium, high                   | high           |
+| `google-vertex/xai/grok-4.6`                              | Grok 4.6                 | Grok for chat, coding, and agentic tools, on Google Vertex AI          | low, medium, high                   | high           |
+| `google-vertex/deepseek-ai/deepseek-v4.1-flash-1017-maas` | DeepSeek V4.1 Flash 1017 | Fast DeepSeek, October 17 release, on Google Vertex AI                 | Not supported                       | N/A            |
+| `google-vertex/deepseek-ai/deepseek-v4.1-flash-maas`      | DeepSeek V4.1 Flash      | Fast DeepSeek, on Google Vertex AI                                     | Not supported                       | N/A            |
 
 ## How models are added and removed
 
