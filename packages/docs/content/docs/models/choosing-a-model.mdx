@@ -4,7 +4,7 @@ description: Enable models for your workspace, pick a model and effort in the co
 audience: team-owner
 owner: platform
 status: published
-lastReviewed: "2026-10-26"
+lastReviewed: "2026-12-07"
 relatedCode:
   - packages/shared/src/models.ts
   - packages/shared/src/harnesses.ts
@@ -15,6 +15,7 @@ relatedCode:
   - packages/web/src/components/model-reasoning-selector.tsx
   - packages/web/src/components/settings/models-settings.tsx
   - docs/AVAILABLE_MODELS.md
+  - docs/prompts/sync-models-from-models-dev.md
   - docs/SECRETS.md
 ---
 
@@ -247,6 +248,29 @@ Runs on OpenCode only. Opt-in group. Credential: a Google Vertex AI service acco
 ## The same model behind several gateways
 
 Some models appear more than once because they are reachable through more than one provider, each billed differently. `opencode-go/grok-4.6` and `xai/grok-4.6` are the same Grok model behind two gateways. The same goes for `opencode-go/grok-4.7` and `xai/grok-4.7`, `opencode-go/gpt-6-luna` and `openai/gpt-6-luna`, and `opencode-go/claude-haiku-5-5` and `anthropic/claude-haiku-5-5`. `opencode-go/glm-5.2`, `opencode/glm-5.2`, and `zai-coding-plan/glm-5.2` are the same GLM model behind three. `opencode/gemini-4-argon` and `opencode-go/gemini-4-argon` are the same Gemini model on Zen and Go: one `OPENCODE_API_KEY` serves both, billed per token on Zen and against the subscription allowance on Go. Pick the entry whose billing you want.
+
+## How models are added and removed
+
+The model catalog is synced periodically against [models.dev](https://models.dev). Because models.dev can lag behind gateway changes, OpenCode Zen and OpenCode Go entries are also verified against the live Zen and Go model lists.
+
+### What gets added
+
+Only text-output, tool-calling chat models from already-implemented providers are added; adding a new provider requires separate credential, authentication, and routing support.
+
+- **First-party providers (Anthropic, OpenAI, xAI):** Generally available releases are added as they ship. OpenAI models receive Codex harness support only once the pinned Codex CLI release supports them.
+- **OpenCode Zen:** Curated for third-party model families served on the live Zen gateway (such as Kimi, GLM, Qwen, MiniMax, Gemini, DeepSeek, Mistral, and Muse). Models already shipped directly under Anthropic, OpenAI, or xAI are skipped on Zen.
+- **OpenCode Go:** Mirrors the chat models served on the live Go gateway, including models that also appear under first-party providers so you can bill them against a Go subscription.
+- **Other providers:** Eligible generally available models for implemented providers are added within each group's existing opt-in setting. Adding models does not change whether a group is enabled by default.
+- **Skipped:** Dated snapshots, `-latest` aliases, aliases of models already shipped under another ID, `-free` and `-contributor` gateway tiers, previews without a stable release, specialized or gated variants (such as `-healthcare`), and non-text or non-tool-calling models.
+
+For OpenCode Zen and Go, reasoning effort levels match models.dev (excluding `minimal`, which Open-Inspect does not offer; models that only expose a thinking toggle or token budget have no Effort row). For first-party providers, reasoning efforts follow Open-Inspect's per-family configuration.
+
+### What gets removed
+
+- **Deprecated models:** Any model marked deprecated upstream in models.dev is removed from the catalog.
+- **Retired gateway models:** A model that merely disappears from models.dev is not removed on that signal alone, since models.dev can lag. For OpenCode Zen and OpenCode Go, a shipped model that is also absent from the live gateway list is removed because requests to it fail at runtime.
+- **Saved selections:** When a model is removed, saved preferences, automations, and integration settings automatically resolve to the newest remaining model in the same family, or fall back to the deployment default if no same-family replacement exists.
+- **Deployment default:** The deployment default model is never removed while it is the default. When a newer generally available release supersedes it in the same family, the default moves forward first (staying in a default-enabled group), while the previous default remains available until it is deprecated.
 
 ## Defaults for integrations and automations
 

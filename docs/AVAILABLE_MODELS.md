@@ -234,3 +234,52 @@ Providers. Setup guide: <https://docs.backgroundagents.dev/models/google-vertex>
 | `google-vertex/gemini-4-carbon`           | Gemini 4 Carbon            | Most capable Gemini, on Google Vertex AI         | low, medium, high                   | high           |
 | `google-vertex/gemini-4-neon`             | Gemini 4 Neon              | Balanced Gemini, on Google Vertex AI             | low, medium, high, xhigh            | high           |
 | `google-vertex/gemini-4-hydrogen`         | Gemini 4 Hydrogen          | Cheapest Gemini, on Google Vertex AI             | low, medium, high, xhigh            | medium         |
+
+## How models are added and removed
+
+The catalog in `packages/shared/src/models.ts` is synced periodically against
+[models.dev](https://models.dev) (see
+[the catalog sync prompt](prompts/sync-models-from-models-dev.md)). Because models.dev can lag
+behind gateway changes, `opencode/*` (Zen) and `opencode-go/*` (Go) entries are also verified
+against the live Zen and Go gateway model lists.
+
+### What gets added
+
+Only text-output, tool-calling chat models for already-implemented providers are added; new
+providers require separate credential, authentication, and routing support.
+
+- **First-party providers (`anthropic`, `openai`, `xai`):** Generally available releases are always
+  added. OpenAI models get Codex harness support only when the Codex release pinned in
+  `packages/sandbox-images/toolchain.json` accepts them.
+- **OpenCode Zen (`opencode/*`):** Curated for third-party model families served on the live Zen
+  gateway (such as Kimi, GLM, Qwen, MiniMax, Gemini, DeepSeek, Mistral, and Muse). Entries that
+  duplicate a model already shipped under `anthropic/*`, `openai/*`, or `xai/*` are skipped.
+- **OpenCode Go (`opencode-go/*`):** Mirrors the chat models served on the live Go gateway,
+  including models also shipped under first-party providers so usage can bill against a Go
+  subscription.
+- **Other implemented providers:** Eligible generally available models are added without changing
+  whether their group has `enabledByDefault`.
+- **Skipped:** Dated pins, `-latest` aliases, aliases of models already shipped under another ID,
+  `-free` and `-contributor` gateway tiers, previews without a stable release, specialized or gated
+  variants (such as `-healthcare`), and non-text or non-tool-calling models.
+
+For `opencode/*` and `opencode-go/*`, reasoning efforts copy models.dev's `effort` values (omitting
+`minimal`, which Open-Inspect does not support; models that only expose a thinking toggle or token
+budget get no `reasoning` block). For first-party providers, reasoning efforts follow our per-family
+contract.
+
+### What gets removed
+
+- **Deprecated upstream:** Every model marked deprecated in models.dev is removed from the catalog.
+- **Missing upstream:** A model is not removed solely because it is absent from models.dev, which
+  can lag. For `opencode/*` and `opencode-go/*`, a shipped model that is also absent from the live
+  gateway list is removed because calls to it fail at runtime.
+- **Saved selections:** Each removed model gets a replacement mapping in
+  `RETIRED_MODEL_REPLACEMENTS` (`packages/shared/src/models.ts`) pointing to the newest remaining
+  model in the same family (or falls back to `DEFAULT_MODEL` if no same-family replacement is in the
+  catalog). Existing mappings targeting a newly removed model are repointed so no mapping ever
+  targets a removed ID.
+- **Deployment default:** The `default: true` model is never removed directly. When a newer
+  generally available model supersedes it in the same family, the default moves forward first
+  (staying in a group with `enabledByDefault: true`), while the previous default stays in the
+  catalog until it is deprecated.
