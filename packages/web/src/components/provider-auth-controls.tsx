@@ -6,7 +6,10 @@ import type {
   ProviderAuthSelection,
   SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
-import { SUBSCRIPTION_PROVIDER_DISPLAY_METADATA } from "@open-inspect/shared/types/provider-accounts";
+import {
+  SUBSCRIPTION_PROVIDER_DISPLAY_METADATA,
+  isPersonalProvider,
+} from "@open-inspect/shared/types/provider-accounts";
 import {
   HARNESS_IDS,
   getHarnessLabel,
@@ -50,6 +53,9 @@ const DEFAULT_MARKER = "Default";
 const API_KEY = "api_key"; // The default API key, when the stored keys are not listed.
 const ACCOUNT_PREFIX = "account:";
 const KEY_PREFIX = "key:";
+/** A personal subscription with no default account: the session asks its owner to sign in. */
+const SIGN_IN = "sign_in";
+const SIGN_IN_LABEL = "Sign in during the session";
 
 const DEFAULT_VARIANT = "select";
 const DEFAULT_DISABLED = false;
@@ -144,6 +150,9 @@ export function ProviderAuthControls({
   const keyOptionValue = (key: { id: string }) => `${KEY_PREFIX}${key.id}`;
   const defaultKey = keys.find((key) => key.isDefault) ?? keys[0];
   const defaultKeyOption = defaultKey ? keyOptionValue(defaultKey) : API_KEY;
+  // A personal subscription (Google) has no API key: without a default account the session
+  // signs in, and the provider is offered only on a harness that runs it.
+  const personal = isPersonalProvider(provider);
 
   // The connection used when nothing is pinned: the default connection when this harness can use
   // it (a key always can), else the default API key.
@@ -160,7 +169,9 @@ export function ProviderAuthControls({
         ? accountOptionValue(defaultAccount)
         : defaultValue && accountsSelectable
           ? undefined // the default account is not usable: unidentified
-          : defaultKeyOption;
+          : personal
+            ? SIGN_IN
+            : defaultKeyOption;
 
   const explicitKey =
     value?.mode === "api_key" && value.accountId
@@ -191,6 +202,7 @@ export function ProviderAuthControls({
   const optionLabel = (option: string): string => {
     if (option === POLICY) return `Unavailable account · ${DEFAULT_MARKER}`;
     if (option === UNKNOWN_DEFAULT) return UNKNOWN_DEFAULT_LABEL;
+    if (option === SIGN_IN) return withDefault(option, SIGN_IN_LABEL);
     if (option === API_KEY) {
       return withDefault(
         option,
@@ -248,14 +260,19 @@ export function ProviderAuthControls({
       title: account.externalAccountId ?? undefined,
       disabled: !accountsSelectable,
     })),
-    ...(keysListed
-      ? keys.map((key) => ({
-          value: keyOptionValue(key),
-          label: optionLabel(keyOptionValue(key)),
-          disabled: false,
-        }))
-      : [{ value: API_KEY, label: optionLabel(API_KEY), disabled: apiKeyUnavailable }]),
+    ...(personal
+      ? defaultOption === SIGN_IN
+        ? [{ value: SIGN_IN, label: optionLabel(SIGN_IN), disabled: false }]
+        : []
+      : keysListed
+        ? keys.map((key) => ({
+            value: keyOptionValue(key),
+            label: optionLabel(keyOptionValue(key)),
+            disabled: false,
+          }))
+        : [{ value: API_KEY, label: optionLabel(API_KEY), disabled: apiKeyUnavailable }]),
   ];
+  if (personal && (harness === undefined || !accountsSelectable)) return null;
   const options = hideUnusable
     ? allOptions.filter((option) => !option.disabled || option.value === selected)
     : allOptions;
@@ -336,9 +353,11 @@ export function ProviderAuthControls({
       </Select>
       <p className="text-xs text-muted-foreground">
         {helpText ??
-          (accountsSelectable
-            ? `Provider-account mode overrides this provider's ${credential} for the session.`
-            : `${getHarnessLabel(harness!)} runs ${providerName} on its ${credential}; connected accounts need ${needsLabel || "another harness"}.`)}
+          (personal
+            ? "Uses your own subscription. Without a connected account, the session asks you to sign in; automations need an account you first connected by signing in from a session."
+            : accountsSelectable
+              ? `Provider-account mode overrides this provider's ${credential} for the session.`
+              : `${getHarnessLabel(harness!)} runs ${providerName} on its ${credential}; connected accounts need ${needsLabel || "another harness"}.`)}
       </p>
     </div>
   );

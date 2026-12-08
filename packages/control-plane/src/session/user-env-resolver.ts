@@ -25,6 +25,7 @@ import {
   SUBSCRIPTION_PROVIDER_DISPLAY_METADATA,
   SUBSCRIPTION_PROVIDER_IDS,
   isKeylessSubscriptionProvider,
+  isPersonalProvider,
   type ProviderAuthMode,
   type SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
@@ -150,7 +151,10 @@ export class UserEnvResolver {
         provider_account_id: accountId,
         status: account.status,
       });
-      return `The connected ${subscription} account for this session ${state}. Reconnect it in Settings, then start a new session.`;
+      const remedy = isPersonalProvider(provider)
+        ? "Remove it under Settings > Model Providers, then start a new session to sign in again."
+        : "Reconnect it in Settings, then start a new session.";
+      return `The connected ${subscription} account for this session ${state}. ${remedy}`;
     }
     return null;
   }

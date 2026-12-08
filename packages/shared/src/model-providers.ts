@@ -20,6 +20,7 @@ export type ModelProviderId =
   | "kimi-code-plan-global"
   | "amazon-bedrock"
   | "google-vertex"
+  | "google"
   | "noop";
 
 export type CredentialField = {
@@ -60,12 +61,15 @@ export interface ModelProviderDefinition {
      * no OAuth and no tokens. The account stores only the non-secret `fields` (project and
      * location, or region) and the sandbox supplies the credentials (Application Default
      * Credentials, the AWS default credential chain, workload identity) itself.
+     * `harness_sign_in` providers are signed in from inside a session by the harness itself;
+     * Settings never connects them.
      */
     kind:
       | "device_authorization"
       | "authorization_code"
       | "application_default_credentials"
-      | "aws_default_credentials";
+      | "aws_default_credentials"
+      | "harness_sign_in";
     /** Where the user manages the subscription on the provider's own site. */
     manageUrl?: string;
     /** The non-secret configuration a keyless subscription stores; none for OAuth kinds. */
@@ -307,6 +311,13 @@ export const MODEL_PROVIDERS = [
       ],
     },
     modelIdPrefixes: ["amazon-bedrock"],
+  },
+  {
+    id: "google",
+    displayName: "Google",
+    // Personal Google AI subscription, signed in by the Antigravity harness. No API-key mode.
+    subscription: { kind: "harness_sign_in" },
+    modelIdPrefixes: ["google"],
   },
   {
     id: "noop",

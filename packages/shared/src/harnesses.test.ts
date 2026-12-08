@@ -10,6 +10,7 @@ import {
   getValidHarnessOrDefault,
   getHarnessReasoningConfig,
   harnessSupportsModel,
+  harnessRunsOnOwnerSubscription,
   harnessSupportsProviderAuth,
   isValidHarness,
   selectedProviderAuthModes,
@@ -54,7 +55,7 @@ describe("harness selection policy", () => {
 
 describe("harness catalog", () => {
   it("lists only harnesses the runtime can boot, built-in first", () => {
-    expect(HARNESS_IDS).toEqual(["opencode", "claude", "codex"]);
+    expect(HARNESS_IDS).toEqual(["opencode", "claude", "codex", "antigravity"]);
     expect(DEFAULT_HARNESS).toBe("opencode");
   });
 
@@ -74,9 +75,9 @@ describe("harness catalog", () => {
 });
 
 describe("harnessSupportsModel", () => {
-  it("lets OpenCode run every catalog model", () => {
+  it("lets OpenCode run every catalog model except Antigravity's", () => {
     for (const model of VALID_MODELS) {
-      expect(harnessSupportsModel("opencode", model)).toBe(true);
+      expect(harnessSupportsModel("opencode", model)).toBe(!model.startsWith("google/"));
     }
   });
 
@@ -93,7 +94,9 @@ describe("harnessSupportsModel", () => {
     expect(
       filtered.every((model) => model.startsWith("anthropic/") || model.startsWith("noop/"))
     ).toBe(true);
-    expect(filterModelsForHarness("opencode", VALID_MODELS)).toEqual([...VALID_MODELS]);
+    expect(filterModelsForHarness("opencode", VALID_MODELS)).toEqual(
+      VALID_MODELS.filter((model) => !model.startsWith("google/"))
+    );
   });
 });
 
@@ -267,5 +270,71 @@ describe("getHarnessesForProviderAuth", () => {
     expect(getHarnessesForProviderAuth("deepseek", "api_key")).toEqual(["opencode"]);
     expect(getHarnessesForProviderAuth("deepseek", "provider_account")).toEqual([]);
     expect(getHarnessesForProviderAuth("noop", "api_key")).toEqual([...HARNESS_IDS]);
+  });
+});
+
+describe("Antigravity harness", () => {
+  const GOOGLE_MODELS = VALID_MODELS.filter((model) => model.startsWith("google/"));
+
+  it("is the only harness that runs on its owner's personal subscription", () => {
+    expect(HARNESS_IDS.filter(harnessRunsOnOwnerSubscription)).toEqual(["antigravity"]);
+  });
+
+  it("is a strict harness that binds MCP servers once", () => {
+    expect(HARNESS_CATALOG.antigravity).toMatchObject({
+      label: "Antigravity",
+      selectionPolicy: "strict",
+      modelFamilies: ["google"],
+      providerAuth: { google: ["provider_account"] },
+      personalMcp: false,
+    });
+  });
+
+  it("runs Google models, and only Google and noop models", () => {
+    expect(GOOGLE_MODELS).toEqual([
+      "google/gemini-4-neon",
+      "google/gemini-4-carbon",
+      "google/gemini-4-hydrogen",
+    ]);
+    expect(filterModelsForHarness("antigravity", VALID_MODELS)).toEqual(
+      VALID_MODELS.filter((model) => model.startsWith("google/") || model.startsWith("noop/"))
+    );
+    expect(checkHarnessCompatibility("antigravity", "anthropic/claude-sonnet-4-6")?.code).toBe(
+      "model"
+    );
+    expect(checkHarnessCompatibility("antigravity", "openai/gpt-6-sol")?.code).toBe("model");
+  });
+
+  it("is the only harness that runs Google models", () => {
+    for (const harness of HARNESS_IDS.filter((id) => id !== "antigravity")) {
+      for (const model of GOOGLE_MODELS) {
+        expect(harnessSupportsModel(harness, model)).toBe(false);
+      }
+      expect(harnessSupportsModel(harness, "google/unknown-model")).toBe(false);
+    }
+  });
+
+  it("validates Google reasoning efforts", () => {
+    expect(getHarnessReasoningConfig("antigravity", "google/gemini-4-neon")).toEqual({
+      efforts: ["low", "medium", "high", "xhigh"],
+      default: "high",
+    });
+    expect(
+      checkHarnessCompatibility("antigravity", "google/gemini-4-carbon", undefined, "xhigh")
+    ).toBeNull();
+    expect(
+      checkHarnessCompatibility("antigravity", "google/gemini-4-carbon", undefined, "max")?.code
+    ).toBe("reasoning_effort");
+  });
+
+  it("accepts a connected account or an in-session sign-in, never an API key", () => {
+    expect(harnessSupportsProviderAuth("antigravity", "google", "provider_account")).toBe(true);
+    expect(harnessSupportsProviderAuth("antigravity", "google", "api_key")).toBe(false);
+    expect(harnessSupportsProviderAuth("codex", "google", "provider_account")).toBe(false);
+    expect(
+      checkHarnessCompatibility("antigravity", "google/gemini-4-neon", { google: "api_key" })?.code
+    ).toBe("provider_auth");
+    // No auth row: the session signs in.
+    expect(checkHarnessCompatibility("antigravity", "google/gemini-4-neon", {})).toBeNull();
   });
 });

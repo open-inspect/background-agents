@@ -12,7 +12,11 @@ import {
   type HarnessCompatibilityError,
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
-import type { ModelProviderId, ProviderConnection } from "@open-inspect/shared/model-providers";
+import {
+  getModelProvider,
+  type ModelProviderId,
+  type ProviderConnection,
+} from "@open-inspect/shared/model-providers";
 import {
   DEFAULT_MODEL,
   getModelProviderId,
@@ -184,6 +188,25 @@ export async function resolveHarnessSelection(
   };
 }
 
+export const UNATTENDED_SIGN_IN_REQUIRED_MESSAGE =
+  "Connect a Google AI subscription by starting an Antigravity session first.";
+
+/**
+ * A run nobody watches cannot complete an in-session sign-in, so a provider
+ * that signs in inside the session must already be bound to a connected
+ * account: no row for it means the harness would ask for a sign-in. Returns
+ * the refusal, or null when the run can proceed.
+ */
+export function checkUnattendedProviderAuth(
+  model: string,
+  providerAuthModes: Readonly<Partial<Record<string, ProviderAuthMode>>>
+): string | null {
+  const provider = getModelProviderId(model);
+  if (!provider || getModelProvider(provider)?.subscription?.kind !== "harness_sign_in")
+    return null;
+  return providerAuthModes[provider] === undefined ? UNATTENDED_SIGN_IN_REQUIRED_MESSAGE : null;
+}
+
 /**
  * A legacy harness keeps an explicit catalog model as is and defaults anything else. When the
  * default's provider is not connected, the first enabled model the harness can run from a
@@ -237,7 +260,8 @@ export async function validateHarnessExecution(
   db: SqlDatabase,
   input: { harness: HarnessId; model: string; reasoningEffort?: string | null },
   providerAuthModes?: Readonly<Partial<Record<string, ProviderAuthMode>>>,
-  providerConnections?: readonly ProviderConnection[]
+  providerConnections?: readonly ProviderConnection[],
+  options: { unattended?: boolean } = {}
 ): Promise<void> {
   assertModelProviderConnected(input.harness, input.model, providerConnections);
   if (getHarnessCapabilities(input.harness).selectionPolicy === "legacy_fallback") return;
@@ -249,6 +273,11 @@ export async function validateHarnessExecution(
     input.reasoningEffort
   );
   if (incompatible) throw HarnessAdmissionError.fromCompatibility(incompatible);
+  const signIn =
+    options.unattended && providerAuthModes
+      ? checkUnattendedProviderAuth(input.model, providerAuthModes)
+      : null;
+  if (signIn) throw new HarnessAdmissionError(signIn, 409);
 }
 
 /** Validate live defaults on save, but never turn them into persisted automation pins. */
@@ -256,16 +285,21 @@ export async function validateHarnessAutomationAuth(
   db: SqlDatabase,
   harness: HarnessId,
   model: string,
-  explicit: ModelProviderSelections
+  explicit: ModelProviderSelections,
+  ownerUserId: string | null
 ): Promise<void> {
   if (getHarnessCapabilities(harness).selectionPolicy === "legacy_fallback") return;
-  const resolved = await resolveSessionProviderAuth(db, { harness, unattended: true, explicit });
-  const incompatible = checkHarnessCompatibility(
+  const resolved = await resolveSessionProviderAuth(db, {
     harness,
-    model,
-    Object.fromEntries(resolved.map((auth) => [auth.provider, auth.authMode]))
-  );
+    unattended: true,
+    explicit,
+    ownerUserId,
+  });
+  const modes = Object.fromEntries(resolved.map((auth) => [auth.provider, auth.authMode]));
+  const incompatible = checkHarnessCompatibility(harness, model, modes);
   if (incompatible) throw HarnessAdmissionError.fromCompatibility(incompatible);
+  const signIn = checkUnattendedProviderAuth(model, modes);
+  if (signIn) throw new HarnessAdmissionError(signIn, 409);
 }
 
 /**

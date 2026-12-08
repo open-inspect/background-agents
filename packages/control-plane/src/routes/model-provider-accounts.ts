@@ -22,6 +22,7 @@ import {
   startProviderAuthorizationCodeRequestSchema,
   startProviderDeviceAuthorizationRequestSchema,
   subscriptionProviderIdSchema,
+  isPersonalProvider,
   type SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
 import { Hono } from "hono";
@@ -62,6 +63,10 @@ import {
   ProviderDefaultStore,
 } from "../db/provider-account-defaults";
 import { SessionIndexStore } from "../db/session-index";
+import {
+  ProviderUserDefaultConstraintError,
+  ProviderUserDefaultStore,
+} from "../db/provider-account-user-defaults";
 import { attachPublicConfig } from "../model-provider-accounts/public-config";
 import {
   ModelProviderAccountService,
@@ -250,6 +255,12 @@ const ACCOUNTS_READ = admit({
   cacheControl: PRIVATE_NO_STORE,
   authorization: requirePermission("provider_accounts.read"),
 });
+/** The caller's own personal-provider accounts: members hold this, tokens never do. */
+const OWN_ACCOUNTS_MANAGE = admit({
+  ...SCM_AGNOSTIC_HUMAN_USER_ROUTE,
+  cacheControl: PRIVATE_NO_STORE,
+  authorization: requirePermission("provider_accounts.manage_own"),
+});
 const ACCOUNTS_MANAGE = admit({
   ...SCM_AGNOSTIC_HUMAN_USER_ROUTE,
   cacheControl: PRIVATE_NO_STORE,
@@ -258,11 +269,25 @@ const ACCOUNTS_MANAGE = admit({
 
 export const modelProviderAccountRoutes = new Hono<ControlPlaneHonoEnv>();
 
+/**
+ * Personal-provider accounts (Google) are visible only to the user who
+ * connected them; to everyone else, administrators included, they do not
+ * exist, so no installation-account route reads or changes them.
+ */
+function visibleTo(userId: string, account: ModelProviderAccount): boolean {
+  return !isPersonalProvider(account.provider) || account.createdBy === userId;
+}
+
+const personalDefaultRequestSchema = z.strictObject({
+  providerAccountId: z.string().regex(MODEL_PROVIDER_ACCOUNT_ID_PATTERN),
+});
 modelProviderAccountRoutes.get("/model-provider-accounts", ACCOUNTS_READ, (c) =>
   dispatch(c, async (request, env, _params, ctx) => {
     const query = parseQuery(request, accountListQuerySchema);
     if (query instanceof Response) return query;
-    const listed = await service(env, ctx).list(query.provider, query.archived);
+    const listed = (await service(env, ctx).list(query.provider, query.archived)).filter(
+      (account) => visibleTo(ctx.principal.userId, account)
+    );
     return json({
       accounts: await withConfig(
         env,
@@ -428,9 +453,12 @@ modelProviderAccountRoutes.get("/model-provider-accounts/:id", ACCOUNTS_READ, (c
     const id = accountId(params.id);
     if (id instanceof Response) return id;
     const accounts = service(env, ctx);
-    return accountOperation(ctx, async () =>
-      json({ account: await withConfigOne(env, ctx, await accounts.get(id)) })
-    );
+    return accountOperation(ctx, async () => {
+      const account = await accounts.get(id);
+      if (!visibleTo(ctx.principal.userId, account))
+        return error("Provider account not found", 404);
+      return json({ account: await withConfigOne(env, ctx, account) });
+    });
   })
 );
 modelProviderAccountRoutes.patch("/model-provider-accounts/:id", ACCOUNTS_MANAGE, (c) =>
@@ -440,15 +468,17 @@ modelProviderAccountRoutes.patch("/model-provider-accounts/:id", ACCOUNTS_MANAGE
     const body = await parseBody(request, renameSchema, "Invalid provider account name");
     if (body instanceof Response) return body;
     const accounts = service(env, ctx);
-    return accountOperation(ctx, async () =>
-      json({
+    return accountOperation(ctx, async () => {
+      if (!visibleTo(ctx.principal.userId, await accounts.get(id)))
+        return error("Provider account not found", 404);
+      return json({
         account: await withConfigOne(
           env,
           ctx,
           await accounts.rename(id, body.displayName, ctx.principal.userId)
         ),
-      })
-    );
+      });
+    });
   })
 );
 for (const action of ["verify", "disable", "enable"] as const) {
@@ -458,6 +488,8 @@ for (const action of ["verify", "disable", "enable"] as const) {
       if (id instanceof Response) return id;
       const accounts = service(env, ctx);
       return accountOperation(ctx, async () => {
+        if (!visibleTo(ctx.principal.userId, await accounts.get(id)))
+          return error("Provider account not found", 404);
         const account =
           action === "verify"
             ? await accounts.verify(id, ctx.principal.userId)
@@ -482,15 +514,17 @@ modelProviderAccountRoutes.post("/model-provider-accounts/:id/reconnect", ACCOUN
     );
     if (body instanceof Response) return body;
     const accounts = service(env, ctx);
-    return accountOperation(ctx, async () =>
-      json({
+    return accountOperation(ctx, async () => {
+      if (!visibleTo(ctx.principal.userId, await accounts.get(id)))
+        return error("Provider account not found", 404);
+      return json({
         account: await withConfigOne(
           env,
           ctx,
           await accounts.reconnect(id, body, ctx.principal.userId)
         ),
-      })
-    );
+      });
+    });
   })
 );
 modelProviderAccountRoutes.delete("/model-provider-accounts/:id", ACCOUNTS_MANAGE, (c) =>
@@ -499,6 +533,8 @@ modelProviderAccountRoutes.delete("/model-provider-accounts/:id", ACCOUNTS_MANAG
     if (id instanceof Response) return id;
     const accounts = service(env, ctx);
     return accountOperation(ctx, async () => {
+      if (!visibleTo(ctx.principal.userId, await accounts.get(id)))
+        return error("Provider account not found", 404);
       await accounts.archive(id, ctx.principal.userId);
       return new Response(null, { status: 204 });
     });
@@ -550,6 +586,12 @@ modelProviderAccountRoutes.put("/model-provider-account-defaults/:provider", ACC
       "Invalid provider default"
     );
     if (body instanceof Response) return body;
+    if (isPersonalProvider(parsedProvider)) {
+      return error(
+        `${parsedProvider} accounts are personal and cannot be an installation default; each user sets their own`,
+        400
+      );
+    }
     const defaults = new ProviderDefaultStore(ctx.db);
     return defaultOperation(ctx, async () => {
       const policy = new ProviderAccountSelectionPolicy(
@@ -607,6 +649,121 @@ modelProviderAccountRoutes.delete(
       await new ProviderDefaultStore(ctx.db).remove(parsedProvider);
       return new Response(null, { status: 204 });
     })
+);
+
+// --- The caller's own personal-provider accounts (Google) -------------------
+//
+// Members cannot manage installation accounts, but each user manages their own
+// personal accounts: their default, and removing one they connected.
+
+modelProviderAccountRoutes.get("/me/model-provider-account-defaults", ACCOUNTS_READ, (c) =>
+  dispatch(c, async (_request, _env, _params, ctx) =>
+    json({ defaults: await new ProviderUserDefaultStore(ctx.db).list(ctx.principal.userId) })
+  )
+);
+modelProviderAccountRoutes.put(
+  "/me/model-provider-account-defaults/:provider",
+  OWN_ACCOUNTS_MANAGE,
+  (c) =>
+    dispatch(c, async (request, _env, params, ctx) => {
+      const parsedProvider = provider(params.provider);
+      if (parsedProvider instanceof Response) return parsedProvider;
+      if (!isPersonalProvider(parsedProvider))
+        return error(`${parsedProvider} uses the installation default`, 400);
+      const body = await parseBody(request, personalDefaultRequestSchema, "Invalid default");
+      if (body instanceof Response) return body;
+      const defaults = new ProviderUserDefaultStore(ctx.db);
+      try {
+        await defaults.set(ctx.principal.userId, parsedProvider, body.providerAccountId);
+      } catch (cause) {
+        if (cause instanceof ProviderUserDefaultConstraintError) return error(cause.message, 409);
+        throw cause;
+      }
+      const updated = await defaults.list(ctx.principal.userId);
+      return json({ default: updated.find((entry) => entry.provider === parsedProvider) });
+    })
+);
+modelProviderAccountRoutes.delete(
+  "/me/model-provider-account-defaults/:provider",
+  OWN_ACCOUNTS_MANAGE,
+  (c) =>
+    dispatch(c, async (_request, _env, params, ctx) => {
+      const parsedProvider = provider(params.provider);
+      if (parsedProvider instanceof Response) return parsedProvider;
+      await new ProviderUserDefaultStore(ctx.db).remove(ctx.principal.userId, parsedProvider);
+      return new Response(null, { status: 204 });
+    })
+);
+// An account a session sign-in saved waits for this: the owner, acting from
+// their own browser, confirms the sign-in was theirs. Sandbox code can upload
+// a credential but can never call this route.
+modelProviderAccountRoutes.post(
+  "/me/model-provider-accounts/:id/confirm",
+  OWN_ACCOUNTS_MANAGE,
+  (c) =>
+    dispatch(c, async (_request, env, params, ctx) => {
+      const id = accountId(params.id);
+      if (id instanceof Response) return id;
+      const store = new ModelProviderAccountStore(ctx.db);
+      const account = await store.getById(id);
+      if (
+        !account ||
+        account.archivedAt !== null ||
+        !isPersonalProvider(account.provider) ||
+        account.createdBy !== ctx.principal.userId
+      ) {
+        return error("Provider account not found", 404);
+      }
+      // One batch, so the account never ends up active without the default
+      // it was owed; the default insert sees the account only once it is active.
+      const now = Date.now();
+      let confirmed: { meta: { changes: number } };
+      try {
+        [, confirmed] = await ctx.db.batch([
+          store.bindArchiveOtherPendingWithSameReport(id, ctx.principal.userId, now),
+          store.bindConfirmPending(id, ctx.principal.userId, now),
+          new ProviderUserDefaultStore(ctx.db).bindSetIfMissing(
+            ctx.principal.userId,
+            account.provider,
+            id,
+            now
+          ),
+        ]);
+      } catch (cause) {
+        if (!/constraint/i.test(cause instanceof Error ? cause.message : String(cause)))
+          throw cause;
+        // Confirming takes the reported address as the label, and another of
+        // the owner's accounts already has it.
+        return error(
+          `You already have a Google AI account connected as ${account.reportedEmail}. Remove one of them under Settings > Model Providers.`,
+          409
+        );
+      }
+      if (confirmed.meta.changes === 0) {
+        return error("Provider account is not waiting for confirmation", 409);
+      }
+      return json({ account: await service(env, ctx).get(id) });
+    })
+);
+modelProviderAccountRoutes.delete("/me/model-provider-accounts/:id", OWN_ACCOUNTS_MANAGE, (c) =>
+  dispatch(c, async (_request, env, params, ctx) => {
+    const id = accountId(params.id);
+    if (id instanceof Response) return id;
+    const account = await new ModelProviderAccountStore(ctx.db).getById(id);
+    if (
+      !account ||
+      account.archivedAt !== null ||
+      !isPersonalProvider(account.provider) ||
+      account.createdBy !== ctx.principal.userId
+    ) {
+      return error("Provider account not found", 404);
+    }
+    return accountOperation(ctx, async () => {
+      await service(env, ctx).archive(id, ctx.principal.userId);
+      await new ProviderUserDefaultStore(ctx.db).removeForAccount(id);
+      return new Response(null, { status: 204 });
+    });
+  })
 );
 
 const PROVIDER_ACCESS_CALLBACK_TIMEOUT_MS = 7_000;

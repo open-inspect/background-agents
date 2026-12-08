@@ -1,3 +1,4 @@
+import { isPersonalProvider } from "@open-inspect/shared/types/provider-accounts";
 import type { ModelProviderId as CatalogModelProviderId } from "@open-inspect/shared/model-providers";
 import {
   API_KEY_CREDENTIAL_SCHEMA_VERSION,
@@ -315,12 +316,17 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
     await this.db.batch([
       accountStatement,
       credentialStatement,
-      this.defaults.bindSetForFirstActiveAccount(
-        input.id,
-        input.provider,
-        input.actorId,
-        input.now
-      ),
+      // A personal account never becomes the installation default.
+      ...(isPersonalProvider(input.provider)
+        ? []
+        : [
+            this.defaults.bindSetForFirstActiveAccount(
+              input.id,
+              input.provider,
+              input.actorId,
+              input.now
+            ),
+          ]),
     ]);
     const account = await this.accounts.getById(input.id);
     if (!account) throw new Error("Created provider account could not be read");

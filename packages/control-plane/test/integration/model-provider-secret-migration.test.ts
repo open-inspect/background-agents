@@ -223,7 +223,10 @@ describe("legacy OAuth secrets in the provider secret migration", () => {
     await seedGlobalSecret("KEEP_ME", "x");
     const db = sqlDatabase(env.DB);
     const cfEnv = createCloudflareEnv(env);
-    expect(await getProviderConnections(db, cfEnv)).toEqual([]);
+    // Google signs in inside the session, so it is always connected.
+    expect(await getProviderConnections(db, cfEnv)).toEqual([
+      { id: "google", apiKey: false, subscription: true },
+    ]);
 
     const report = await run(false);
 
@@ -232,6 +235,7 @@ describe("legacy OAuth secrets in the provider secret migration", () => {
     expect(await globalKeys()).toEqual(["KEEP_ME"]);
     expect(await getProviderConnections(db, cfEnv)).toEqual([
       { id: "openai", apiKey: false, subscription: true },
+      { id: "google", apiKey: false, subscription: true },
     ]);
     // New OpenCode sessions resolve the migrated account, not the legacy path.
     const auth = await resolveSessionProviderAuth(db, { harness: "opencode", unattended: false });
@@ -249,7 +253,9 @@ describe("legacy OAuth secrets in the provider secret migration", () => {
     expect(report.subscriptions).toEqual([{ provider: "xai", outcome: "connect_failed" }]);
     expect(report.deleted).toEqual([]);
     expect(await globalKeys()).toEqual(["XAI_OAUTH_REFRESH_TOKEN"]);
-    expect(await getProviderConnections(sqlDatabase(env.DB), createCloudflareEnv(env))).toEqual([]);
+    expect(await getProviderConnections(sqlDatabase(env.DB), createCloudflareEnv(env))).toEqual([
+      { id: "google", apiKey: false, subscription: true },
+    ]);
   });
 
   it("leaves a provider that already has a subscription account alone", async () => {

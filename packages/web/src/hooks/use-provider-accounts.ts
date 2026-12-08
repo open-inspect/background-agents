@@ -14,6 +14,7 @@ import {
   createModelProviderAccountResponseSchema,
   SUBSCRIPTION_PROVIDER_DISPLAY_METADATA,
   SUBSCRIPTION_PROVIDER_IDS,
+  isPersonalProvider,
   subscriptionProviderIdSchema,
   completeProviderAuthorizationCodeRequestSchema,
   startProviderAuthorizationCodeRequestSchema,
@@ -34,6 +35,9 @@ import {
 
 const ACCOUNTS_KEY = "/api/model-provider-accounts";
 const DEFAULTS_KEY = "/api/model-provider-account-defaults";
+/** The caller's own defaults and accounts for personal providers (Google). */
+const PERSONAL_DEFAULTS_KEY = "/api/me/model-provider-account-defaults";
+const PERSONAL_ACCOUNTS_KEY = "/api/me/model-provider-accounts";
 const providerErrorResponseSchema = z.object({
   error: z.string(),
   retryable: z.boolean().optional(),
@@ -100,6 +104,10 @@ export function useProviderAccounts() {
     return (await requestProviderResource(path, modelProviderAccountDefaultsResponseSchema))
       .defaults;
   });
+  const personalDefaults = useSWR(canRead ? PERSONAL_DEFAULTS_KEY : null, async (path) => {
+    return (await requestProviderResource(path, modelProviderAccountDefaultsResponseSchema))
+      .defaults;
+  });
 
   return {
     providers: SUBSCRIPTION_PROVIDER_IDS.map((provider) => ({
@@ -107,12 +115,17 @@ export function useProviderAccounts() {
       ...SUBSCRIPTION_PROVIDER_DISPLAY_METADATA[provider],
     })),
     accounts: (accounts.data ?? []) as ModelProviderAccount[],
-    defaults: (defaults.data ?? []) as ModelProviderAccountDefault[],
+    // Installation defaults never name a personal provider; those come from the caller's own.
+    defaults: [
+      ...(defaults.data ?? []).filter((entry) => !isPersonalProvider(entry.provider)),
+      ...(personalDefaults.data ?? []).filter((entry) => isPersonalProvider(entry.provider)),
+    ] as ModelProviderAccountDefault[],
     /** False until the defaults have been read: without permission, or while the first read is pending or failed. */
-    defaultsKnown: defaults.data !== undefined,
-    loading: accounts.isLoading || defaults.isLoading,
-    error: accounts.error ?? defaults.error,
-    refresh: async () => Promise.all([accounts.mutate(), defaults.mutate()]),
+    defaultsKnown: defaults.data !== undefined && personalDefaults.data !== undefined,
+    loading: accounts.isLoading || defaults.isLoading || personalDefaults.isLoading,
+    error: accounts.error ?? defaults.error ?? personalDefaults.error,
+    refresh: async () =>
+      Promise.all([accounts.mutate(), defaults.mutate(), personalDefaults.mutate()]),
   };
 }
 
@@ -254,8 +267,28 @@ export async function runProviderAccountAction(
   ).account;
 }
 
-export async function archiveProviderAccount(id: string) {
-  return requestProviderResourceWithoutContent(`${ACCOUNTS_KEY}/${id}`, { method: "DELETE" });
+/** Confirm that an account a session sign-in saved was the caller's own sign-in. */
+export async function confirmPersonalProviderAccount(id: string) {
+  return (
+    await requestProviderResource(
+      `${PERSONAL_ACCOUNTS_KEY}/${id}/confirm`,
+      modelProviderAccountResponseSchema,
+      { method: "POST", body: {} }
+    )
+  ).account;
+}
+
+export async function archiveProviderAccount(id: string, provider?: SubscriptionProviderId) {
+  // A personal account is removed by its owner, who may not manage installation accounts.
+  const base = provider && isPersonalProvider(provider) ? PERSONAL_ACCOUNTS_KEY : ACCOUNTS_KEY;
+  return requestProviderResourceWithoutContent(`${base}/${id}`, { method: "DELETE" });
+}
+
+/** Stop using a personal account by default, so the next session signs in again. */
+export async function clearPersonalProviderAccountDefault(provider: SubscriptionProviderId) {
+  return requestProviderResourceWithoutContent(`${PERSONAL_DEFAULTS_KEY}/${provider}`, {
+    method: "DELETE",
+  });
 }
 
 /** Sets the provider's default connection: a subscription account or an API key id. */
@@ -263,6 +296,15 @@ export async function setProviderAccountDefault(
   provider: ModelProviderId,
   providerAccountId: string
 ) {
+  if (isPersonalProvider(provider)) {
+    return (
+      await requestProviderResource(
+        `${PERSONAL_DEFAULTS_KEY}/${provider}`,
+        modelProviderAccountDefaultResponseSchema,
+        { method: "PUT", body: { providerAccountId } }
+      )
+    ).default;
+  }
   return (
     await requestProviderResource(
       `${DEFAULTS_KEY}/${provider}`,

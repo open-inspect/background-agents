@@ -38,6 +38,7 @@ const routing = (
   anthropic: { mode: "api_key" },
   "google-vertex": { mode: "api_key" },
   "amazon-bedrock": { mode: "api_key" },
+  google: { mode: "api_key" },
 });
 
 describe("useWarmDraftSession", () => {

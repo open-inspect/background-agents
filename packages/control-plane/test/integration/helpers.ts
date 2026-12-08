@@ -366,7 +366,7 @@ export async function seedMessage(
 export async function initNamedSession(
   sessionName: string,
   overrides?: {
-    harness?: "opencode" | "claude" | "codex";
+    harness?: "opencode" | "claude" | "codex" | "antigravity";
     repoOwner?: string | null;
     repoName?: string | null;
     repoId?: number | null;

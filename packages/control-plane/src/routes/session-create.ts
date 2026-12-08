@@ -8,6 +8,7 @@ import {
 } from "@open-inspect/shared/harnesses";
 import {
   HarnessAdmissionError,
+  checkUnattendedProviderAuth,
   harnessErrorResponse,
   resolveHarnessSelection,
 } from "../harness-admission";
@@ -355,6 +356,11 @@ export async function handleCreateSession(
     }
   }
   let providerAuth;
+  // A token cannot establish that a person is present, so its sessions follow the
+  // workspace's provider policy for automated use, as bot and automation sessions do.
+  const unattended =
+    ctx.principal?.kind === "personal-access-token" ||
+    (spawnSource !== undefined && spawnSource !== "user");
   try {
     // An integration's pins were checked above; the request's own are checked here.
     if (body.providerSelections) {
@@ -366,23 +372,22 @@ export async function handleCreateSession(
     }
     providerAuth = await resolveSessionProviderAuth(ctx.db, {
       explicit: body.providerSelections ?? integrationExplicit,
-      // A token cannot establish that a person is present; like bot and automation sessions,
-      // its sessions are recorded as unattended (the provider default applies either way).
-      unattended:
-        ctx.principal?.kind === "personal-access-token" ||
-        (spawnSource !== undefined && spawnSource !== "user"),
+      unattended,
       harness,
+      ownerUserId: resolvedUserId ?? null,
     });
   } catch (e) {
     if (e instanceof ProviderAccountSelectionPolicyError) return error(e.message, e.status);
     throw e;
   }
-  const harnessAuthIncompatibility = checkHarnessCompatibility(
-    harness,
-    model,
-    Object.fromEntries(providerAuth.map((auth) => [auth.provider, auth.authMode]))
+  const providerAuthModes = Object.fromEntries(
+    providerAuth.map((auth) => [auth.provider, auth.authMode])
   );
+  const harnessAuthIncompatibility = checkHarnessCompatibility(harness, model, providerAuthModes);
   if (harnessAuthIncompatibility) return harnessErrorResponse(harnessAuthIncompatibility);
+  // Nobody is present to complete an in-session sign-in for a bot or token session.
+  const signInRequired = unattended ? checkUnattendedProviderAuth(model, providerAuthModes) : null;
+  if (signInRequired) return error(signInRequired, 409);
 
   let managedSkillsManifest;
   try {
