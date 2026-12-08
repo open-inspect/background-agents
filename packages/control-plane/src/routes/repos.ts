@@ -155,7 +155,14 @@ export async function readInstallationCatalog(
     return cached.repos;
   }
 
-  const result = await refreshReposCache(env, ctx.db, scmIdentity, ctx.trace_id);
+  // Shared with waitUntil so a caller that gives up first still fills the cache
+  // (see the cold path in handleListRepos).
+  const refresh = refreshReposCache(env, ctx.db, scmIdentity, ctx.trace_id);
+  ctx.executionCtx.submit(() => refresh, {
+    name: "repos_cache.refresh",
+    context: { trace_id: ctx.trace_id },
+  });
+  const result = await refresh;
   if (!result.ok) {
     throw result.reason === "not_configured"
       ? new SourceControlProviderError("SCM provider not configured", "permanent")
