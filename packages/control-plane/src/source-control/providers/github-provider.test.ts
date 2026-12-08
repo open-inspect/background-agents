@@ -1782,3 +1782,53 @@ describe("credential scopes", () => {
     expect(mockFetchWithTimeout).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("pull request inbox GraphQL errors", () => {
+  const emptySearch = {
+    search: {
+      issueCount: 0,
+      pageInfo: { startCursor: null, endCursor: null, hasNextPage: false, hasPreviousPage: false },
+      nodes: [],
+    },
+  };
+  const search = { owners: ["acme"], state: "open" as const };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetCachedInstallationToken.mockResolvedValue("installation-token");
+  });
+
+  it("keeps partial data when the installation may not read check results", async () => {
+    mockFetchWithTimeout.mockResolvedValueOnce(
+      makeJsonResponse({
+        data: emptySearch,
+        errors: [
+          {
+            type: "FORBIDDEN",
+            message: "Resource not accessible by integration",
+            path: ["search", "nodes", 0, "statusRollup", "nodes", 0, "commit", "statusCheckRollup"],
+          },
+        ],
+      })
+    );
+    const provider = new GitHubSourceControlProvider({ appConfig: fakeAppConfig });
+
+    await expect(
+      provider.searchInboxPullRequests(search, () => true, { kind: "all" })
+    ).resolves.toMatchObject({ items: [], totalCount: 0 });
+  });
+
+  it("fails on any other GraphQL error", async () => {
+    mockFetchWithTimeout.mockResolvedValueOnce(
+      makeJsonResponse({
+        data: emptySearch,
+        errors: [{ type: "FORBIDDEN", message: "denied", path: ["search"] }],
+      })
+    );
+    const provider = new GitHubSourceControlProvider({ appConfig: fakeAppConfig });
+
+    await expect(
+      provider.searchInboxPullRequests(search, () => true, { kind: "all" })
+    ).rejects.toThrow(SourceControlProviderError);
+  });
+});

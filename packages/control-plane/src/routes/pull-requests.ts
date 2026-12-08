@@ -10,18 +10,18 @@ import {
   pullRequestInboxQuerySchema,
   type PullRequestInboxResponse,
 } from "@open-inspect/shared/types/pull-request-inbox";
-import type { InstallationRepository } from "@open-inspect/shared/types/repository-catalog";
 import { getGitHubAppConfig } from "../auth/github-app";
 import { canonicalUserIdOf } from "../auth/principal";
 import { UserStore } from "../db/user-store";
 import { createLogger } from "../logger";
-import { readCachedInstallationRepositories } from "../repos/cache";
 import { admit, dispatch } from "../routing/admit";
 import type { ControlPlaneHonoEnv } from "../routing/hono-env";
 import { SourceControlProviderError } from "../source-control";
 import { repositoryCredentialScope } from "../source-control/credential-scope";
 import { GitHubSourceControlProvider } from "../source-control/providers/github-provider";
+import { MAX_INBOX_SEARCH_REPOSITORIES } from "../source-control/providers/github-pull-request-inbox";
 import type { Env } from "../types";
+import { readInstallationCatalog } from "./repos";
 import { repositoryParams } from "./repository-params";
 import {
   createRouteSourceControlProvider,
@@ -40,15 +40,6 @@ function createInboxProvider(env: Env): GitHubSourceControlProvider {
     cacheStore: env.REPOS_CACHE,
     userAgent: resolveAppName(env),
   });
-}
-
-/** The installation's repositories: the cached catalog, or a live listing when it is cold. */
-async function installationRepositories(env: Env): Promise<InstallationRepository[]> {
-  try {
-    return await readCachedInstallationRepositories(env);
-  } catch {
-    return await createRouteSourceControlProvider(env).listRepositories();
-  }
 }
 
 /** The caller's linked GitHub login, or null when they have none. */
@@ -108,13 +99,16 @@ async function handleListPullRequests(
   if (reviewerLogin === null || authorLogin === null) return json(empty);
 
   try {
-    const repos = await installationRepositories(env);
+    const repos = await readInstallationCatalog(env, ctx);
     if (repos.length === 0) return json(empty);
     const installed = new Set(repos.map((repo) => repo.fullName.toLowerCase()));
     const owners = [...new Set(repos.map((repo) => repo.owner.toLowerCase()))].sort();
     const page = await createInboxProvider(env).searchInboxPullRequests(
       {
         owners,
+        ...(repos.length <= MAX_INBOX_SEARCH_REPOSITORIES
+          ? { repositories: repos.map((repo) => repo.fullName).sort() }
+          : {}),
         state: query.state,
         reviewerLogin,
         authorLogin,

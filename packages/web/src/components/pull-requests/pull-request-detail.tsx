@@ -179,10 +179,13 @@ const COMPACT_MARKDOWN =
 const COLLAPSED_BODY_LENGTH = 1200;
 
 function Overview({ pullRequest }: { pullRequest: PullRequestDetail }) {
-  const [expanded, setExpanded] = useState(pullRequest.body.length <= COLLAPSED_BODY_LENGTH);
+  const [expanded, setExpanded] = useState(false);
+  // Derived from the current body, so a refresh that shortens it never leaves it clipped.
+  const collapsible = pullRequest.body.length > COLLAPSED_BODY_LENGTH;
+  const collapsed = collapsible && !expanded;
   const status = pullRequestStatus(pullRequest);
   return (
-    <div className="mx-auto flex max-w-6xl gap-10 px-6 py-5">
+    <div className="mx-auto flex max-w-6xl flex-col gap-8 px-6 py-5 md:flex-row md:gap-10">
       <div className="min-w-0 flex-1">
         <div className="mb-3 flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground">
           <Avatar actor={pullRequest.author} size={16} />
@@ -194,32 +197,28 @@ function Overview({ pullRequest }: { pullRequest: PullRequestDetail }) {
 
         {pullRequest.body.trim() ? (
           <div className="relative">
-            <div className={cn(!expanded && "max-h-72 overflow-hidden")}>
+            <div className={cn(collapsed && "max-h-72 overflow-hidden")}>
               <SafeMarkdown
                 content={pullRequest.body}
                 linkMode="externalOnly"
                 className={COMPACT_MARKDOWN}
               />
             </div>
-            {!expanded ? (
+            {collapsed ? (
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-linear-to-t from-background" />
             ) : null}
           </div>
         ) : (
           <p className="text-sm text-muted-foreground">No description provided.</p>
         )}
-        {pullRequest.body.length > COLLAPSED_BODY_LENGTH ? (
+        {collapsible ? (
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}
             className="mt-2 flex items-center gap-1 text-sm text-foreground hover:underline"
           >
-            {expanded ? (
-              <ChevronDownIcon className="size-3.5 rotate-180" />
-            ) : (
-              <ChevronDownIcon className="size-3.5" />
-            )}
-            {expanded ? "Show less" : "Read more"}
+            <ChevronDownIcon className={cn("size-3.5", !collapsed && "rotate-180")} />
+            {collapsed ? "Read more" : "Show less"}
           </button>
         ) : null}
 
@@ -247,7 +246,7 @@ function Overview({ pullRequest }: { pullRequest: PullRequestDetail }) {
         </ol>
       </div>
 
-      <aside className="hidden w-64 shrink-0 space-y-5 text-sm md:block">
+      <aside className="w-full shrink-0 space-y-5 border-t border-border-muted pt-5 text-sm md:w-64 md:border-t-0 md:pt-0">
         <section>
           <h2 className="mb-2 text-muted-foreground">Status</h2>
           <PullRequestStatusPill status={status} />

@@ -126,6 +126,45 @@ async function refreshReposCache(
 }
 
 /**
+ * The installation catalog for a route that needs only repository identities,
+ * with the same caching as `GET /repos`: a fresh entry is served, a stale one
+ * is served and refreshed in the background, and a miss is fetched now.
+ */
+export async function readInstallationCatalog(
+  env: Env,
+  ctx: RequestContext
+): Promise<InstallationRepository[]> {
+  const scmIdentity = await reposCacheIdentity(env);
+  let cached: CachedReposList | null = null;
+  try {
+    const result = cachedReposListSchema.safeParse(
+      await env.REPOS_CACHE.get(REPOS_CACHE_KEY, "json")
+    );
+    cached = result.success ? result.data : null;
+  } catch (e) {
+    logger.warn("Failed to read repos cache", { error: e instanceof Error ? e : String(e) });
+  }
+
+  if (cached?.scmIdentity === scmIdentity) {
+    if (!(cached.freshUntil && Date.now() < cached.freshUntil)) {
+      ctx.executionCtx.submit(() => refreshReposCache(env, ctx.db, scmIdentity, ctx.trace_id), {
+        name: "repos_cache.refresh",
+        context: { trace_id: ctx.trace_id },
+      });
+    }
+    return cached.repos;
+  }
+
+  const result = await refreshReposCache(env, ctx.db, scmIdentity, ctx.trace_id);
+  if (!result.ok) {
+    throw result.reason === "not_configured"
+      ? new SourceControlProviderError("SCM provider not configured", "permanent")
+      : new SourceControlProviderError("Failed to fetch repositories", "transient");
+  }
+  return result.repos;
+}
+
+/**
  * List all repositories accessible via the SCM provider's app-level credentials.
  *
  * Uses stale-while-revalidate caching:

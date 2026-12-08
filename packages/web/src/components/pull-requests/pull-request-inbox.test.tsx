@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /// <reference types="@testing-library/jest-dom" />
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import * as matchers from "@testing-library/jest-dom/matchers";
@@ -28,12 +28,15 @@ vi.mock("@/components/sidebar-layout", () => ({
   CollapsedSidebarControls: () => null,
 }));
 
-const inbox: { page: PullRequestInboxResponse | undefined } = { page: undefined };
+const inbox: { page: PullRequestInboxResponse | undefined; loading: boolean } = {
+  page: undefined,
+  loading: false,
+};
 vi.mock("@/hooks/use-pull-requests", () => ({
   usePullRequestInbox: () => ({
     page: inbox.page,
     error: undefined,
-    loading: false,
+    loading: inbox.loading,
     validating: false,
   }),
 }));
@@ -66,19 +69,26 @@ function item(overrides: Partial<PullRequestInboxItem> = {}): PullRequestInboxIt
   };
 }
 
-function page(items: PullRequestInboxItem[]): PullRequestInboxResponse {
+function page(
+  items: PullRequestInboxItem[],
+  hasNextPage = items.length > 0
+): PullRequestInboxResponse {
   return {
     items,
     totalCount: items.length,
     startCursor: "s",
     endCursor: "e",
-    hasNextPage: true,
+    hasNextPage,
     hasPreviousPage: false,
     viewerLogin: "octocat",
   };
 }
 
 describe("PullRequestInbox", () => {
+  beforeEach(() => {
+    inbox.loading = false;
+  });
+
   it("renders a row with Inspect's metadata line, reviewer stack and checks pill", () => {
     inbox.page = page([item()]);
     render(<PullRequestInbox view={DEFAULT_PULL_REQUEST_INBOX_VIEW} onViewChange={() => {}} />);
@@ -102,6 +112,26 @@ describe("PullRequestInbox", () => {
     expect(onViewChange).toHaveBeenCalledWith(
       expect.objectContaining({ reviewer: null, after: null, before: null })
     );
+  });
+
+  it("keeps paging when a page held only pull requests outside the installation", async () => {
+    inbox.page = page([], true);
+    const onViewChange = vi.fn();
+    render(<PullRequestInbox view={DEFAULT_PULL_REQUEST_INBOX_VIEW} onViewChange={onViewChange} />);
+    expect(
+      screen.getByText("No pull requests from connected repositories on this page.")
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(onViewChange).toHaveBeenCalledWith(
+      expect.objectContaining({ after: "e", before: null })
+    );
+  });
+
+  it("does not page with a retained page while the new view loads", () => {
+    inbox.page = page([item()]);
+    inbox.loading = true;
+    render(<PullRequestInbox view={DEFAULT_PULL_REQUEST_INBOX_VIEW} onViewChange={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
   });
 
   it("pages forward with the end cursor", async () => {

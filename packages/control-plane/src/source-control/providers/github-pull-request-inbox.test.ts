@@ -69,6 +69,16 @@ describe("buildInboxSearchQuery", () => {
     );
   });
 
+  it("names installed repositories instead of owners when given", () => {
+    const query = buildInboxSearchQuery({
+      owners: ["acme"],
+      repositories: ["acme/api", "acme/web"],
+      state: "open",
+    });
+    expect(query).toContain("repo:acme/api repo:acme/web");
+    expect(query).not.toContain("user:");
+  });
+
   it("distinguishes merged from closed and omits a state for all", () => {
     expect(buildInboxSearchQuery({ owners: ["acme"], state: "closed" })).toContain(
       "is:closed is:unmerged"

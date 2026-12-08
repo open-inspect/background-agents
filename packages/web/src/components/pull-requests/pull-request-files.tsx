@@ -58,8 +58,10 @@ function useViewedFiles(pullRequestId: string) {
   return { viewed, toggle };
 }
 
+/** A distinct element id per filename: the path's UTF-8 bytes in hex. */
 function fileAnchor(filename: string): string {
-  return `file-${filename.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+  const bytes = new TextEncoder().encode(filename);
+  return `file-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
 /** The Files tab: every changed file's diff, with a file list beside it. */

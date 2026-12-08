@@ -37,9 +37,14 @@ export interface GitHubInboxTransport {
   restJson<T>(path: string, schema: z.ZodType<T>, operation: string): Promise<T>;
 }
 
-/** Filters already resolved to logins; `owners` bounds the search to the installation. */
+/**
+ * Filters already resolved to logins. `repositories` (full names) bounds the
+ * search to the installation exactly; `owners` is the fallback when there are
+ * more repositories than one search string should name.
+ */
 export interface GitHubInboxSearch {
   owners: readonly string[];
+  repositories?: readonly string[];
   state: PullRequestInboxState;
   reviewerLogin?: string;
   authorLogin?: string;
@@ -54,6 +59,8 @@ export const PULL_REQUEST_DETAIL_ITEM_LIMIT = 100;
 const MAX_FILE_PAGES = 10;
 const FILES_PER_PAGE = 100;
 const MAX_REVIEWERS = 20;
+/** Installations with at most this many repositories are searched by `repo:` qualifier. */
+export const MAX_INBOX_SEARCH_REPOSITORIES = 50;
 
 // ─── GraphQL documents ──────────────────────────────────────────────────────
 
@@ -456,7 +463,11 @@ export function buildInboxSearchQuery(search: GitHubInboxSearch): string {
   const parts = ["is:pr", "archived:false", "sort:updated-desc", STATE_QUALIFIERS[search.state]];
   if (search.reviewerLogin) parts.push(`review-requested:${search.reviewerLogin}`);
   if (search.authorLogin) parts.push(`author:${search.authorLogin}`);
-  for (const owner of search.owners) parts.push(`user:${owner}`);
+  if (search.repositories) {
+    for (const repository of search.repositories) parts.push(`repo:${repository}`);
+  } else {
+    for (const owner of search.owners) parts.push(`user:${owner}`);
+  }
   const text = search.text?.replace(/"/g, " ").trim();
   if (text) parts.push(text);
   return parts.filter(Boolean).join(" ");
@@ -467,7 +478,8 @@ export function buildInboxSearchQuery(search: GitHubInboxSearch): string {
 /**
  * One page of pull requests. `isInstalled` drops results from repositories
  * outside the installation, which an owner-wide search can still return when
- * the installation covers only some of an owner's repositories.
+ * the installation covers only some of an owner's repositories. Such a page
+ * can come back empty while `hasNextPage` stays true.
  */
 export async function searchInboxPullRequests(
   transport: GitHubInboxTransport,

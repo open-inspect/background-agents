@@ -256,8 +256,28 @@ const githubTreeSchema = z.object({
 
 const graphqlEnvelopeSchema = z.object({
   data: z.unknown().optional(),
-  errors: z.array(z.object({ message: z.string(), type: z.string().optional() })).optional(),
+  errors: z
+    .array(
+      z.object({
+        message: z.string(),
+        type: z.string().optional(),
+        path: z.array(z.union([z.string(), z.number()])).optional(),
+      })
+    )
+    .optional(),
 });
+
+type GraphqlError = NonNullable<z.infer<typeof graphqlEnvelopeSchema>["errors"]>[number];
+
+/**
+ * GraphQL errors that leave usable partial data: a missing node, or check
+ * results the installation may not read (Checks and Commit statuses are
+ * optional App permissions), which arrive as a null `statusCheckRollup`.
+ */
+function isTolerableGraphqlError(error: GraphqlError): boolean {
+  if (error.type === "NOT_FOUND") return true;
+  return error.type === "FORBIDDEN" && (error.path ?? []).includes("statusCheckRollup");
+}
 
 /** Build a classified provider error from a non-OK GitHub response. */
 async function githubResponseError(
@@ -993,8 +1013,8 @@ export class GitHubSourceControlProvider implements SourceControlProvider {
 
   /**
    * Installation-authenticated GraphQL request. GraphQL answers 200 with an
-   * `errors` array on failure; a NOT_FOUND error with partial data is returned
-   * as data so callers can treat a missing node as absence.
+   * `errors` array on failure. Partial data whose errors are all tolerable
+   * (see isTolerableGraphqlError) is returned as data.
    */
   private async appGraphql<T>(
     query: string,
@@ -1014,8 +1034,8 @@ export class GitHubSourceControlProvider implements SourceControlProvider {
       `Failed to ${operation}`
     );
     const errors = envelope.errors ?? [];
-    const onlyNotFound = errors.length > 0 && errors.every((e) => e.type === "NOT_FOUND");
-    if (errors.length > 0 && !(onlyNotFound && envelope.data)) {
+    const tolerable = errors.every(isTolerableGraphqlError);
+    if (errors.length > 0 && !(tolerable && envelope.data)) {
       const message = errors.map((e) => e.message).join("; ");
       throw new SourceControlProviderError(`Failed to ${operation}: ${message}`, "permanent");
     }

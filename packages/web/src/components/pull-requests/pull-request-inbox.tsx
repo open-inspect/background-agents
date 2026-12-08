@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
+  MAX_PULL_REQUEST_INBOX_SEARCH_LENGTH,
   PULL_REQUEST_INBOX_STATES,
   PULL_REQUEST_INBOX_VIEWER,
   type PullRequestInboxItem,
@@ -72,7 +73,12 @@ export function PullRequestInbox({
   const items = page?.items ?? [];
   const awaitingReviewOnly =
     view.reviewer === PULL_REQUEST_INBOX_VIEWER && !view.author && !view.q && view.state === "open";
-  const firstIndex = page && items.length > 0 ? 1 : 0;
+  // Results from repositories outside the installation are dropped after the
+  // search, so a page can be empty while others still hold pull requests.
+  const pageable = Boolean(page && (page.hasNextPage || page.hasPreviousPage));
+  // Until the current view's own page arrives, the retained page's cursors
+  // belong to another query.
+  const canPaginate = Boolean(page) && !loading;
 
   return (
     <div className="flex h-full flex-col">
@@ -88,7 +94,10 @@ export function PullRequestInbox({
           <input
             type="search"
             value={searchText}
-            onChange={(event) => setSearchText(event.target.value)}
+            maxLength={MAX_PULL_REQUEST_INBOX_SEARCH_LENGTH}
+            onChange={(event) =>
+              setSearchText(event.target.value.slice(0, MAX_PULL_REQUEST_INBOX_SEARCH_LENGTH))
+            }
             placeholder="Search or filter…"
             className="h-8 w-full rounded-full border border-border bg-input pr-3 pl-8 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-hidden"
           />
@@ -124,6 +133,8 @@ export function PullRequestInbox({
       <div className="min-h-0 flex-1 overflow-y-auto">
         {loading && !page ? (
           <InboxSkeleton />
+        ) : items.length === 0 && page && pageable ? (
+          <EmptyInbox message="No pull requests from connected repositories on this page." />
         ) : items.length === 0 && page ? (
           <EmptyInbox
             message={
@@ -161,16 +172,16 @@ export function PullRequestInbox({
         ) : null}
       </div>
 
-      {page && items.length > 0 ? (
+      {page && (items.length > 0 || pageable) ? (
         <footer className="flex items-center justify-between border-t border-border-muted px-6 py-2.5 text-xs text-muted-foreground sm:px-10">
           <span>
-            Showing {firstIndex}–{items.length}
-            {page.totalCount > items.length ? ` of ${formatCount(page.totalCount)}` : ""}
+            {formatCount(items.length)} {items.length === 1 ? "pull request" : "pull requests"} on
+            this page
           </span>
           <span className="flex items-center gap-4">
             <button
               type="button"
-              disabled={!page.hasPreviousPage || !page.startCursor}
+              disabled={!canPaginate || !page.hasPreviousPage || !page.startCursor}
               onClick={() => onViewChange({ ...view, before: page.startCursor, after: null })}
               className="hover:text-foreground disabled:opacity-40"
             >
@@ -178,7 +189,7 @@ export function PullRequestInbox({
             </button>
             <button
               type="button"
-              disabled={!page.hasNextPage || !page.endCursor}
+              disabled={!canPaginate || !page.hasNextPage || !page.endCursor}
               onClick={() => onViewChange({ ...view, after: page.endCursor, before: null })}
               className="text-foreground underline-offset-4 hover:underline disabled:no-underline disabled:opacity-40"
             >
@@ -367,7 +378,7 @@ function StatusFilterChip({
   );
 }
 
-function EmptyInbox({ message, action }: { message: string; action: ReactNode }) {
+function EmptyInbox({ message, action }: { message: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
       <GitPrIcon className="size-10 text-muted-foreground" />
