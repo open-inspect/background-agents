@@ -1,6 +1,5 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { SessionPullRequestStore } from "../db/session-pull-request-store";
 import { UserStore } from "../db/user-store";
 import { TeamStore } from "../db/teams";
 import { TeamRepositoryGrantStore } from "../db/team-repository-grants";
@@ -32,20 +31,24 @@ export async function findLinkedGitHubReviewTeam(
   repository?: { repoOwner: string; repoName: string }
 ) {
   if (repository) {
-    const linked = await new SessionPullRequestStore(db).getByIdentity({
-      ...repository,
-      repositoryExternalId: String(repositoryId),
-      prNumber: pullNumber,
-    });
-    if (!linked) return null;
-    return teamIdRowSchema
-      .nullable()
-      .parse(
-        await db
-          .prepare("SELECT owner_team_id AS team_id FROM sessions WHERE id = ?")
-          .bind(linked.sessionId)
-          .first()
-      );
+    // A canonical (repository id) link and a legacy (owner/name) link can both
+    // exist for one PR, so check both and prefer a team-owned one.
+    return teamIdRowSchema.nullable().parse(
+      await db
+        .prepare(
+          `SELECT s.owner_team_id AS team_id FROM session_pull_requests pr
+           JOIN sessions s ON s.id = pr.session_id
+           WHERE pr.pr_number = ?
+             AND (pr.repository_external_id = ?
+               OR (pr.repository_external_id IS NULL
+                 AND LOWER(pr.repo_owner) = LOWER(?)
+                 AND LOWER(pr.repo_name) = LOWER(?)))
+           ORDER BY s.owner_team_id IS NULL
+           LIMIT 1`
+        )
+        .bind(pullNumber, String(repositoryId), repository.repoOwner, repository.repoName)
+        .first()
+    );
   }
   return teamIdRowSchema.nullable().parse(
     await db

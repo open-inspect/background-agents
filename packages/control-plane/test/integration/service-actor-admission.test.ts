@@ -509,9 +509,10 @@ describe("GitHub actor admission", () => {
     { autoReview: false, legacy: false },
     { autoReview: true, legacy: false },
     { autoReview: true, legacy: true },
+    { autoReview: true, legacy: true, workspaceLink: true },
   ])(
-    "rejects an unenrolled bot review of a team-linked PR (autoReview: $autoReview, legacy: $legacy)",
-    async ({ autoReview, legacy }) => {
+    "rejects an unenrolled bot review of a team-linked PR (autoReview: $autoReview, legacy: $legacy, workspaceLink: $workspaceLink)",
+    async ({ autoReview, legacy, workspaceLink = false }) => {
       await new IntegrationSettingsStore(env.DB).setGlobal("github", {
         defaults: { additionalTriggerUsers: ["devin[bot]"], autoReviewOnOpen: true },
       });
@@ -560,6 +561,42 @@ describe("GitHub actor admission", () => {
         createdAt: 1,
         updatedAt: 1,
       });
+      if (workspaceLink) {
+        // A canonical workspace link for the same PR must not hide the legacy team link.
+        await new SessionIndexStore(env.DB).create({
+          id: "workspace-linked-session",
+          title: null,
+          ...repository,
+          model: TEST_MODELS.default,
+          reasoningEffort: null,
+          baseBranch: "main",
+          status: "completed",
+          ownerTeamId: null,
+          visibility: "workspace",
+          createdAt: 1,
+          updatedAt: 1,
+        });
+        await new SessionPullRequestStore(env.DB).upsert({
+          artifactId: "workspace-linked-pr",
+          sessionId: "workspace-linked-session",
+          repositoryExternalId: String(repoId),
+          repoOwner: review.repoOwner,
+          repoName: review.repoName,
+          prNumber: review.pullNumber,
+          url: "https://github.com/acme/widgets/pull/42",
+          lifecycleState: "open",
+          isDraft: false,
+          headBranch: "feature",
+          baseBranch: "main",
+          headSha: null,
+          providerCreatedAt: null,
+          providerUpdatedAt: null,
+          mergedAt: null,
+          closedAt: null,
+          createdAt: 1,
+          updatedAt: 1,
+        });
+      }
       const response = await actorRequest(
         "github",
         { ...review, autoReview },

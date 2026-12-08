@@ -481,8 +481,10 @@ list.
 The deprecated workspace auto-review only runs for newly opened, non-draft PRs. It is skipped for
 draft PRs, disabled repositories, and users who are not allowed to trigger the bot. An App-authored
 PR needs the App bot login explicitly allowed (under **Only specific users**, or as an additional
-trigger user with **All users with write access**), and its bot account must already be known to
-Open-Inspect unless unsafe allow-all is in effect; its self-review can only comment unless a
+trigger user with **All users with write access**). On a PR that is not linked to a team, an
+explicitly listed App bot does not need to be enrolled, because the GitHub Bot runs the review
+through its dedicated bot-review path; on a team-linked PR its bot account must be known to
+Open-Inspect unless unsafe allow-all is in effect. Its self-review can only comment unless a
 separate reviewer App submits it.
 
 If a PR was converted from draft to ready for review, mention the bot in a PR comment instead.
