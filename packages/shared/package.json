@@ -170,6 +170,10 @@
       "import": "./dist/types/repository-catalog.js",
       "types": "./dist/types/repository-catalog.d.ts"
     },
+    "./types/pull-request-inbox": {
+      "import": "./dist/types/pull-request-inbox.js",
+      "types": "./dist/types/pull-request-inbox.d.ts"
+    },
     "./types/automations": {
       "import": "./dist/types/automations.js",
       "types": "./dist/types/automations.d.ts"

@@ -50,6 +50,18 @@ import {
   fetchWithTimeout,
 } from "../../auth/github-app";
 import type { GitHubProviderConfig } from "./types";
+import type {
+  PullRequestDetail,
+  PullRequestFilesResponse,
+  PullRequestInboxPage,
+} from "@open-inspect/shared/types/pull-request-inbox";
+import {
+  getInboxPullRequestDetail,
+  listInboxPullRequestFiles,
+  searchInboxPullRequests,
+  type GitHubInboxSearch,
+  type GitHubInboxTransport,
+} from "./github-pull-request-inbox";
 import { USER_AGENT, GITHUB_API_BASE } from "./constants";
 
 /** Extract HTTP status from upstream errors (GitHubHttpError has a .status property). */
@@ -240,6 +252,11 @@ const githubTreeSchema = z.object({
       size: z.number().int().nonnegative().optional(),
     })
   ),
+});
+
+const graphqlEnvelopeSchema = z.object({
+  data: z.unknown().optional(),
+  errors: z.array(z.object({ message: z.string(), type: z.string().optional() })).optional(),
 });
 
 /** Build a classified provider error from a non-OK GitHub response. */
@@ -936,6 +953,80 @@ export class GitHubSourceControlProvider implements SourceControlProvider {
         extractHttpStatus(error)
       );
     }
+  }
+
+  /**
+   * Search pull requests across the installation's owners for the inbox.
+   * Results outside `isInstalled` are dropped.
+   */
+  async searchInboxPullRequests(
+    search: GitHubInboxSearch,
+    isInstalled: (owner: string, name: string) => boolean,
+    scope: CredentialScope
+  ): Promise<PullRequestInboxPage> {
+    return searchInboxPullRequests(this.inboxTransport(scope), search, isInstalled);
+  }
+
+  /** One pull request's detail for the inbox; null when it does not exist. */
+  async getInboxPullRequestDetail(
+    config: { owner: string; name: string; number: number },
+    scope: CredentialScope
+  ): Promise<PullRequestDetail | null> {
+    return getInboxPullRequestDetail(this.inboxTransport(scope), config);
+  }
+
+  /** One pull request's changed files with their patches. */
+  async listInboxPullRequestFiles(
+    config: { owner: string; name: string; number: number },
+    scope: CredentialScope
+  ): Promise<PullRequestFilesResponse> {
+    return listInboxPullRequestFiles(this.inboxTransport(scope), config);
+  }
+
+  private inboxTransport(scope: CredentialScope): GitHubInboxTransport {
+    return {
+      graphql: (query, variables, schema, operation) =>
+        this.appGraphql(query, variables, schema, operation, scope),
+      restJson: (path, schema, operation) => this.appJsonRequired(path, scope, schema, operation),
+    };
+  }
+
+  /**
+   * Installation-authenticated GraphQL request. GraphQL answers 200 with an
+   * `errors` array on failure; a NOT_FOUND error with partial data is returned
+   * as data so callers can treat a missing node as absence.
+   */
+  private async appGraphql<T>(
+    query: string,
+    variables: Record<string, unknown>,
+    schema: z.ZodType<T>,
+    operation: string,
+    scope: CredentialScope
+  ): Promise<T> {
+    const response = await this.appFetch("/graphql", scope, operation, "application/json", {
+      method: "POST",
+      body: JSON.stringify({ query, variables }),
+    });
+    if (!response.ok) throw await githubResponseError(response, operation);
+    const envelope = await parseProviderResponse(
+      response,
+      graphqlEnvelopeSchema,
+      `Failed to ${operation}`
+    );
+    const errors = envelope.errors ?? [];
+    const onlyNotFound = errors.length > 0 && errors.every((e) => e.type === "NOT_FOUND");
+    if (errors.length > 0 && !(onlyNotFound && envelope.data)) {
+      const message = errors.map((e) => e.message).join("; ");
+      throw new SourceControlProviderError(`Failed to ${operation}: ${message}`, "permanent");
+    }
+    const parsed = schema.safeParse(envelope.data);
+    if (!parsed.success) {
+      throw new SourceControlProviderError(
+        `Failed to ${operation}: unexpected response shape`,
+        "permanent"
+      );
+    }
+    return parsed.data;
   }
 
   /** Issue an installation-authenticated GitHub API request. */

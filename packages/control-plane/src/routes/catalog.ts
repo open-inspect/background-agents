@@ -39,6 +39,7 @@ import { modelProviderRoutes } from "./model-providers";
 import { modelProviderSecretMigrationRoutes } from "./model-provider-secret-migration";
 import { providerRuntimeCredentialRoutes } from "./provider-runtime-credentials";
 import { rbacRoutes } from "./rbac";
+import { pullRequestRoutes } from "./pull-requests";
 import { reposRoutes } from "./repos";
 import { scmSettingsRoutes } from "./scm-settings";
 import { secretsRoutes } from "./secrets";
@@ -70,6 +71,9 @@ export const catalog: readonly RouteModule[] = [
 
   // Repository management
   reposRoutes,
+
+  // Pull request inbox across the installation's repositories
+  pullRequestRoutes,
 
   // Secrets
   secretsRoutes,

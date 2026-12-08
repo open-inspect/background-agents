@@ -63,11 +63,11 @@ describe("route policy table", () => {
   });
 
   it("publishes the complete canonical route catalog", () => {
-    expect(routes).toHaveLength(278);
+    expect(routes).toHaveLength(281);
 
     const paths = routes.map((route) => route.path);
-    expect(new Set(paths).size).toBe(214);
-    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(278);
+    expect(new Set(paths).size).toBe(217);
+    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(281);
     expect(routeFor("POST", "/sessions/session-1/sandbox-bootstrap")).toMatchObject({
       authentication: { kind: "handler-authenticated" },
       supportedScmProviders: "all",
@@ -77,6 +77,22 @@ describe("route policy table", () => {
       supportedScmProviders: "all",
       cacheControl: "private, no-store",
     });
+  });
+
+  it("serves the pull request inbox to signed-in people on GitHub only", () => {
+    for (const path of [
+      "/pull-requests",
+      "/pull-requests/acme/app/12",
+      "/pull-requests/acme/app/12/files",
+    ]) {
+      expect(routeFor("GET", path), path).toMatchObject({
+        authentication: { kind: "user" },
+        authorization: { allOf: [{ kind: "permission", permission: "repositories.read" }] },
+        supportedScmProviders: ["github"],
+        cacheControl: "private, no-store",
+      });
+      expect(routeFor("GET", path), path).not.toHaveProperty("personalAccessTokens");
+    }
   });
 
   it("serves the hosted MCP server as a route that grants nothing itself", () => {

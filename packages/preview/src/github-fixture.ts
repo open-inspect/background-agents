@@ -1,4 +1,8 @@
 import { createPublicKey, verify } from "node:crypto";
+import {
+  pullRequestFilesResponse,
+  pullRequestGraphqlResponse,
+} from "./github-pull-request-fixture";
 
 export const FIXTURE_REPOSITORY = {
   id: 90001,
@@ -130,8 +134,19 @@ export function installGitHubFixture(options: {
         expires_at: new Date(Date.now() + 3600_000).toISOString(),
       });
     }
+    if (
+      request.method === "POST" &&
+      url.pathname === "/graphql" &&
+      !url.search &&
+      auth === `Bearer ${options.token}`
+    ) {
+      const answer = pullRequestGraphqlResponse(body);
+      return answer ? Response.json(answer) : reject(request);
+    }
     if (request.method !== "GET" || body || auth !== `Bearer ${options.token}`)
       return reject(request);
+    const files = pullRequestFilesResponse(url.pathname, url.search);
+    if (files) return Response.json(files);
     if (url.pathname === "/installation/repositories" && url.search === "?per_page=100&page=1") {
       return Response.json({ total_count: 1, repositories: [FIXTURE_REPOSITORY] });
     }
