@@ -53,7 +53,9 @@ export const MAX_AUTOMATION_INSTRUCTIONS_LENGTH = 15_000;
 
 /**
  * Variable an automation's instructions may contain to place the triggering event's context
- * there, instead of after the instructions. Runs with no event (schedule and on demand) drop it.
+ * there, instead of after the instructions. Only the first occurrence receives the context, so
+ * the prompt grows by one context block at most; any later ones, and every occurrence in runs
+ * with no event (schedule and on demand), are dropped.
  */
 export const AUTOMATION_CONTEXT_VARIABLE = "{{context}}";
 
@@ -65,13 +67,29 @@ export function hasAutomationContextVariable(instructions: string): boolean {
   return instructions.search(AUTOMATION_CONTEXT_VARIABLE_PATTERN) !== -1;
 }
 
-/** Replace every {@link AUTOMATION_CONTEXT_VARIABLE} in instructions with `replacement`. */
+/**
+ * Put `replacement` at the first {@link AUTOMATION_CONTEXT_VARIABLE} in instructions and drop
+ * the rest.
+ */
 export function replaceAutomationContextVariable(
   instructions: string,
   replacement: string
 ): string {
+  let replaced = false;
   // A replacer function keeps `$` sequences in untrusted context from being read as patterns.
-  return instructions.replace(AUTOMATION_CONTEXT_VARIABLE_PATTERN, () => replacement);
+  return instructions.replace(AUTOMATION_CONTEXT_VARIABLE_PATTERN, () => {
+    if (replaced) return "";
+    replaced = true;
+    return replacement;
+  });
+}
+
+/**
+ * Whether instructions say anything besides {@link AUTOMATION_CONTEXT_VARIABLE}, so a run with
+ * no event (a schedule, or Run now on any automation) still has a prompt.
+ */
+export function hasAutomationInstructionText(instructions: string): boolean {
+  return replaceAutomationContextVariable(instructions, "").trim().length > 0;
 }
 
 /** Maximum length of an automation's name. */

@@ -262,7 +262,14 @@ export function AutomationForm({
 
   const repositoryMissing = repositoryRequired && targets.targetCount === 0;
   // A section that holds a field the form cannot be submitted without opens by itself.
-  const agentSectionForcedOpen = repositoryMissing || Boolean(modelError) || keptModelBlocked;
+  // Includes a kept model whose provider was disconnected, so its warning is never folded away,
+  // and settled environment selections that block submission.
+  const environmentsBlocking = !environmentsUsable && !loadingEnvironments;
+  const agentSectionForcedOpen =
+    repositoryMissing ||
+    Boolean(modelError) ||
+    keptUnconnectedProvider !== null ||
+    environmentsBlocking;
   // Not while teams load: an owner that is only unknown yet needs no attention.
   const sharingSectionForcedOpen = !scopeValid && !scope.loading;
   // Once forced open a section stays open, so it never folds away under the person filling it.

@@ -201,10 +201,15 @@ describe("automation model provider connection", () => {
   it("keeps a saved model whose provider is no longer connected and says so", () => {
     providerConnectionsValue = [{ id: "openai", apiKey: true, subscription: false }];
     const onSubmit = vi.fn();
-    const { container } = render(
+    // Rendered without opening sections: the warning must not be folded away.
+    const { container } = renderElement(
       <AutomationForm mode="edit" submitting={false} onSubmit={onSubmit} initialValues={values} />
     );
 
+    expect(screen.getByRole("button", { name: "Agent, model & repositories" })).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    );
     expect(screen.getByRole("status")).toHaveTextContent(/^Noop \(test\) not connected/);
     expect(screen.getByRole("link", { name: "Settings › Model Providers" })).toHaveAttribute(
       "href",

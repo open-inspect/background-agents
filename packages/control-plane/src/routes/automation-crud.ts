@@ -17,6 +17,7 @@ import {
 import type { AutomationTriggerType } from "@open-inspect/shared/triggers";
 import {
   DEFAULT_AUTOMATION_MAX_CONCURRENT_RUNS,
+  hasAutomationInstructionText,
   MAX_AUTOMATION_INSTRUCTIONS_LENGTH,
   MAX_AUTOMATION_NAME_LENGTH,
   updateAutomationRequestSchema,
@@ -136,6 +137,9 @@ function exceedsSerializedConcurrency(maxConcurrentRuns: number | undefined): bo
 const COMMIT_STATUS_PR_EVENTS_ONLY_ERROR =
   "commitStatusContext is only valid for GitHub PR Opened, PR Updated and PR Ready for Review triggers";
 
+/** Run now and scheduled runs drop {{context}}, so instructions need text besides it. */
+const INSTRUCTIONS_CONTEXT_ONLY_ERROR = "instructions need text besides {{context}}";
+
 /** Whether a trigger type fires on events, and so may carry an event type and trigger config. */
 function triggerTypeHasEvents(triggerType: AutomationTriggerType): boolean {
   return triggerType !== "schedule" && triggerType !== "manual";
@@ -183,6 +187,9 @@ async function handleCreateAutomation(
     body.instructions.trim().length === 0
   ) {
     return error("instructions is required", 400);
+  }
+  if (!hasAutomationInstructionText(body.instructions)) {
+    return error(INSTRUCTIONS_CONTEXT_ONLY_ERROR, 400);
   }
   if (body.instructions.length > MAX_AUTOMATION_INSTRUCTIONS_LENGTH) {
     return error(
@@ -613,6 +620,9 @@ async function handleUpdateAutomation(
   if (body.instructions !== undefined) {
     if (typeof body.instructions !== "string" || body.instructions.trim().length === 0) {
       return error("instructions cannot be empty", 400);
+    }
+    if (!hasAutomationInstructionText(body.instructions)) {
+      return error(INSTRUCTIONS_CONTEXT_ONLY_ERROR, 400);
     }
     if (body.instructions.length > MAX_AUTOMATION_INSTRUCTIONS_LENGTH) {
       return error(

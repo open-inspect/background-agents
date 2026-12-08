@@ -847,6 +847,16 @@ describe("automation create route", () => {
       );
     });
 
+    it("refuses instructions that are only {{context}}", async () => {
+      const res = await callRoute("POST", "/automations", {
+        body: { ...validBody, instructions: "  {{ context }} " },
+      });
+
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "instructions need text besides {{context}}" });
+      expect(mockBatch).not.toHaveBeenCalled();
+    });
+
     it("refuses schedule and event fields on an on demand automation", async () => {
       for (const extra of [
         { scheduleCron: "0 9 * * *", scheduleTz: "UTC" },

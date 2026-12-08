@@ -77,7 +77,7 @@ Every automation can be run on demand with **Trigger Now**. A new automation sta
 
 ## Placing event details in the prompt
 
-For event triggers, a summary of the event (the pull request, Sentry issue, webhook payload or Slack message) is added after your instructions. To put it somewhere else, write `{{context}}` in the instructions where it should go; the summary is inserted there instead, between `---` markers. Runs without an event, scheduled or on demand, drop `{{context}}`. The event summary is treated as untrusted input either way.
+For event triggers, a summary of the event (the pull request, Sentry issue, webhook payload or Slack message) is added after your instructions. To put it somewhere else, write `{{context}}` in the instructions where it should go; the summary is inserted at the first `{{context}}` instead, between `---` markers, and any others are dropped. Runs without an event, scheduled or started with **Trigger Now**, drop `{{context}}`, so the instructions need some text besides it. The event summary is treated as untrusted input either way.
 
 ## Common use cases
 
