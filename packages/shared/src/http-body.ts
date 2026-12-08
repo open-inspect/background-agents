@@ -1,4 +1,10 @@
 /**
+ * Largest hosted MCP request body accepted. A tool's arguments are a prompt (capped well below this)
+ * or a handful of identifiers, so anything larger is refused before it is parsed or forwarded.
+ */
+export const HOSTED_MCP_MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+
+/**
  * Buffer a request/response body stream under a hard byte cap: returns the
  * concatenated bytes, an empty array for a missing body, or null once the cap
  * is exceeded (the stream is cancelled at that point). Callers turn the null
