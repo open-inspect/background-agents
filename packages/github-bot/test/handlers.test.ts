@@ -3272,6 +3272,15 @@ describe("handleMergeGroupChecksRequested", () => {
     );
 
     expect(result).toEqual({ outcome: "skipped", skip_reason: "merge_queue_branch_skipped" });
+    // A failed config lookup must stay retryable, not read as a disabled repository.
+    expect(getGitHubConfig).toHaveBeenCalledWith(
+      expect.anything(),
+      "acme/widgets",
+      expect.anything(),
+      {
+        throwOnLookupFailure: true,
+      }
+    );
     expect(postCommitStatus).toHaveBeenCalledWith(
       "test-installation-token",
       {

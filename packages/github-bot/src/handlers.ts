@@ -218,7 +218,9 @@ export async function handleMergeGroupChecksRequested(
 ): Promise<HandlerResult> {
   const { merge_group: group, repository: repo } = payload;
   const repoFullName = `${repo.owner.login}/${repo.name}`.toLowerCase();
-  const config = await getGitHubConfig(env, repoFullName, log);
+  // A fail-closed config would read as a disabled repository and drop the status for good, while
+  // a required check waits on it; throw instead so the delivery can be retried.
+  const config = await getGitHubConfig(env, repoFullName, log, { throwOnLookupFailure: true });
   if (config.enabledRepos !== null && !config.enabledRepos.includes(repoFullName)) {
     log.debug("handler.repo_not_enabled", { trace_id: traceId, repo: repoFullName });
     return { outcome: "skipped", skip_reason: "repo_not_enabled" };

@@ -4,7 +4,7 @@ import type { Logger } from "../src/logger";
 import { parseInlinePromptFlags } from "@open-inspect/shared/inline-prompt-flags";
 import { GITHUB_REVIEW_DEFAULTS } from "@open-inspect/shared/types/integrations";
 
-import { getGitHubConfig } from "../src/utils/integration-config";
+import { GitHubConfigLookupError, getGitHubConfig } from "../src/utils/integration-config";
 import { resolveModelSelection } from "../src/model-selection";
 
 function createMockLogger(): Logger {
@@ -341,6 +341,29 @@ describe("getGitHubConfig", () => {
         status: 500,
         fallback: "fail_closed",
       })
+    );
+  });
+
+  it.each([
+    { name: "network error", fetch: () => Promise.reject(new Error("connection refused")) },
+    {
+      name: "non-ok response",
+      fetch: () => Promise.resolve(new Response("Internal Server Error", { status: 500 })),
+    },
+    {
+      name: "malformed response",
+      fetch: () => Promise.resolve(Response.json({ config: { model: 42 } })),
+    },
+  ])("throws instead of failing closed on a $name when asked", async ({ fetch }) => {
+    const env = createMockEnv(fetch);
+    const log = createMockLogger();
+
+    await expect(
+      getGitHubConfig(env, "acme/widgets", log, { throwOnLookupFailure: true })
+    ).rejects.toBeInstanceOf(GitHubConfigLookupError);
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ repo: "acme/widgets", fallback: "throw" })
     );
   });
 

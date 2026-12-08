@@ -65,11 +65,34 @@ const FAIL_CLOSED: Omit<ResolvedGitHubConfig, "model"> = {
   reviews: GITHUB_REVIEW_DEFAULTS,
 };
 
+/** Thrown instead of failing closed when the caller asks for lookup failures to surface. */
+export class GitHubConfigLookupError extends Error {
+  constructor(repo: string, reason: string) {
+    super(`GitHub config lookup failed for ${repo}: ${reason}`);
+    this.name = "GitHubConfigLookupError";
+  }
+}
+
+export interface GetGitHubConfigOptions {
+  /**
+   * Throw `GitHubConfigLookupError` when the control plane cannot be reached or answers badly,
+   * instead of returning the fail-closed config. For handlers whose skip would be lost for good,
+   * so the webhook delivery stays retryable.
+   */
+  throwOnLookupFailure?: boolean;
+}
+
 export async function getGitHubConfig(
   env: Env,
   repo: string,
-  log: Logger
+  log: Logger,
+  options: GetGitHubConfigOptions = {}
 ): Promise<ResolvedGitHubConfig> {
+  const lookupFailed = (reason: string): ResolvedGitHubConfig => {
+    if (options.throwOnLookupFailure) throw new GitHubConfigLookupError(repo, reason);
+    return { ...FAIL_CLOSED, model: env.DEFAULT_MODEL };
+  };
+  const fallback = options.throwOnLookupFailure ? "throw" : "fail_closed";
   // Owners may be nested namespaces — split on the last slash and encode the
   // owner as a single route segment (see the repo-owner gotcha in AGENTS.md).
   const repository = parseRepositoryFullName(repo);
@@ -86,18 +109,18 @@ export async function getGitHubConfig(
     log.warn("config.fetch_error", {
       repo,
       error: err instanceof Error ? err : new Error(String(err)),
-      fallback: "fail_closed",
+      fallback,
     });
-    return { ...FAIL_CLOSED, model: env.DEFAULT_MODEL };
+    return lookupFailed("fetch error");
   }
 
   if (!response.ok) {
     log.warn("config.fetch_failed", {
       repo,
       status: response.status,
-      fallback: "fail_closed",
+      fallback,
     });
-    return { ...FAIL_CLOSED, model: env.DEFAULT_MODEL };
+    return lookupFailed(`status ${response.status}`);
   }
 
   let data: z.infer<typeof resolvedGitHubConfigResponseSchema>;
@@ -106,18 +129,18 @@ export async function getGitHubConfig(
     if (!parsed.success) {
       log.warn("config.invalid_response", {
         repo,
-        fallback: "fail_closed",
+        fallback,
       });
-      return { ...FAIL_CLOSED, model: env.DEFAULT_MODEL };
+      return lookupFailed("invalid response");
     }
     data = parsed.data;
   } catch (err) {
     log.warn("config.invalid_response", {
       repo,
       error: err instanceof Error ? err : new Error(String(err)),
-      fallback: "fail_closed",
+      fallback,
     });
-    return { ...FAIL_CLOSED, model: env.DEFAULT_MODEL };
+    return lookupFailed("invalid response");
   }
 
   if (!data.config) {
