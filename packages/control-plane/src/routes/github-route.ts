@@ -24,6 +24,44 @@ const querySchema = z.object({
 const teamIdRowSchema = z.object({ team_id: z.string().nullable() });
 const WORKSPACE_ROUTE = { teamId: null, via: "workspace" } as const;
 
+export async function findLinkedGitHubReviewTeam(
+  db: RouteContext<{ kind: "service" }>["db"],
+  repositoryId: number,
+  pullNumber: number,
+  repository?: { repoOwner: string; repoName: string }
+) {
+  if (repository) {
+    // A canonical (repository id) link and a legacy (owner/name) link can both
+    // exist for one PR, so check both and prefer a team-owned one.
+    return teamIdRowSchema.nullable().parse(
+      await db
+        .prepare(
+          `SELECT s.owner_team_id AS team_id FROM session_pull_requests pr
+           JOIN sessions s ON s.id = pr.session_id
+           WHERE pr.pr_number = ?
+             AND (pr.repository_external_id = ?
+               OR (pr.repository_external_id IS NULL
+                 AND LOWER(pr.repo_owner) = LOWER(?)
+                 AND LOWER(pr.repo_name) = LOWER(?)))
+           ORDER BY s.owner_team_id IS NULL
+           LIMIT 1`
+        )
+        .bind(pullNumber, String(repositoryId), repository.repoOwner, repository.repoName)
+        .first()
+    );
+  }
+  return teamIdRowSchema.nullable().parse(
+    await db
+      .prepare(
+        `SELECT s.owner_team_id AS team_id FROM session_pull_requests pr
+         JOIN sessions s ON s.id = pr.session_id
+         WHERE pr.repository_external_id = ? AND pr.pr_number = ?`
+      )
+      .bind(String(repositoryId), pullNumber)
+      .first()
+  );
+}
+
 async function handleGitHubRoute(
   request: Request,
   _env: Env,
@@ -48,16 +86,7 @@ async function handleGitHubRoute(
 
   if (pullNumber !== undefined) {
     // This routing hint grants no session access, including for private PR sessions.
-    const linked = teamIdRowSchema.nullable().parse(
-      await ctx.db
-        .prepare(
-          `SELECT s.owner_team_id AS team_id FROM session_pull_requests pr
-           JOIN sessions s ON s.id = pr.session_id
-           WHERE pr.repository_external_id = ? AND pr.pr_number = ?`
-        )
-        .bind(String(repositoryId), pullNumber)
-        .first()
-    );
+    const linked = await findLinkedGitHubReviewTeam(ctx.db, repositoryId, pullNumber);
     if (linked) return json({ teamId: linked.team_id, via: "pull_request_session" });
   }
   if (!sender) return json(WORKSPACE_ROUTE);

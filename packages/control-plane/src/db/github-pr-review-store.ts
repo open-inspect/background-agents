@@ -27,6 +27,15 @@ function sessionIds(rows: SessionIdRow[]): string[] {
   });
 }
 
+const canCancelReview = `NOT EXISTS (
+  SELECT 1 FROM sessions AS incoming
+  JOIN sessions AS previous ON previous.id = github_pr_review_sessions.session_id
+  WHERE incoming.id = ?
+    AND incoming.spawn_source = 'github-bot' AND incoming.github_review = 1
+    AND incoming.owner_team_id IS NULL AND incoming.user_id IS NULL
+    AND previous.owner_team_id IS NOT NULL
+)`;
+
 /**
  * Which GitHub-bot review is current for each pull request, and which displaced
  * reviews still need cancelling. See migration 0104 for the row lifecycle.
@@ -34,10 +43,26 @@ function sessionIds(rows: SessionIdRow[]): string[] {
 export class GitHubPrReviewStore {
   constructor(private readonly db: SqlDatabase) {}
 
+  async hasCurrentTeamReview(repositoryId: number, pullNumber: number): Promise<boolean> {
+    const row = await this.db
+      .prepare(
+        `SELECT 1 FROM github_pr_review_sessions review
+         JOIN sessions s ON s.id = review.session_id
+         WHERE review.repository_id = ? AND review.pull_number = ?
+           AND review.superseded_by IS NULL AND s.owner_team_id IS NOT NULL`
+      )
+      .bind(repositoryId, pullNumber)
+      .first();
+    return row !== null;
+  }
+
   /**
    * Make `sessionId` its pull request's current review in one batch: displace
    * the current row, insert this one, and read back the displaced reviews still
-   * awaiting a cancel. A session that already has a row (current, displaced, or
+   * awaiting a cancel. An unenrolled bot's review neither displaces a team
+   * review nor retries its cancellation. Leave a protected current row in
+   * place rather than attempting to insert a conflicting current row.
+   * A session that already has a row (current, displaced, or
    * displaced and cancelled; rows are never deleted) claims nothing, so a
    * repeated or replayed claim is a no-op and a displaced review can never take
    * its pull request back.
@@ -51,6 +76,7 @@ export class GitHubPrReviewStore {
            WHERE repository_id = ? AND pull_number = ?
              AND superseded_by IS NULL
              AND session_id != ?
+             AND ${canCancelReview}
              AND NOT EXISTS (
                SELECT 1 FROM github_pr_review_sessions WHERE session_id = ?
              )
@@ -62,26 +88,40 @@ export class GitHubPrReviewStore {
           input.repositoryId,
           input.pullNumber,
           input.sessionId,
+          input.sessionId,
           input.sessionId
         ),
       this.db
         .prepare(
           `INSERT INTO github_pr_review_sessions (
              session_id, repository_id, pull_number, superseded_by, created_at, updated_at
-           ) VALUES (?, ?, ?, NULL, ?, ?)
+           ) SELECT ?, ?, ?, NULL, ?, ?
+           WHERE NOT EXISTS (
+             SELECT 1 FROM github_pr_review_sessions
+             WHERE repository_id = ? AND pull_number = ? AND superseded_by IS NULL
+           )
            ON CONFLICT (session_id) DO NOTHING`
         )
-        .bind(input.sessionId, input.repositoryId, input.pullNumber, input.now, input.now),
+        .bind(
+          input.sessionId,
+          input.repositoryId,
+          input.pullNumber,
+          input.now,
+          input.now,
+          input.repositoryId,
+          input.pullNumber
+        ),
       this.db
         .prepare(
           `SELECT session_id FROM github_pr_review_sessions
            WHERE repository_id = ? AND pull_number = ?
              AND cancel_pending = 1
+             AND ${canCancelReview}
            ORDER BY updated_at DESC, session_id
            LIMIT ?`
         )
         // One extra row so the displaced review never crowds out a retry.
-        .bind(input.repositoryId, input.pullNumber, retryLimit + 1),
+        .bind(input.repositoryId, input.pullNumber, input.sessionId, retryLimit + 1),
     ]);
     const displacedSessionIds = sessionIds(displaced.results);
     const displacedSet = new Set(displacedSessionIds);

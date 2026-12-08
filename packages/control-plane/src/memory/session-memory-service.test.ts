@@ -48,6 +48,7 @@ function memorySession(
   const { principal, sources, ...rest } = overrides;
   return {
     id: "session",
+    isGitHubBotReview: false,
     harness: "opencode",
     isChildSession: false,
     personalAutoSaveEligible: true,
@@ -530,6 +531,39 @@ describe("SessionMemoryService.renderedContext", () => {
     const rendered = await service.renderedContext("session");
     expect(rendered).toMatchObject({ schemaVersion: 1, manifestSha256: selection.manifestSha256 });
     expect(rendered.rendered).toContain(harnessMemoryToolName(harness, "memory_write"));
+  });
+
+  it("boots an unowned GitHub bot review without granting access to memory", async () => {
+    const selection = await emptySelection(1);
+    const { service } = setup({
+      loaded: { selection, drift: [], entries: [] },
+      session: memorySession({ isGitHubBotReview: true, principal: { userId: null } }),
+      readable: [false],
+    });
+    await expect(service.renderedContext("session")).resolves.toEqual({
+      schemaVersion: 1,
+      manifestSha256: selection.manifestSha256,
+      rendered: "",
+    });
+  });
+
+  it("does not bypass access checks for an unowned bot review with pinned memory", async () => {
+    const { service } = setup({
+      loaded,
+      session: memorySession({ isGitHubBotReview: true, principal: { userId: null } }),
+      readable: [false, false],
+    });
+    await expect(service.renderedContext("session")).rejects.toThrow(MemoryAccessError);
+  });
+
+  it("denies empty boot memory to an unowned agent outside a bot review", async () => {
+    const selection = await emptySelection(1);
+    const { service } = setup({
+      loaded: { selection, drift: [], entries: [] },
+      session: memorySession({ principal: { userId: null }, isChildSession: true }),
+      readable: [false],
+    });
+    await expect(service.renderedContext("session")).rejects.toThrow(MemoryAccessError);
   });
 
   it("keeps pinned personal records after the owner opts out", async () => {

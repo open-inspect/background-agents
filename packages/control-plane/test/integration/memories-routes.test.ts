@@ -8,6 +8,7 @@ import {
 } from "@open-inspect/shared/types/memories";
 import { MemoryPreferenceStore } from "../../src/db/memory-preferences";
 import { MemoryRecordStore } from "../../src/db/memory-records";
+import { SessionIndexStore } from "../../src/db/session-index";
 import { mergeUsers } from "../../src/db/user-merge";
 import { memorySelectorForTest, seedMemorySession, seedPrompt } from "./memory-test-helpers";
 import { SessionMemorySelectionStore } from "../../src/db/session-memory-selections";
@@ -76,6 +77,45 @@ async function session(
 
 describe("memory HTTP lifecycle and session boundaries", () => {
   beforeEach(cleanD1Tables);
+  it("denies sandbox boot memory for a suspended owner even when nothing is pinned", async () => {
+    const sandbox = await session("suspended-empty");
+    const selection = await new SessionMemorySelectionStore(env.DB).loadSelection(
+      "suspended-empty"
+    );
+    expect(selection?.selection.items).toEqual([]);
+    await env.DB.prepare("UPDATE users SET suspended_at = 1 WHERE id = ?").bind(OWNER).run();
+    expect((await sandbox("")).status).toBe(403);
+  });
+  it.each([null, "human-parent"])(
+    "denies empty boot memory to an unowned agent without a bot review ancestor (parent: %s)",
+    async (parentSessionId) => {
+      if (parentSessionId) await session(parentSessionId);
+      const id = `unowned-agent-${parentSessionId ?? "standalone"}`;
+      await new SessionIndexStore(env.DB).create({
+        id,
+        parentSessionId,
+        spawnSource: "agent",
+        userId: null,
+        ownerTeamId: null,
+        visibility: "workspace",
+        title: null,
+        repoOwner: null,
+        repoName: null,
+        model: TEST_MODELS.default,
+        reasoningEffort: null,
+        baseBranch: null,
+        status: "created",
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      const { stub } = await initNamedSessionDO(id);
+      await seedSandboxAuthHash(stub, { authToken: "agent-token", sandboxId: "agent-sandbox" });
+      const boot = await SELF.fetch(`${BASE}/sessions/${id}/sandbox-memory`, {
+        headers: { Authorization: "Bearer agent-token" },
+      });
+      expect(boot.status).toBe(403);
+    }
+  );
   it("paginates management records and rejects unbounded page sizes", async () => {
     for (let i = 0; i < 3; i++) await createMemory();
     const first = (await (await request("/memories?limit=2")).json()) as {

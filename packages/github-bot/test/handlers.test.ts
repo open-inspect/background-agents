@@ -1612,6 +1612,47 @@ describe("handleIssueComment", () => {
 });
 
 describe("review command", () => {
+  it.each([{ allowedTriggerUsers: ["Devin[bot]"] }, { additionalTriggerUsers: ["Devin[bot]"] }])(
+    "retries a denied, explicitly allowed App sender as a repository review (%j)",
+    async (allow) => {
+      vi.mocked(getGitHubConfig).mockResolvedValue({ ...defaultConfig, ...allow });
+      const env = createMockEnv();
+      const fetch = getControlPlaneFetch(env);
+      const normal = fetch.getMockImplementation()!;
+      const create = "https://internal/internal/github-bot/reviews";
+      const prompt = `${create}/bot-review/prompt`;
+      fetch.mockImplementation((url: string, options: RequestInit) => {
+        if (url === "https://internal/sessions") {
+          return Response.json({ code: "actor_admission_denied" }, { status: 403 });
+        }
+        if (url === create) {
+          expect(JSON.parse(options.body as string)).toMatchObject({
+            repoOwner: "acme",
+            repoName: "widgets",
+            pullNumber: 42,
+            autoReview: false,
+            scmLogin: "devin[bot]",
+          });
+          return Response.json({ sessionId: "bot-review", status: "created" }, { status: 201 });
+        }
+        if (url === prompt) return Response.json({ messageId: "review-prompt" });
+        return normal(url, options);
+      });
+
+      const result = await handleIssueComment(
+        env,
+        createMockLogger(),
+        {
+          ...reviewCommandPayload,
+          sender: { ...reviewCommandPayload.sender, login: "devin[bot]", type: "Bot" },
+          comment: { ...reviewCommandPayload.comment, body: "/oi-review" },
+        },
+        "trace-cmd"
+      );
+      expect(result).toMatchObject({ session_id: "bot-review", message_id: "review-prompt" });
+    }
+  );
+
   it("starts the review a review request starts", async () => {
     const headSha = "0123456789abcdef0123456789abcdef01234567";
     vi.mocked(fetchPullRequest).mockResolvedValue({

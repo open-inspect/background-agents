@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import { admit } from "../routing/admit";
 import type { ControlPlaneHonoEnv } from "../routing/hono-env";
 import {
@@ -29,11 +30,21 @@ import type { EnqueuePromptRequest } from "../session/enqueue-prompt-contract";
 import { isGitHubReviewCallbackTarget } from "../session/github-review-status";
 import { resolveGitHubEnrichmentForRequest, type GitHubEnrichment } from "../session/identity";
 import type { Env } from "../types";
-import { error, json, GITHUB_USER_OR_SERVICE_ROUTE, requireSession } from "./shared";
+import {
+  error,
+  json,
+  GITHUB_SERVICE_ROUTE,
+  GITHUB_USER_OR_SERVICE_ROUTE,
+  requireSession,
+  serviceAuthorized,
+} from "./shared";
 import { parseJsonBody } from "./body";
 import { type SessionRouteContext, dispatchSession } from "./session-route";
 
 const logger = createLogger("router:session-prompt");
+const reviewParticipantsSchema = z.object({
+  participants: z.array(z.object({ role: z.string(), userId: z.string() })),
+});
 
 function validateAttachments(raw: unknown): SessionAttachmentReference[] | Response | undefined {
   if (raw === undefined) return undefined;
@@ -54,7 +65,8 @@ export async function handleSessionPrompt(
   request: Request,
   env: Env,
   params: { id: string },
-  ctx: SessionRouteContext
+  ctx: SessionRouteContext,
+  botReview = false
 ): Promise<Response> {
   const sessionId = params.id;
 
@@ -69,6 +81,9 @@ export async function handleSessionPrompt(
     return json(promptValidationError(bodyResult.error, rawBody), 400);
   }
   const body = bodyResult.data;
+  if (botReview && (body.source !== "github" || body.attachments !== undefined)) {
+    return error("Invalid GitHub bot review prompt", 400);
+  }
 
   const fromGitHubBot = ctx.principal?.kind === "service" && ctx.principal.service === "github-bot";
 
@@ -198,4 +213,47 @@ sessionPromptRoutes.post(
     personalAccessTokens: "accept",
   }),
   (c) => dispatchSession(c, handleSessionPrompt)
+);
+
+sessionPromptRoutes.post(
+  "/internal/github-bot/reviews/:id/prompt",
+  admit({
+    ...GITHUB_SERVICE_ROUTE,
+    authorization: serviceAuthorized("github-bot", "required"),
+  }),
+  (c) =>
+    dispatchSession(c, async (request, env, params, ctx) => {
+      const principal = ctx.principal;
+      if (
+        principal?.kind !== "service" ||
+        !principal.actor ||
+        principal.actor.canonicalUserId !== null
+      ) {
+        return error("An unenrolled GitHub bot actor is required", 403);
+      }
+      const sessions = new SessionIndexStore(ctx.db);
+      const session = await sessions.get(params.id);
+      if (
+        !session ||
+        session.spawnSource !== "github-bot" ||
+        session.userId !== null ||
+        session.ownerTeamId !== null ||
+        session.visibility !== "workspace" ||
+        !(await sessions.isGitHubReview(params.id))
+      ) {
+        return error("GitHub bot review not found", 404);
+      }
+      const response = await ctx.sessionRuntime.fetch(params.id, SessionInternalPaths.participants);
+      if (!response.ok) return error("GitHub bot review not found", 404);
+      const owners = reviewParticipantsSchema.safeParse(await response.json());
+      if (
+        !owners.success ||
+        !owners.data.participants.some(
+          ({ role, userId }) => role === "owner" && userId === principal.actor?.participantUserId
+        )
+      ) {
+        return error("GitHub bot review not found", 404);
+      }
+      return handleSessionPrompt(request, env, params, ctx, true);
+    })
 );

@@ -1,12 +1,20 @@
 import { TEST_MODELS } from "@open-inspect/shared/models";
-import { createExecutionContext, env } from "cloudflare:test";
+import { createExecutionContext, env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyAdmissionRules, type AdmissionRules } from "@open-inspect/shared/admission-settings";
 import { AdmissionPolicyStore } from "../../src/db/admission-policy-store";
+import { IntegrationSettingsStore } from "../../src/db/integration-settings";
+import { SessionIndexStore } from "../../src/db/session-index";
+import { SessionPullRequestStore } from "../../src/db/session-pull-request-store";
+import { TeamStore } from "../../src/db/teams";
 import { UserStore } from "../../src/db/user-store";
+import { GitHubSourceControlProvider } from "../../src/source-control/providers/github-provider";
 import type { WorkerBindings } from "../../src/cloudflare/platform";
+import { seedSearchFacts } from "../conformance/memory-search-fixtures";
 import { cleanD1Tables } from "./cleanup";
-import { routeRequest, serviceRequestHeaders } from "./helpers";
+import { routeRequest, seedSandboxAuthHash, serviceRequestHeaders } from "./helpers";
+import { seedPrompt } from "./memory-test-helpers";
+import { seedEnvironment, seedTeam } from "./ownership-test-helpers";
 
 async function actorRequest(
   provider: "slack" | "linear" | "github",
@@ -350,6 +358,257 @@ describe.each(["slack", "linear"] as const)("%s actor admission", (provider) => 
 });
 
 describe("GitHub actor admission", () => {
+  const reviewPath = "/internal/github-bot/reviews";
+  const review = {
+    pullNumber: 42,
+    autoReview: false,
+    repoOwner: "acme",
+    repoName: "widgets",
+    scmLogin: "devin[bot]",
+    model: TEST_MODELS.default,
+  };
+
+  it("creates a dedicated review without enrolling its explicitly allowed GitHub App", async () => {
+    await new IntegrationSettingsStore(env.DB).setGlobal("github", {
+      defaults: { additionalTriggerUsers: ["Devin[bot]"] },
+    });
+    vi.spyOn(GitHubSourceControlProvider.prototype, "checkRepositoryAccess").mockResolvedValue({
+      repoId: 12345,
+      repoOwner: "acme",
+      repoName: "widgets",
+      defaultBranch: "main",
+    });
+    const normal = await actorRequest("github", review, {}, "/sessions", "158243242");
+    expect(await normal.json()).toMatchObject({ code: "actor_admission_denied" });
+    const response = await actorRequest("github", review, {}, reviewPath, "158243242");
+    expect(response.status, await response.clone().text()).toBe(201);
+    const { sessionId } = (await response.json()) as { sessionId: string };
+    const sessions = new SessionIndexStore(env.DB);
+    expect(await sessions.get(sessionId)).toMatchObject({
+      spawnSource: "github-bot",
+      repoOwner: "acme",
+      repoName: "widgets",
+      userId: null,
+    });
+    expect(await sessions.isGitHubReview(sessionId)).toBe(true);
+    const promptPath = `${reviewPath}/${sessionId}/prompt`;
+    const prompt = { source: "github", content: "Review acme/widgets pull request #42" };
+    const otherActor = await actorRequest("github", prompt, {}, promptPath, "158243243");
+    expect(otherActor.status).toBe(404);
+    const delivered = await actorRequest("github", prompt, {}, promptPath, "158243242");
+    expect(delivered.status, await delivered.clone().text()).toBe(200);
+    expect(await delivered.json()).toMatchObject({ messageId: expect.any(String) });
+    expect(await new UserStore(env.DB).getIdentity("github", "158243242")).toBeNull();
+    const enrollment = await actorRequest("github", {}, {}, "/actors/me", "158243242");
+    expect(await enrollment.json()).toMatchObject({ code: "actor_admission_denied" });
+  });
+
+  it.each([false, true])("boots reviews with no memory access (child=%s)", async (spawn) => {
+    await new IntegrationSettingsStore(env.DB).setGlobal("github", {
+      defaults: { additionalTriggerUsers: ["devin[bot]"] },
+    });
+    const repoId = 12345;
+    vi.spyOn(GitHubSourceControlProvider.prototype, "checkRepositoryAccess").mockResolvedValue({
+      repoId,
+      repoOwner: review.repoOwner,
+      repoName: review.repoName,
+      defaultBranch: "main",
+    });
+    await seedTeam("memory-team", []);
+    await seedEnvironment("team-env", "memory-team");
+    await seedSearchFacts(env.DB, "memory-owner", [
+      { id: "personal-fact" },
+      { id: "team-env-fact", partition: { type: "environment", environmentId: "team-env" } },
+      { id: "review-repo-fact", partition: { type: "repository", repoId } },
+      { id: "other-repo-fact", partition: { type: "repository", repoId: repoId + 1 } },
+    ]);
+    const response = await actorRequest("github", review, {}, reviewPath, "158243242");
+    expect(response.status, await response.clone().text()).toBe(201);
+    let { sessionId } = await response.json<{ sessionId: string }>();
+    const stub = env.SESSION.get(env.SESSION.idFromName(sessionId));
+    await seedSandboxAuthHash(stub, { authToken: "review-token", sandboxId: "review-sandbox" });
+    if (spawn) {
+      const parentSessionId = sessionId;
+      await seedPrompt(stub, null);
+      const child = await SELF.fetch(`https://test.local/sessions/${parentSessionId}/children`, {
+        method: "POST",
+        headers: { Authorization: "Bearer review-token", "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Child review", prompt: "Check the tests" }),
+      });
+      expect(child.status, await child.clone().text()).toBe(201);
+      ({ sessionId } = await child.json<{ sessionId: string }>());
+      expect(await new SessionIndexStore(env.DB).get(sessionId)).toMatchObject({
+        parentSessionId,
+        spawnSource: "agent",
+        userId: null,
+        ownerTeamId: null,
+      });
+      await seedSandboxAuthHash(env.SESSION.get(env.SESSION.idFromName(sessionId)), {
+        authToken: "review-token",
+        sandboxId: "review-child-sandbox",
+      });
+    }
+    const sandbox = (path = "", body?: object) =>
+      SELF.fetch(`https://test.local/sessions/${sessionId}/sandbox-memory${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { Authorization: "Bearer review-token", "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+
+    const boot = await sandbox();
+    expect(boot.status).toBe(200);
+    await expect(boot.json()).resolves.toMatchObject({
+      schemaVersion: 1,
+      manifestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      rendered: "",
+    });
+
+    for (const id of ["personal-fact", "team-env-fact", "review-repo-fact", "other-repo-fact"]) {
+      expect((await sandbox(`/${id}`)).status).toBe(404);
+    }
+    const fact = {
+      memoryType: "fact",
+      title: "Review memory",
+      description: "Attempted sandbox memory",
+      content: "Do not save",
+    };
+    for (const scopeType of ["personal", "environment", "repository"]) {
+      expect((await sandbox("", { ...fact, scopeType })).status).toBe(403);
+      expect((await sandbox("/search", { query: "knowledge", scopeType })).status).toBe(403);
+    }
+    expect((await sandbox("/search", { query: "knowledge" })).status).toBe(403);
+  });
+
+  it.each([
+    ["unlisted App", {}, 403],
+    ["human", { scmLogin: "devin" }, 400],
+    ["other repository", { repoName: "unlisted" }, 403],
+    ["environment", { environmentId: "private" }, 400],
+    ["team", { teamId: "private" }, 400],
+    ["ordinary session", { pullNumber: undefined }, 400],
+  ] as const)("rejects a bot review request for %s", async (name, body, status) => {
+    await new IntegrationSettingsStore(env.DB).setGlobal("github", {
+      enabledRepos: ["acme/widgets"],
+      defaults: {
+        allowedTriggerUsers: name === "unlisted App" ? [] : ["devin[bot]"],
+        additionalTriggerUsers: ["devin[bot]"],
+      },
+    });
+    const response = await actorRequest(
+      "github",
+      { ...review, ...body },
+      {},
+      reviewPath,
+      "158243242"
+    );
+    expect(response.status).toBe(status);
+    await expectNoEnrollment();
+  });
+
+  it.each([
+    { autoReview: false, legacy: false },
+    { autoReview: true, legacy: false },
+    { autoReview: true, legacy: true },
+    { autoReview: true, legacy: true, workspaceLink: true },
+  ])(
+    "rejects an unenrolled bot review of a team-linked PR (autoReview: $autoReview, legacy: $legacy, workspaceLink: $workspaceLink)",
+    async ({ autoReview, legacy, workspaceLink = false }) => {
+      await new IntegrationSettingsStore(env.DB).setGlobal("github", {
+        defaults: { additionalTriggerUsers: ["devin[bot]"], autoReviewOnOpen: true },
+      });
+      const repoId = 12345;
+      const repository = { repoId, repoOwner: review.repoOwner, repoName: review.repoName };
+      vi.spyOn(GitHubSourceControlProvider.prototype, "checkRepositoryAccess").mockResolvedValue({
+        ...repository,
+        defaultBranch: "main",
+      });
+      const team = await new TeamStore(env.DB).create({
+        name: "Review team",
+        slug: "review-team",
+        joinPolicy: "invite_only",
+      });
+      const sessionId = "team-linked-session";
+      await new SessionIndexStore(env.DB).create({
+        id: sessionId,
+        title: null,
+        ...repository,
+        model: TEST_MODELS.default,
+        reasoningEffort: null,
+        baseBranch: "main",
+        status: "completed",
+        ownerTeamId: team.id,
+        visibility: "team",
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      await new SessionPullRequestStore(env.DB).upsert({
+        artifactId: "team-linked-pr",
+        sessionId,
+        repositoryExternalId: legacy ? null : String(repoId),
+        repoOwner: legacy ? review.repoOwner.toUpperCase() : review.repoOwner,
+        repoName: legacy ? review.repoName.toUpperCase() : review.repoName,
+        prNumber: review.pullNumber,
+        url: "https://github.com/acme/widgets/pull/42",
+        lifecycleState: "open",
+        isDraft: false,
+        headBranch: "feature",
+        baseBranch: "main",
+        headSha: null,
+        providerCreatedAt: null,
+        providerUpdatedAt: null,
+        mergedAt: null,
+        closedAt: null,
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      if (workspaceLink) {
+        // A canonical workspace link for the same PR must not hide the legacy team link.
+        await new SessionIndexStore(env.DB).create({
+          id: "workspace-linked-session",
+          title: null,
+          ...repository,
+          model: TEST_MODELS.default,
+          reasoningEffort: null,
+          baseBranch: "main",
+          status: "completed",
+          ownerTeamId: null,
+          visibility: "workspace",
+          createdAt: 1,
+          updatedAt: 1,
+        });
+        await new SessionPullRequestStore(env.DB).upsert({
+          artifactId: "workspace-linked-pr",
+          sessionId: "workspace-linked-session",
+          repositoryExternalId: String(repoId),
+          repoOwner: review.repoOwner,
+          repoName: review.repoName,
+          prNumber: review.pullNumber,
+          url: "https://github.com/acme/widgets/pull/42",
+          lifecycleState: "open",
+          isDraft: false,
+          headBranch: "feature",
+          baseBranch: "main",
+          headSha: null,
+          providerCreatedAt: null,
+          providerUpdatedAt: null,
+          mergedAt: null,
+          closedAt: null,
+          createdAt: 1,
+          updatedAt: 1,
+        });
+      }
+      const response = await actorRequest(
+        "github",
+        { ...review, autoReview },
+        {},
+        reviewPath,
+        "158243242"
+      );
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toMatchObject({ code: "not_member" });
+    }
+  );
+
   it("does not treat a GitHub bot profile email as proof of admission", async () => {
     const response = await actorRequest("github", { email: "ada@corp.test" });
     expect(response.status).toBe(403);

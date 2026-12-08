@@ -39,6 +39,9 @@ describe("handleGitHubReviewSupersede", () => {
   beforeEach(() => {
     sqlite = new DatabaseSync(":memory:");
     sqlite.exec(migration);
+    sqlite.exec(`CREATE TABLE sessions (
+      id TEXT PRIMARY KEY, user_id TEXT, owner_team_id TEXT, spawn_source TEXT, github_review INTEGER
+    )`);
     db = createNodeSqlDatabase(sqlite);
     cancelCalls = [];
     cancelResult = () => Response.json({ status: "cancelled" });

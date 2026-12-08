@@ -118,13 +118,13 @@ and are never cancelled this way.
 An explicitly allowed App bot can trigger review of its own PR. By default, that self-review can
 only comment, not approve or request changes: GitHub does not allow a PR author to approve their own
 PR. An optional separate reviewer App lets the review approve those PRs instead. Reviews of PRs
-authored by the reviewer App itself still only comment. Allowing the login only passes the bot's
-trigger gate: the request still acts as the App's bot account, which cannot sign in on the web, so
-Open-Inspect admits it only if that account is already known to the workspace or unsafe allow-all is
-in effect (see [Bot enrollment](../AUTH.md#bot-enrollment)). Pull requests that an automation run's
-own prompt opens are authored by the App (see [Commit Signing](#commit-signing)), so auto-review
-skips them by default, and without a reviewer App any review the bot submits on them can only
-comment.
+authored by the reviewer App itself still only comment. If workspace admission rejects an explicitly
+listed App bot, a dedicated review can still run without enrolling the bot. This fallback is
+workspace-scoped and checks out only the reviewed repository; it does not use a default environment
+or grant team access. Comments from the webhook App itself are still ignored. Pull requests that an
+automation run's own prompt opens are authored by the App (see [Commit Signing](#commit-signing)),
+so auto-review skips them by default, and without a reviewer App any review the bot submits on them
+can only comment.
 
 ### Optional Separate Reviewer App
 
@@ -481,8 +481,10 @@ list.
 The deprecated workspace auto-review only runs for newly opened, non-draft PRs. It is skipped for
 draft PRs, disabled repositories, and users who are not allowed to trigger the bot. An App-authored
 PR needs the App bot login explicitly allowed (under **Only specific users**, or as an additional
-trigger user with **All users with write access**), and its bot account must already be known to
-Open-Inspect unless unsafe allow-all is in effect; its self-review can only comment unless a
+trigger user with **All users with write access**). On a PR that is not linked to a team, an
+explicitly listed App bot does not need to be enrolled, because the GitHub Bot runs the review
+through its dedicated bot-review path; on a team-linked PR its bot account must be known to
+Open-Inspect unless unsafe allow-all is in effect. Its self-review can only comment unless a
 separate reviewer App submits it.
 
 If a PR was converted from draft to ready for review, mention the bot in a PR comment instead.
@@ -504,8 +506,9 @@ If no session exists, check that the person who triggered the bot (the commenter
 or PR opener) is already known to Open-Inspect. The bot cannot create an account from a GitHub
 profile, so unless unsafe allow-all is in effect, the control plane refuses requests from someone
 who has never signed in on the web with GitHub; the refusal is logged and nothing is posted to the
-PR. Sign in once on the web, then mention the bot again. See
-[Bot enrollment](../AUTH.md#bot-enrollment).
+PR. Sign in once on the web, then mention the bot again. An explicitly listed GitHub App can instead
+start a workspace review without enrolling, but cannot start other sessions or use a team-owned
+target. See [Bot enrollment](../AUTH.md#bot-enrollment).
 
 ### The wrong model or instructions were used
 

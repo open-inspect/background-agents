@@ -78,6 +78,8 @@ export interface SessionPrincipal {
  */
 export interface MemorySession {
   id: string;
+  /** An unowned GitHub bot review or its unowned agent-spawned descendant. */
+  isGitHubBotReview: boolean;
   /** Who shared-partition access is evaluated for (owning team, or the workspace owner). */
   principal: SessionPrincipal;
   /** Where this session draws memory from. */

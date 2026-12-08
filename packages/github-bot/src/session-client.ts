@@ -69,22 +69,24 @@ export async function createSession(
     scmAvatarUrl: string;
     /** The session submits a PR review, so it may mint the reviewer App's token. */
     githubReview: boolean;
+    botReview?: { pullNumber: number; autoReview: boolean };
   }
 ): Promise<SessionCreationResult> {
   const body: Record<string, unknown> = {
     ...params.target,
-    teamId: params.teamId,
     title: params.title,
     model: params.model,
     harness: params.harness,
     scmLogin: params.scmLogin,
     scmAvatarUrl: params.scmAvatarUrl,
-    githubReview: params.githubReview,
+    ...(params.botReview ?? { teamId: params.teamId, githubReview: params.githubReview }),
   };
   if (params.reasoningEffort) {
     body.reasoningEffort = params.reasoningEffort;
   }
-  const url = "https://internal/sessions";
+  const url = params.botReview
+    ? "https://internal/internal/github-bot/reviews"
+    : "https://internal/sessions";
   const bodyText = JSON.stringify(body);
   const response = await signedControlPlaneFetch(env, {
     method: "POST",
@@ -122,11 +124,14 @@ export async function sendPrompt(
   params: {
     content: string;
     authorId: string;
+    botReview?: boolean;
     /** The review's commit status, for the control plane to replace when the prompt ends. */
     callbackContext?: GitHubReviewCallbackContext;
   }
 ): Promise<string> {
-  const url = `https://internal/sessions/${sessionId}/prompt`;
+  const url = params.botReview
+    ? `https://internal/internal/github-bot/reviews/${sessionId}/prompt`
+    : `https://internal/sessions/${sessionId}/prompt`;
   const bodyText = JSON.stringify({
     content: params.content,
     source: "github",

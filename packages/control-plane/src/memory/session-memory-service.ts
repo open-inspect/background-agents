@@ -88,6 +88,19 @@ export class SessionMemoryService {
     const session = await this.loadSession(sessionId);
     const loaded = await this.deps.selections.loadSelection(sessionId);
     if (!loaded) throw new MemoryNotFoundError(SESSION_NOT_FOUND);
+    if (
+      session.isGitHubBotReview &&
+      session.principal.userId === null &&
+      session.principal.ownerTeamId === null &&
+      loaded.selection.items.length === 0 &&
+      loaded.entries.length === 0
+    ) {
+      return {
+        schemaVersion: SANDBOX_MEMORY_SCHEMA_VERSION,
+        manifestSha256: loaded.selection.manifestSha256,
+        rendered: "",
+      };
+    }
     const personal = loaded.entries.find((entry) => entry.partition.type === "personal");
     const includePersonal =
       !personal || (await this.mayAccessPartitions(session, [personal.partition]));

@@ -2,15 +2,19 @@ import { TEST_MODELS } from "@open-inspect/shared/models";
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GitHubPrReviewStore } from "../../src/db/github-pr-review-store";
+import { IntegrationSettingsStore } from "../../src/db/integration-settings";
 import { SessionIndexStore } from "../../src/db/session-index";
+import { TeamMembershipStore } from "../../src/db/team-memberships";
+import { TeamRepositoryGrantStore } from "../../src/db/team-repository-grants";
+import { TeamStore } from "../../src/db/teams";
 import { UserStore } from "../../src/db/user-store";
 import { GitHubSourceControlProvider } from "../../src/source-control/providers/github-provider";
 import { cleanD1Tables } from "./cleanup";
-import { initSession, serviceFetch, sqlDatabase } from "./helpers";
+import { initSession, seedActiveUser, serviceFetch, sqlDatabase } from "./helpers";
 
 const BASE = "https://test.local";
 const SUPERSEDE_URL = `${BASE}/github/reviews/supersede`;
-const REPOSITORY_ID = 99;
+const REPOSITORY_ID = 12345;
 const PULL_NUMBER = 42;
 
 function claim(sessionId: string, pullNumber = PULL_NUMBER) {
@@ -22,28 +26,39 @@ function claim(sessionId: string, pullNumber = PULL_NUMBER) {
 }
 
 const BOT_ACTOR = "github:1001";
+const UNENROLLED_BOT_ACTOR = "github:1002";
 
-/** A review session created through the bot's own session API, as production creates it. */
-async function createReviewSession(): Promise<string> {
+function requestReviewSession(target: { teamId?: string; botPullNumber?: number } = {}) {
   vi.spyOn(GitHubSourceControlProvider.prototype, "checkRepositoryAccess").mockResolvedValue({
-    repoId: 12345,
+    repoId: REPOSITORY_ID,
     repoOwner: "acme",
     repoName: "web-app",
     defaultBranch: "main",
   });
-  const created = await serviceFetch(`${BASE}/sessions`, {
+  const fallback = target.botPullNumber !== undefined;
+  const path = fallback ? "/internal/github-bot/reviews" : "/sessions";
+  return serviceFetch(`${BASE}${path}`, {
     service: "github-bot",
     method: "POST",
-    actor: BOT_ACTOR,
+    actor: fallback ? UNENROLLED_BOT_ACTOR : BOT_ACTOR,
     body: JSON.stringify({
       title: "GitHub: PR #42",
       model: TEST_MODELS.default,
       repoOwner: "acme",
       repoName: "web-app",
-      githubReview: true,
+      ...(fallback
+        ? { pullNumber: target.botPullNumber, autoReview: false, scmLogin: "review-trigger[bot]" }
+        : { githubReview: true, teamId: target.teamId }),
     }),
   });
-  expect(created.status).toBe(201);
+}
+
+/** A review session created through the bot's own session API, as production creates it. */
+async function createReviewSession(
+  target: { teamId?: string; botPullNumber?: number } = {}
+): Promise<string> {
+  const created = await requestReviewSession(target);
+  expect(created.status, await created.clone().text()).toBe(201);
   return (await created.json<{ sessionId: string }>()).sessionId;
 }
 
@@ -118,6 +133,65 @@ describe("POST /github/reviews/supersede", () => {
       cancelPendingSessionIds: [],
     });
     expect(await sessionStatus(first.sessionName)).toBe("created");
+  });
+
+  it("preserves current and pending team reviews when an unenrolled bot claims the same PR", async () => {
+    const team = await new TeamStore(env.DB).create({
+      name: "Review team",
+      slug: "review-team",
+      joinPolicy: "invite_only",
+    });
+    const userId = "review-team-member";
+    await seedActiveUser(userId);
+    await new UserStore(env.DB).createIdentity({
+      userId,
+      provider: "github",
+      providerUserId: "1001",
+    });
+    await new TeamMembershipStore(env.DB).add(team.id, userId);
+    await new TeamRepositoryGrantStore(env.DB).add(team.id, { kind: "installation" });
+    await new IntegrationSettingsStore(env.DB).setGlobal("github", {
+      defaults: { additionalTriggerUsers: ["review-trigger[bot]"] },
+    });
+
+    const current = await createReviewSession({ teamId: team.id });
+    const pending = await createReviewSession({ teamId: team.id });
+    const fallback = await createReviewSession({ botPullNumber: PULL_NUMBER });
+    expect((await claim(current)).status).toBe(200);
+    await env.DB.prepare(
+      `INSERT INTO github_pr_review_sessions
+         (session_id, repository_id, pull_number, superseded_by, cancel_pending, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, 1, 1)`
+    )
+      .bind(pending, REPOSITORY_ID, PULL_NUMBER, current)
+      .run();
+
+    const rejected = await requestReviewSession({ botPullNumber: PULL_NUMBER });
+    expect(rejected.status).toBe(403);
+    await expect(rejected.json()).resolves.toMatchObject({ code: "not_member" });
+    const attempted = await claim(fallback);
+    expect(attempted.status).toBe(200);
+    await expect(attempted.json()).resolves.toEqual({
+      cancelledSessionIds: [],
+      cancelPendingSessionIds: [],
+    });
+    expect(await sessionStatus(current)).toBe("created");
+    expect(await sessionStatus(pending)).toBe("created");
+    expect(await cancelPending(pending)).toBe(1);
+    const store = new GitHubPrReviewStore(sqlDatabase(env.DB));
+    await expect(store.isSuperseded(current)).resolves.toBe(false);
+
+    const workspacePr = PULL_NUMBER + 1;
+    const workspace = await createReviewSession({ botPullNumber: workspacePr });
+    const replacement = await createReviewSession({ botPullNumber: workspacePr });
+    expect((await claim(workspace, workspacePr)).status).toBe(200);
+    const replaced = await claim(replacement, workspacePr);
+    expect(replaced.status).toBe(200);
+    await expect(replaced.json()).resolves.toEqual({
+      cancelledSessionIds: [workspace],
+      cancelPendingSessionIds: [],
+    });
+    expect(await sessionStatus(workspace)).toBe("cancelled");
   });
 
   it("refuses the github-bot's prompt to a displaced review whose cancel is still pending", async () => {
