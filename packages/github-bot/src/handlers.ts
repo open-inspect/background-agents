@@ -257,11 +257,9 @@ export async function handleMergeGroupChecksRequested(
   const meta = { trace_id: traceId, repo: repoFullName, head_sha: group.head_sha, pattern };
   if (status === null || status < 200 || status >= 300) {
     log.warn("review_status.merge_queue_skip_failed", { ...meta, status });
-    // A server error, rate limit or lost request is worth a redelivery; a refusal is not.
-    if (status === null || status === 429 || status >= 500) {
-      throw new Error(`Merge queue skip status failed: ${status ?? "no response"}`);
-    }
-    return { outcome: "skipped", skip_reason: "status_write_refused" };
+    // Throwing leaves the delivery redeliverable. GitHub sends secondary rate limits as 403, so a
+    // refusal cannot be told apart from a rate limit; a redelivery is manual, so none loops.
+    throw new Error(`Merge queue skip status failed: ${status ?? "no response"}`);
   }
   log.info("review_status.merge_queue_skipped", meta);
   return { outcome: "skipped", skip_reason: "merge_queue_branch_skipped" };

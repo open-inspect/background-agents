@@ -3330,26 +3330,23 @@ describe("handleMergeGroupChecksRequested", () => {
     expect(postCommitStatus).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { status: 500, throws: true },
-    { status: 429, throws: true },
-    { status: null, throws: true },
-    { status: 403, throws: false },
-  ])("handles a status write answered $status", async ({ status, throws }) => {
-    vi.mocked(getGitHubConfig).mockResolvedValue({
-      ...defaultConfig,
-      reviews: { ...GITHUB_REVIEW_DEFAULTS, skippedBranchPatterns: ["^gh-readonly-queue/"] },
-    });
-    vi.mocked(postCommitStatus).mockResolvedValue(status);
+  it.each([500, 429, 403, null])(
+    "throws on a status write answered %s so the delivery stays redeliverable",
+    async (status) => {
+      vi.mocked(getGitHubConfig).mockResolvedValue({
+        ...defaultConfig,
+        reviews: { ...GITHUB_REVIEW_DEFAULTS, skippedBranchPatterns: ["^gh-readonly-queue/"] },
+      });
+      vi.mocked(postCommitStatus).mockResolvedValue(status);
 
-    const run = handleMergeGroupChecksRequested(
-      createMockEnv(),
-      createMockLogger(),
-      mergeGroupPayload,
-      "trace-mq"
-    );
-
-    if (throws) await expect(run).rejects.toThrow("Merge queue skip status failed");
-    else expect(await run).toEqual({ outcome: "skipped", skip_reason: "status_write_refused" });
-  });
+      await expect(
+        handleMergeGroupChecksRequested(
+          createMockEnv(),
+          createMockLogger(),
+          mergeGroupPayload,
+          "trace-mq"
+        )
+      ).rejects.toThrow("Merge queue skip status failed");
+    }
+  );
 });
