@@ -1,9 +1,11 @@
 import {
   AutomationsIcon,
   DataControlsIcon,
+  GitPrIcon,
   SessionsIcon,
   SettingsIcon,
 } from "@/components/ui/icons";
+import { PULL_REQUESTS_PATH } from "@/lib/pull-requests";
 import { SESSIONS_PATH } from "@/lib/session-discovery";
 import { TeamsIcon } from "@/components/teams/teams-icon";
 import type { PermissionId } from "@open-inspect/shared/rbac";
@@ -40,6 +42,13 @@ export const PRIMARY_APP_DESTINATIONS = [
     href: "/teams",
     icon: TeamsIcon,
     requiredPermission: "sessions.read",
+  },
+  {
+    label: "Pull Requests",
+    description: "Review open pull requests across your repositories",
+    href: PULL_REQUESTS_PATH,
+    icon: GitPrIcon,
+    requiredPermission: "repositories.read",
   },
   {
     label: "Automations",
