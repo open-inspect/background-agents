@@ -1,4 +1,9 @@
-import { HOSTED_MCP_MAX_REQUEST_BODY_BYTES, readBodyCapped } from "@open-inspect/shared/http-body";
+import {
+  BodyReadTimeoutError,
+  HOSTED_MCP_MAX_REQUEST_BODY_BYTES,
+  HOSTED_MCP_REQUEST_BODY_TIMEOUT_MS,
+  readBodyCapped,
+} from "@open-inspect/shared/http-body";
 import { MCP_AUTHORIZATION_HEADER } from "@open-inspect/shared/service-auth";
 import { dispatchWebServiceRequest } from "@/lib/control-plane-service";
 import { getRequestCorrelation } from "@/lib/request-context";
@@ -8,11 +13,16 @@ export const dynamic = "force-dynamic";
 
 const INTERNAL_MCP_PATH = "/internal/mcp";
 const JSON_RPC_INVALID_REQUEST = -32600;
+// Cloudflare Workers enforce a hard 125s request limit; cap the proxy just below it while
+// covering multi-step tool calls such as import_skill_from_git.
+const HOSTED_MCP_PROXY_TIMEOUT_MS = 120_000;
 
 const FORWARDED_REQUEST_HEADERS = [
   "accept",
   "content-type",
   "last-event-id",
+  "mcp-method",
+  "mcp-name",
   "mcp-protocol-version",
   "mcp-session-id",
   "origin",
@@ -67,8 +77,13 @@ async function forwardMcpRequest(request: Request, method: "GET" | "POST" | "DEL
   if (method === "POST") {
     let bytes: Uint8Array<ArrayBuffer> | null;
     try {
-      bytes = await readBodyCapped(request.body, HOSTED_MCP_MAX_REQUEST_BODY_BYTES);
-    } catch {
+      bytes = await readBodyCapped(request.body, HOSTED_MCP_MAX_REQUEST_BODY_BYTES, {
+        timeoutMs: HOSTED_MCP_REQUEST_BODY_TIMEOUT_MS,
+      });
+    } catch (cause) {
+      if (cause instanceof BodyReadTimeoutError) {
+        return rpcError(JSON_RPC_INVALID_REQUEST, "Request body timed out", 408);
+      }
       return rpcError(JSON_RPC_INVALID_REQUEST, "Request body could not be read", 400);
     }
     if (bytes === null) {
@@ -87,6 +102,7 @@ async function forwardMcpRequest(request: Request, method: "GET" | "POST" | "DEL
       traceId: correlation.traceId,
       correlationFields: getCorrelationLogFields(correlation),
       transportOptions: { redirect: "manual", cache: "no-store" },
+      timeoutMs: HOSTED_MCP_PROXY_TIMEOUT_MS,
     });
     return new Response(upstream.body, {
       status: upstream.status,

@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HOSTED_MCP_MAX_REQUEST_BODY_BYTES } from "@open-inspect/shared/http-body";
+import {
+  HOSTED_MCP_MAX_REQUEST_BODY_BYTES,
+  HOSTED_MCP_REQUEST_BODY_TIMEOUT_MS,
+} from "@open-inspect/shared/http-body";
 import { MCP_AUTHORIZATION_HEADER } from "@open-inspect/shared/service-auth";
 
 const mocks = vi.hoisted(() => ({
@@ -45,7 +48,9 @@ describe("/mcp route", () => {
           "Content-Type": "application/json",
           Accept: "application/json, text/event-stream",
           Origin: "https://app.example",
-          "MCP-Protocol-Version": "2025-06-18",
+          "MCP-Protocol-Version": "2026-07-28",
+          "Mcp-Method": "tools/call",
+          "Mcp-Name": "get_session",
           Cookie: "session=should-not-forward",
         },
         body: payload,
@@ -63,6 +68,7 @@ describe("/mcp route", () => {
     const call = mocks.dispatchWebServiceRequest.mock.calls[0]![0];
     expect(call.method).toBe("POST");
     expect(call.path).toBe("/internal/mcp");
+    expect(call.timeoutMs).toBe(120_000);
     expect(new TextDecoder().decode(call.body)).toBe(payload);
 
     const forwardedHeaders = call.headers as Headers;
@@ -70,7 +76,9 @@ describe("/mcp route", () => {
     expect(forwardedHeaders.get(MCP_AUTHORIZATION_HEADER)).toBe("Bearer oi_pat_secret");
     expect(forwardedHeaders.get("origin")).toBe("https://app.example");
     expect(forwardedHeaders.get("accept")).toBe("application/json, text/event-stream");
-    expect(forwardedHeaders.get("mcp-protocol-version")).toBe("2025-06-18");
+    expect(forwardedHeaders.get("mcp-protocol-version")).toBe("2026-07-28");
+    expect(forwardedHeaders.get("mcp-method")).toBe("tools/call");
+    expect(forwardedHeaders.get("mcp-name")).toBe("get_session");
     expect(forwardedHeaders.get("cookie")).toBeNull();
   });
 
@@ -134,6 +142,38 @@ describe("/mcp route", () => {
         expect.objectContaining({ method, path: "/internal/mcp" })
       );
     }
+  });
+
+  it("returns 408 and cancels the body stream if the POST body read times out", async () => {
+    vi.useFakeTimers();
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"jsonrpc":"2.0"'));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const pending = POST(
+      new Request("https://app.example/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        duplex: "half",
+      } as RequestInit)
+    );
+    await vi.advanceTimersByTimeAsync(HOSTED_MCP_REQUEST_BODY_TIMEOUT_MS);
+    const response = await pending;
+    vi.useRealTimers();
+
+    expect(cancelled).toBe(true);
+    expect(response.status).toBe(408);
+    await expect(response.json()).resolves.toMatchObject({
+      jsonrpc: "2.0",
+      error: { code: -32600, message: "Request body timed out" },
+    });
+    expect(mocks.dispatchWebServiceRequest).not.toHaveBeenCalled();
   });
 
   it("returns 503 when dispatching to the control plane fails", async () => {
