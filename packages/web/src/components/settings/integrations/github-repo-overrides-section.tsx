@@ -316,6 +316,8 @@ function RepoOverrideRow({
       settings.commentActionInstructions = commentActionInstructions;
     if (autoReviewMode === "override") settings.autoReviewOnOpen = autoReviewOnOpen;
     if (autofixMode === "override") settings.autofix = autofixOverrides;
+    // Edited on the Reviews & Approvals page; keep a value set there or through the API.
+    if (entry.settings.reviews !== undefined) settings.reviews = entry.settings.reviews;
     if (authMode === "override")
       settings.providerSelections = providerSelectionsForHarness(
         effectiveHarness,

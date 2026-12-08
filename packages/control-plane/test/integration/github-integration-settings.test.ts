@@ -128,3 +128,58 @@ describe("GitHub integration settings harness", () => {
     });
   });
 });
+
+describe("GitHub review settings", () => {
+  beforeEach(() => cleanD1Tables());
+
+  const globalEndpoint = "https://test.local/integration-settings/github";
+  const repoEndpoint = `${globalEndpoint}/repos/acme/widgets`;
+  const resolvedEndpoint = `${globalEndpoint}/resolved/acme/widgets`;
+
+  function put(url: string, settings: unknown) {
+    return serviceFetch(url, { method: "PUT", body: JSON.stringify({ settings }) });
+  }
+
+  async function resolvedReviews() {
+    const res = await serviceFetch(resolvedEndpoint, { service: "github-bot" });
+    expect(res.status).toBe(200);
+    return (await res.json<{ config: { reviews: unknown } }>()).config.reviews;
+  }
+
+  it("resolves defaults, global settings and repository overrides", async () => {
+    expect(await resolvedReviews()).toEqual({
+      timing: "on_open",
+      costLimitUsd: null,
+      skippedBranchPatterns: [],
+    });
+
+    expect(
+      (
+        await put(globalEndpoint, {
+          defaults: {
+            reviews: {
+              timing: "every_commit_when_ready",
+              costLimitUsd: 10,
+              skippedBranchPatterns: ["^gh-readonly-queue/"],
+            },
+          },
+        })
+      ).status
+    ).toBe(200);
+    expect((await put(repoEndpoint, { reviews: { timing: "every_commit" } })).status).toBe(200);
+
+    expect(await resolvedReviews()).toEqual({
+      timing: "every_commit",
+      costLimitUsd: 10,
+      skippedBranchPatterns: ["^gh-readonly-queue/"],
+    });
+  });
+
+  it("rejects a branch pattern that is not a regular expression", async () => {
+    const res = await put(globalEndpoint, {
+      defaults: { reviews: { skippedBranchPatterns: ["(unclosed"] } },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("valid regular expressions");
+  });
+});

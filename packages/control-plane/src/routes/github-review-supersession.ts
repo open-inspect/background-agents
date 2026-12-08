@@ -1,7 +1,10 @@
 import { Hono } from "hono";
 import {
+  GITHUB_REVIEW_COST_PATH,
   GITHUB_REVIEW_SUPERSEDE_PATH,
+  githubReviewCostRequestSchema,
   githubReviewSupersedeRequestSchema,
+  type GitHubReviewCostResponse,
   type GitHubReviewSupersedeResponse,
 } from "@open-inspect/shared/types/session-api";
 import { GitHubPrReviewStore } from "../db/github-pr-review-store";
@@ -131,7 +134,46 @@ export async function handleGitHubReviewSupersede(
   return json(result);
 }
 
+/**
+ * What a pull request's GitHub bot reviews have cost so far, for the bot's per-PR review cost
+ * limit. Actorless, like supersession: the limit applies whoever triggered the review.
+ */
+export async function handleGitHubReviewCost(
+  request: Request,
+  _env: Env,
+  _params: object,
+  ctx: SessionRouteContext
+): Promise<Response> {
+  const principal = ctx.principal;
+  if (principal?.kind !== "service" || principal.actor !== null) {
+    return error("Actorless github-bot authentication required", 403);
+  }
+
+  const body = await parseBody(
+    request,
+    githubReviewCostRequestSchema,
+    "Invalid review cost request"
+  );
+  if (body instanceof Response) return body;
+
+  const store = new GitHubPrReviewStore(ctx.db);
+  const result: GitHubReviewCostResponse = {
+    totalCostUsd: await store.totalCostUsd(body.repositoryId, body.pullNumber),
+  };
+  return json(result);
+}
+
 export const githubReviewSupersessionRoutes = new Hono<ControlPlaneHonoEnv>();
+
+githubReviewSupersessionRoutes.post(
+  GITHUB_REVIEW_COST_PATH,
+  admit({
+    ...GITHUB_SERVICE_ROUTE,
+    authorization: serviceAuthorized("github-bot"),
+    cacheControl: "private, no-store",
+  }),
+  (c) => dispatchSession(c, handleGitHubReviewCost)
+);
 
 githubReviewSupersessionRoutes.post(
   GITHUB_REVIEW_SUPERSEDE_PATH,

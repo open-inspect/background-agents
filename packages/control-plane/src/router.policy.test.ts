@@ -41,6 +41,16 @@ describe("route policy table", () => {
     expect(routeFor("GET", "/github/reviews/supersede")).toBeUndefined();
   });
 
+  it("restricts the review cost lookup to the github-bot service", () => {
+    expect(routeFor("POST", "/github/reviews/cost")).toMatchObject({
+      authentication: { kind: "service" },
+      authorization: { kind: "service", services: ["github-bot"] },
+      supportedScmProviders: ["github"],
+      cacheControl: "private, no-store",
+    });
+    expect(routeFor("GET", "/github/reviews/cost")).toBeUndefined();
+  });
+
   it("restricts each classify route to its own bot", () => {
     for (const integration of ["slack", "linear"]) {
       expect(routeFor("POST", `/integrations/${integration}/classify`)).toMatchObject({
@@ -63,11 +73,11 @@ describe("route policy table", () => {
   });
 
   it("publishes the complete canonical route catalog", () => {
-    expect(routes).toHaveLength(278);
+    expect(routes).toHaveLength(279);
 
     const paths = routes.map((route) => route.path);
-    expect(new Set(paths).size).toBe(214);
-    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(278);
+    expect(new Set(paths).size).toBe(215);
+    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(279);
     expect(routeFor("POST", "/sessions/session-1/sandbox-bootstrap")).toMatchObject({
       authentication: { kind: "handler-authenticated" },
       supportedScmProviders: "all",

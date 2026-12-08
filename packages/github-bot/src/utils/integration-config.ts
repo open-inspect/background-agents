@@ -7,6 +7,11 @@ import { signedControlPlaneFetch } from "../internal-auth";
 import type { Logger } from "../logger";
 import { z } from "zod";
 import { DEFAULT_HARNESS, harnessIdSchema, type HarnessId } from "@open-inspect/shared/harnesses";
+import {
+  GITHUB_REVIEW_DEFAULTS,
+  GITHUB_REVIEW_TIMINGS,
+  type ResolvedGitHubReviewSettings,
+} from "@open-inspect/shared/types/integrations";
 
 export interface ResolvedGitHubConfig {
   model: string;
@@ -19,6 +24,7 @@ export interface ResolvedGitHubConfig {
   additionalTriggerUsers: string[];
   codeReviewInstructions: string | null;
   commentActionInstructions: string | null;
+  reviews: ResolvedGitHubReviewSettings;
 }
 
 const resolvedGitHubConfigResponseSchema = z.object({
@@ -35,6 +41,14 @@ const resolvedGitHubConfigResponseSchema = z.object({
       additionalTriggerUsers: z.array(z.string()).default([]),
       codeReviewInstructions: z.string().nullable(),
       commentActionInstructions: z.string().nullable(),
+      // Control planes that predate review settings omit them.
+      reviews: z
+        .object({
+          timing: z.enum(GITHUB_REVIEW_TIMINGS),
+          costLimitUsd: z.number().positive().nullable(),
+          skippedBranchPatterns: z.array(z.string()),
+        })
+        .default(GITHUB_REVIEW_DEFAULTS),
     })
     .nullable(),
 });
@@ -48,6 +62,7 @@ const FAIL_CLOSED: Omit<ResolvedGitHubConfig, "model"> = {
   additionalTriggerUsers: [],
   codeReviewInstructions: null,
   commentActionInstructions: null,
+  reviews: GITHUB_REVIEW_DEFAULTS,
 };
 
 export async function getGitHubConfig(
@@ -116,6 +131,7 @@ export async function getGitHubConfig(
       additionalTriggerUsers: [],
       codeReviewInstructions: null,
       commentActionInstructions: null,
+      reviews: GITHUB_REVIEW_DEFAULTS,
     };
   }
 
@@ -129,5 +145,6 @@ export async function getGitHubConfig(
     additionalTriggerUsers: data.config.additionalTriggerUsers,
     codeReviewInstructions: data.config.codeReviewInstructions,
     commentActionInstructions: data.config.commentActionInstructions,
+    reviews: data.config.reviews,
   };
 }

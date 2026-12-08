@@ -1218,6 +1218,8 @@ After the GitHub bot worker is deployed, configure the GitHub App for webhook de
    - **Pull request review comments**
    - **Check suites**
    - **Workflow runs** _(required for GitHub workflow-run automations)_
+   - **Merge group** _(optional; lets skipped review branches pass a required `open-inspect/review`
+     check in a merge queue. Needs the **Merge queues: Read** permission)_
 5. Click **Save changes**
 
 ### Find Your Bot Username

@@ -201,3 +201,74 @@ describe("POST /github/reviews/supersede", () => {
     expect(invalid.status).toBe(400);
   });
 });
+
+describe("POST /github/reviews/cost", () => {
+  const COST_URL = `${BASE}/github/reviews/cost`;
+
+  beforeEach(() => cleanD1Tables());
+  afterEach(() => vi.restoreAllMocks());
+
+  async function setCost(sessionId: string, totalCost: number) {
+    await env.DB.prepare("UPDATE sessions SET total_cost = ? WHERE id = ?")
+      .bind(totalCost, sessionId)
+      .run();
+  }
+
+  function cost(pullNumber = PULL_NUMBER) {
+    return serviceFetch(COST_URL, {
+      service: "github-bot",
+      method: "POST",
+      body: JSON.stringify({ repositoryId: REPOSITORY_ID, pullNumber }),
+    });
+  }
+
+  it("sums current and displaced reviews of the pull request only", async () => {
+    const first = await createReviewSession();
+    const second = await createReviewSession();
+    const otherPull = await createReviewSession();
+    expect((await claim(first)).status).toBe(200);
+    expect((await claim(second)).status).toBe(200);
+    expect((await claim(otherPull, PULL_NUMBER + 1)).status).toBe(200);
+    await setCost(first, 1.25);
+    await setCost(second, 2.5);
+    await setCost(otherPull, 40);
+
+    const response = await cost();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ totalCostUsd: 3.75 });
+  });
+
+  it("returns zero for a pull request with no reviews", async () => {
+    const response = await cost(7);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ totalCostUsd: 0 });
+  });
+
+  it("rejects an actor, other services, anonymous callers and invalid bodies", async () => {
+    const body = JSON.stringify({ repositoryId: REPOSITORY_ID, pullNumber: PULL_NUMBER });
+    const actor = await serviceFetch(COST_URL, {
+      service: "github-bot",
+      method: "POST",
+      actor: "github:101",
+      body,
+    });
+    expect(actor.status).toBe(403);
+
+    const slack = await serviceFetch(COST_URL, { service: "slack-bot", method: "POST", body });
+    expect(slack.status).toBe(403);
+
+    const anonymous = await SELF.fetch(COST_URL, {
+      method: "POST",
+      body,
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(anonymous.status).toBe(401);
+
+    const invalid = await serviceFetch(COST_URL, {
+      service: "github-bot",
+      method: "POST",
+      body: JSON.stringify({ repositoryId: 0, pullNumber: 1 }),
+    });
+    expect(invalid.status).toBe(400);
+  });
+});

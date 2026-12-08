@@ -60,21 +60,52 @@ automation owned by the intended team instead. Deprecation does not disable the 
 
 ### When It Runs
 
-When **Auto-review new PRs** is enabled, Open-Inspect starts a review session for newly opened,
-non-draft PRs in enabled repositories. The agent inspects the PR diff and posts a GitHub review.
+When **Auto-review new PRs** is enabled, Open-Inspect starts a review session for pull requests in
+enabled repositories. The agent inspects the PR diff and posts a GitHub review. **Settings › Reviews
+& Approvals › Timing** decides which pull request events review:
+
+| Timing                                      | Reviews                                                                      |
+| ------------------------------------------- | ---------------------------------------------------------------------------- |
+| When a pull request is opened (default)     | A non-draft PR when it is opened                                             |
+| On every commit                             | A PR when it is opened and on every push, drafts included                    |
+| On every commit, only when Ready for review | A non-draft PR when it is opened and on every push, and a draft marked ready |
+
+A review started by a push replaces the PR's in-flight review, the same way a re-requested review
+does.
 
 ### When It Skips
 
 Auto-review is skipped when:
 
-- The PR is a draft
+- The PR is a draft, unless timing is **On every commit**
+- The event is not one the timing reviews (for example a push under the default timing)
+- The PR's head branch matches a **Skipped branches** pattern
+- The PR's GitHub bot reviews have already cost the **Cost limit** or more
 - The PR was opened by the GitHub App bot itself without its login explicitly allowed as a trigger
 - The repository is outside the configured GitHub Bot scope
-- The PR opener is not allowed to trigger the bot
+- The PR opener (or, for a push, the pusher) is not allowed to trigger the bot
 - Auto-review is disabled globally or for that repository
 
-Converting a draft PR to ready for review does not start the same auto-review path. If you need a
-follow-up after a draft becomes ready, mention the bot in a PR comment.
+Skipped branches and the cost limit only pause automated reviews: a review request or a review
+command still runs.
+
+### Review Settings
+
+**Settings › Reviews & Approvals** holds three settings. They are stored with the GitHub bot's
+settings (`reviews` in the GitHub integration's defaults), so a repository override can change any
+of them through the integration settings API; a repository's fields merge over the global ones.
+
+- **Timing**: see [When It Runs](#when-it-runs).
+- **Cost limit**: a spend in US dollars across every GitHub bot review of one PR (current and
+  replaced reviews alike). Once reached, the bot starts no more automated reviews of that PR. A
+  session's spend is as recent as its last metrics sync, so a review already running can take the
+  total past the limit. If the spend cannot be read, the review runs.
+- **Skipped branches**: regular expressions, one per line, matched against a branch name. Automated
+  reviews skip PRs from a matching branch without writing a review status. When a merge queue asks
+  for checks on a commit whose branch matches (for example `^gh-readonly-queue/`), the bot writes a
+  passing `open-inspect/review` status on it, so a branch protection rule that requires the check
+  does not stall the queue. This needs the App's **Merge queues: Read** permission and its **Merge
+  group** webhook event.
 
 ### What It Posts
 
@@ -478,12 +509,13 @@ list.
 
 ### Auto-review did not run
 
-The deprecated workspace auto-review only runs for newly opened, non-draft PRs. It is skipped for
-draft PRs, disabled repositories, and users who are not allowed to trigger the bot. An App-authored
-PR needs the App bot login explicitly allowed (under **Only specific users**, or as an additional
-trigger user with **All users with write access**), and its bot account must already be known to
-Open-Inspect unless unsafe allow-all is in effect; its self-review can only comment unless a
-separate reviewer App submits it.
+The deprecated workspace auto-review runs on the events its [timing](#when-it-runs) names (by
+default, newly opened non-draft PRs). It is skipped for disabled repositories, users who are not
+allowed to trigger the bot, and the other cases under [When It Skips](#when-it-skips). An
+App-authored PR needs the App bot login explicitly allowed (under **Only specific users**, or as an
+additional trigger user with **All users with write access**), and its bot account must already be
+known to Open-Inspect unless unsafe allow-all is in effect; its self-review can only comment unless
+a separate reviewer App submits it.
 
 If a PR was converted from draft to ready for review, mention the bot in a PR comment instead.
 

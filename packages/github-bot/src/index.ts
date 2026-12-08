@@ -15,6 +15,8 @@ import { signedControlPlaneFetch } from "./internal-auth";
 import {
   issueCommentPayloadSchema,
   pullRequestOpenedPayloadSchema,
+  pullRequestUpdatedPayloadSchema,
+  mergeGroupChecksRequestedPayloadSchema,
   reviewCommentPayloadSchema,
   reviewRequestedPayloadSchema,
   webhookActionPayloadSchema,
@@ -22,7 +24,8 @@ import {
   type WebhookSummaryPayload,
 } from "./payload-schemas";
 import {
-  handlePullRequestOpened,
+  handlePullRequestAutoReview,
+  handleMergeGroupChecksRequested,
   handleReviewRequested,
   handleIssueComment,
   handleReviewComment,
@@ -310,7 +313,12 @@ function dispatchHandler(
       if (p.action === "opened") {
         const parsed = pullRequestOpenedPayloadSchema.safeParse(payload);
         if (!parsed.success) throw new Error("Malformed pull_request opened payload");
-        return handlePullRequestOpened(env, log, parsed.data, traceId);
+        return handlePullRequestAutoReview(env, log, parsed.data, traceId);
+      }
+      if (p.action === "synchronize" || p.action === "ready_for_review") {
+        const parsed = pullRequestUpdatedPayloadSchema.safeParse(payload);
+        if (!parsed.success) throw new Error(`Malformed pull_request ${p.action} payload`);
+        return handlePullRequestAutoReview(env, log, parsed.data, traceId);
       }
       if (p.action === "review_requested") {
         if (!isReviewRequestedForBot(payload, reviewRequestLogins(env))) {
@@ -319,6 +327,16 @@ function dispatchHandler(
         const parsed = reviewRequestedPayloadSchema.safeParse(payload);
         if (!parsed.success) throw new Error("Malformed pull_request review_requested payload");
         return handleReviewRequested(env, log, parsed.data, traceId);
+      }
+      return Promise.resolve({
+        outcome: "skipped",
+        skip_reason: "unsupported_action",
+      });
+    case "merge_group":
+      if (p.action === "checks_requested") {
+        const parsed = mergeGroupChecksRequestedPayloadSchema.safeParse(payload);
+        if (!parsed.success) throw new Error("Malformed merge_group checks_requested payload");
+        return handleMergeGroupChecksRequested(env, log, parsed.data, traceId);
       }
       return Promise.resolve({
         outcome: "skipped",

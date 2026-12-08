@@ -19,6 +19,8 @@ import { isAdditionalTriggerUser } from "./utils/trigger-users";
 import { resolveModelSelection } from "./model-selection";
 import type { ParseInlinePromptFlagsResult } from "@open-inspect/shared/inline-prompt-flags";
 import { REVIEW_SUPERSEDED_CODE } from "@open-inspect/shared/types/session-api";
+import { autoReviewSkip, type AutoReviewTrigger } from "./auto-review-policy";
+import { fetchPullRequestReviewCostUsd } from "./review-cost";
 
 export type HandlerResult =
   | { outcome: "processed"; session_id: string; message_id: string; handler_action: string }
@@ -167,6 +169,8 @@ export async function startSession(
     inlineFlags?: ParseInlinePromptFlagsResult;
     /** A review's pull request head: the commit its `open-inspect/review` status is written on. */
     headSha?: string;
+    /** For `auto_review`: the pull request event, checked against the review settings. */
+    autoReview?: AutoReviewTrigger;
     buildPrompt: (config: ResolvedGitHubConfig) => string;
   }
 ): Promise<HandlerResult> {
@@ -184,6 +188,23 @@ export async function startSession(
     log.debug("handler.auto_review_disabled", { trace_id: traceId, repo: repoFullName });
     return { outcome: "skipped", skip_reason: "auto_review_disabled" };
   }
+  if (action === "auto_review" && params.autoReview) {
+    const skip = autoReviewSkip(config.reviews, params.autoReview);
+    if (skip) {
+      log.debug(
+        skip.reason === "draft_pr" ? "handler.draft_pr_skipped" : "handler.auto_review_skipped",
+        {
+          trace_id: traceId,
+          repo: repoFullName,
+          pull_number: pullNumber,
+          event: params.autoReview.event,
+          skip_reason: skip.reason,
+          ...(skip.reason === "branch_skipped" ? { pattern: skip.pattern } : {}),
+        }
+      );
+      return { outcome: "skipped", skip_reason: skip.reason };
+    }
+  }
 
   const gating = await resolveCallerGating(
     env,
@@ -200,6 +221,30 @@ export async function startSession(
   const repositoryPath = encodeRepositoryPathSegments({ repoOwner: owner, repoName });
   const userAgent = resolveAppName(env);
   const meta = { trace_id: traceId, repo: repoFullName, pull_number: pullNumber };
+
+  const costLimitUsd = config.reviews.costLimitUsd;
+  if (action === "auto_review" && costLimitUsd !== null) {
+    // Fails open: a review must not be lost because the spend lookup is unavailable.
+    try {
+      const spentUsd = await fetchPullRequestReviewCostUsd(env, traceId, {
+        repositoryId: repo.id,
+        pullNumber,
+      });
+      if (spentUsd >= costLimitUsd) {
+        log.info("handler.review_cost_limit_reached", {
+          ...meta,
+          spent_usd: spentUsd,
+          cost_limit_usd: costLimitUsd,
+        });
+        return { outcome: "skipped", skip_reason: "review_cost_limit_reached" };
+      }
+    } catch (err) {
+      log.warn("handler.review_cost_lookup_failed", {
+        ...meta,
+        error: err instanceof Error ? err : new Error(String(err)),
+      });
+    }
+  }
 
   const modelSelection = await resolveModelSelection(
     env,

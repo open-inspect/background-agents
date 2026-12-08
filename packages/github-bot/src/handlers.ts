@@ -1,6 +1,8 @@
 import type {
   Env,
+  MergeGroupChecksRequestedPayload,
   PullRequestOpenedPayload,
+  PullRequestUpdatedPayload,
   ReviewRequestedPayload,
   IssueCommentPayload,
   ReviewCommentPayload,
@@ -11,8 +13,13 @@ import { requestedReviewerPayloadSchema } from "./payload-schemas";
 import { containsBotMention, isReviewCommand, stripBotMention } from "./github-mention";
 import { parseInlinePromptFlags } from "@open-inspect/shared/inline-prompt-flags";
 import { startSession, type HandlerResult } from "./session-startup";
-import { fetchPullRequest, generateInstallationToken } from "./github-auth";
+import { fetchPullRequest, generateInstallationToken, postCommitStatus } from "./github-auth";
 import { resolveAppName } from "@open-inspect/shared/app-name";
+import { matchGitHubReviewSkippedBranch } from "@open-inspect/shared/types/integrations";
+import { GITHUB_REVIEW_STATUS_CONTEXT } from "@open-inspect/shared/types/session-api";
+import { encodeRepositoryPathSegments } from "@open-inspect/shared/types/repositories";
+import type { AutoReviewTrigger } from "./auto-review-policy";
+import { getGitHubConfig } from "./utils/integration-config";
 
 export type { HandlerResult } from "./session-startup";
 
@@ -81,6 +88,7 @@ function startCodeReview(
     pullRequest: ReviewRequestedPayload["pull_request"];
     action: "review" | "auto_review";
     reactionPath: string;
+    autoReview?: AutoReviewTrigger;
   }
 ): Promise<HandlerResult> {
   const { repository: repo, pullRequest: pr } = params;
@@ -92,6 +100,7 @@ function startCodeReview(
     action: params.action,
     reactionPath: params.reactionPath,
     headSha: pr.head.sha,
+    autoReview: params.autoReview,
     buildPrompt: (config) =>
       buildCodeReviewPrompt({
         owner: repo.owner.login,
@@ -172,26 +181,88 @@ export async function handleReviewRequested(
   });
 }
 
-export async function handlePullRequestOpened(
+/**
+ * Starts an automated review of a pull request that was opened, pushed to, or marked ready for
+ * review. The review settings decide which of those events review, for drafts too; see
+ * `autoReviewSkip`.
+ */
+export async function handlePullRequestAutoReview(
   env: Env,
   log: Logger,
-  payload: PullRequestOpenedPayload,
+  payload: PullRequestOpenedPayload | PullRequestUpdatedPayload,
   traceId: string
 ): Promise<HandlerResult> {
   const { pull_request: pr, repository: repo, sender } = payload;
-
-  if (pr.draft) {
-    log.debug("handler.draft_pr_skipped", { trace_id: traceId, pull_number: pr.number });
-    return { outcome: "skipped", skip_reason: "draft_pr" };
-  }
-
   return startCodeReview(env, log, traceId, {
     repository: repo,
     sender,
     pullRequest: pr,
     action: "auto_review",
     reactionPath: `issues/${pr.number}`,
+    autoReview: { event: payload.action, draft: pr.draft, headRef: pr.head.ref },
   });
+}
+
+export const MERGE_QUEUE_SKIPPED_DESCRIPTION = "Skipped: merge queue branch";
+
+/**
+ * Passes the `open-inspect/review` check on a merge queue commit whose branch matches a skipped
+ * branch pattern, so a branch protection rule that requires the check does not stall the queue.
+ * The pull requests in the group were reviewed on their own heads.
+ */
+export async function handleMergeGroupChecksRequested(
+  env: Env,
+  log: Logger,
+  payload: MergeGroupChecksRequestedPayload,
+  traceId: string
+): Promise<HandlerResult> {
+  const { merge_group: group, repository: repo } = payload;
+  const repoFullName = `${repo.owner.login}/${repo.name}`.toLowerCase();
+  const config = await getGitHubConfig(env, repoFullName, log);
+  if (config.enabledRepos !== null && !config.enabledRepos.includes(repoFullName)) {
+    log.debug("handler.repo_not_enabled", { trace_id: traceId, repo: repoFullName });
+    return { outcome: "skipped", skip_reason: "repo_not_enabled" };
+  }
+  const pattern = matchGitHubReviewSkippedBranch(
+    group.head_ref,
+    config.reviews.skippedBranchPatterns
+  );
+  if (pattern === null) {
+    return { outcome: "skipped", skip_reason: "branch_not_skipped" };
+  }
+
+  const userAgent = resolveAppName(env);
+  const token = await generateInstallationToken({
+    appId: env.GITHUB_APP_ID,
+    privateKey: env.GITHUB_APP_PRIVATE_KEY,
+    installationId: env.GITHUB_APP_INSTALLATION_ID,
+    userAgent,
+  });
+  const status = await postCommitStatus(
+    token,
+    {
+      repositoryPath: encodeRepositoryPathSegments({
+        repoOwner: repo.owner.login,
+        repoName: repo.name,
+      }),
+      sha: group.head_sha,
+      state: "success",
+      context: GITHUB_REVIEW_STATUS_CONTEXT,
+      description: MERGE_QUEUE_SKIPPED_DESCRIPTION,
+    },
+    userAgent
+  );
+  const meta = { trace_id: traceId, repo: repoFullName, head_sha: group.head_sha, pattern };
+  if (status === null || status < 200 || status >= 300) {
+    log.warn("review_status.merge_queue_skip_failed", { ...meta, status });
+    // A server error or lost request is worth a redelivery; a refusal (no permission) is not.
+    if (status === null || status >= 500) {
+      throw new Error(`Merge queue skip status failed: ${status ?? "no response"}`);
+    }
+    return { outcome: "skipped", skip_reason: "status_write_refused" };
+  }
+  log.info("review_status.merge_queue_skipped", meta);
+  return { outcome: "skipped", skip_reason: "merge_queue_branch_skipped" };
 }
 
 export async function handleIssueComment(
