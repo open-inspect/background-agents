@@ -57,7 +57,16 @@ export function MemberDetail({ member }: { member: WorkspaceMemberDetail }) {
   const canAssignRoles = canManage && canReadRoles;
   const canTransfer = hasPermission("workspace.transfer_ownership");
   const canMerge = canReadMembers && hasPermission("workspace.members.merge");
-  const { members, roles, updateMember, previewMerge, mergeMembers } = useWorkspaceAdministration({
+  const {
+    members,
+    roles,
+    loading: adminLoading,
+    error: adminError,
+    refreshError: adminRefreshError,
+    updateMember,
+    previewMerge,
+    mergeMembers,
+  } = useWorkspaceAdministration({
     readMembers: canReadMembers,
     readRoles: canReadRoles,
   });
@@ -84,8 +93,12 @@ export function MemberDetail({ member }: { member: WorkspaceMemberDetail }) {
         : 0;
   const isSoleUnsuspendedOwner =
     member.role.key === "owner" && member.suspendedAt === null && unsuspendedOwnerCount === 1;
+  // Role and merge controls depend on the roles and members lists; hold them back until loaded.
+  const adminReady = !adminLoading && !adminError;
   const canEditRole =
-    canAssignRoles && (member.role.key !== "owner" || (canTransfer && !isSoleUnsuspendedOwner));
+    canAssignRoles &&
+    adminReady &&
+    (member.role.key !== "owner" || (canTransfer && !isSoleUnsuspendedOwner));
   const canChangeStatus =
     canManage && (member.role.key !== "owner" || (canTransfer && !isSoleUnsuspendedOwner));
 
@@ -182,7 +195,7 @@ export function MemberDetail({ member }: { member: WorkspaceMemberDetail }) {
           >
             {member.suspendedAt === null ? "Suspend" : "Restore"}
           </Button>
-          {canMerge && members.length > 1 && (
+          {canMerge && adminReady && members.length > 1 && (
             <Button variant="outline" disabled={pending} onClick={() => setMergeOpen(true)}>
               Merge account
             </Button>
@@ -191,6 +204,16 @@ export function MemberDetail({ member }: { member: WorkspaceMemberDetail }) {
       </div>
 
       {mutationError && <ErrorBanner>{mutationError}</ErrorBanner>}
+      {adminError && (
+        <ErrorBanner>
+          Couldn&apos;t load the member or role lists. Role and merge controls are unavailable.
+        </ErrorBanner>
+      )}
+      {adminRefreshError && !adminError && (
+        <ErrorBanner>
+          Couldn&apos;t refresh the member or role lists. Data may be stale.
+        </ErrorBanner>
+      )}
 
       <section className="space-y-3">
         <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">

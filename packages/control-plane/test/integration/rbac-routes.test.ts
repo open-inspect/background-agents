@@ -651,16 +651,31 @@ describe("RBAC routes", () => {
 
     const detailResponse = await serviceFetch(`https://cp.test/members/${member.id}`);
     expect(detailResponse.status).toBe(200);
-    await expect(detailResponse.json()).resolves.toMatchObject({
+    const detail = await detailResponse.json<{ identities: unknown[] }>();
+    // Both identities can share a created_at millisecond, so don't depend on their order.
+    expect(detail.identities).toHaveLength(2);
+    expect(detail.identities).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          provider: "slack",
+          providerUserId: "U0SAM",
+          email: "sam@corp.example",
+          login: null,
+        }),
+        expect.objectContaining({
+          provider: "github",
+          providerUserId: "2002",
+          login: "sam-gh",
+          email: "sam@example.com",
+        }),
+      ])
+    );
+    expect(detail).toMatchObject({
       userId: member.id,
       displayName: "Sam",
       email: "sam@example.com",
       emailVerified: true,
       connectedProviders: ["github", "slack"],
-      identities: [
-        { provider: "slack", providerUserId: "U0SAM", email: "sam@corp.example", login: null },
-        { provider: "github", providerUserId: "2002", login: "sam-gh", email: "sam@example.com" },
-      ],
       teams: [
         { teamId: "team-platform", teamName: "Platform", teamSlug: "platform", role: "lead" },
       ],

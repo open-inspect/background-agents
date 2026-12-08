@@ -23,10 +23,17 @@ export default function MemberDetailPage() {
     <p className="text-sm text-muted-foreground">Loading member...</p>
   ) : notFound ? (
     <ErrorBanner>Member not found.</ErrorBanner>
-  ) : error || !member ? (
+  ) : !member ? (
     <ErrorBanner>Failed to load member details.</ErrorBanner>
   ) : (
-    <MemberDetail key={member.userId} member={member} />
+    <div className="space-y-4">
+      {error && (
+        <ErrorBanner>
+          Couldn&apos;t refresh member details. Showing the last loaded data.
+        </ErrorBanner>
+      )}
+      <MemberDetail key={member.userId} member={member} />
+    </div>
   );
 
   if (isMobile) {
