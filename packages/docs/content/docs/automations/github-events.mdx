@@ -133,7 +133,7 @@ The agent's context block includes the workflow name, conclusion, and run id, pl
 
 ## GitHub Command
 
-Choose **GitHub Command** as the **Trigger Type** to let people start a session from a comment, for example `/custom-review` on a pull request. It is a GitHub Event automation with the event and filter filled in, so everything on this page applies to it: repositories, team ownership, grants, concurrency, and conditions.
+Under **Triggers**, click **Add trigger** and choose **GitHub Command** to let people start a session from a comment, for example `/custom-review` on a pull request. It is a GitHub Event automation with the event and filter filled in, so everything on this page applies to it: repositories, team ownership, grants, concurrency, and conditions.
 
 Enter the **Command**: a slash followed by a letter or number, then any of letters, numbers, `-` `_` `.` `:`, up to 64 characters, with no spaces. A comment starts a run when a line of it begins with the command followed by whitespace or the end of the line, so `/custom-review please focus on auth` matches, while `please run /custom-review` and `/custom-reviewer` do not. Commands are case sensitive.
 

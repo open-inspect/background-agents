@@ -66,6 +66,29 @@ export function getAutomationRepositoryLimit(triggerType: AutomationTriggerType)
 /** Maximum length of an automation's instruction prompt. */
 export const MAX_AUTOMATION_INSTRUCTIONS_LENGTH = 15_000;
 
+/**
+ * Variable an automation's instructions may contain to place the triggering event's context
+ * there, instead of after the instructions. Runs with no event (schedule and on demand) drop it.
+ */
+export const AUTOMATION_CONTEXT_VARIABLE = "{{context}}";
+
+/** Matches {@link AUTOMATION_CONTEXT_VARIABLE}, tolerating spaces inside the braces. */
+const AUTOMATION_CONTEXT_VARIABLE_PATTERN = /\{\{\s*context\s*\}\}/g;
+
+/** Whether instructions place the event context themselves with {@link AUTOMATION_CONTEXT_VARIABLE}. */
+export function hasAutomationContextVariable(instructions: string): boolean {
+  return instructions.search(AUTOMATION_CONTEXT_VARIABLE_PATTERN) !== -1;
+}
+
+/** Replace every {@link AUTOMATION_CONTEXT_VARIABLE} in instructions with `replacement`. */
+export function replaceAutomationContextVariable(
+  instructions: string,
+  replacement: string
+): string {
+  // A replacer function keeps `$` sequences in untrusted context from being read as patterns.
+  return instructions.replace(AUTOMATION_CONTEXT_VARIABLE_PATTERN, () => replacement);
+}
+
 /** Maximum length of an automation's name. */
 export const MAX_AUTOMATION_NAME_LENGTH = 200;
 
@@ -147,7 +170,7 @@ export const AUTOMATION_RUN_SUPERSEDED_SKIP_REASON = "superseded";
  * incoming events on any selected repository, up to the much larger
  * MAX_GITHUB_EVENT_AUTOMATION_REPOSITORIES), while `linear_event` binds to
  * exactly one. Multi-target fan-out across repositories and environments is
- * schedule-only; its target kinds share one cap.
+ * for schedule and on demand (`manual`) triggers; their target kinds share one cap.
  */
 export function validateAutomationTargetCounts(
   triggerType: AutomationTriggerType,
@@ -166,11 +189,12 @@ export function validateAutomationTargetCounts(
   if (
     repositoryCount + environmentCount > 1 &&
     triggerType !== "schedule" &&
+    triggerType !== "manual" &&
     triggerType !== "github_event"
   ) {
     return environmentCount > 0
-      ? "Multi-target selections require a schedule trigger"
-      : "Multi-repository selections require a schedule or GitHub event trigger";
+      ? "Multi-target selections require a schedule or on demand trigger"
+      : "Multi-repository selections require a schedule, on demand or GitHub event trigger";
   }
   const limit = getAutomationRepositoryLimit(triggerType);
   if (repositoryCount + environmentCount > limit) {

@@ -60,6 +60,7 @@ function describeTrigger(automation: Automation): string {
   if (command !== null) return `GitHub command: ${command}`;
 
   const TRIGGER_LABELS: Record<string, string> = {
+    manual: "On demand",
     sentry: "Sentry alert",
     webhook: "Inbound webhook",
     github_event: "GitHub event",
