@@ -1,4 +1,5 @@
 import {
+  AgentsIcon,
   AutomationsIcon,
   DataControlsIcon,
   SessionsIcon,
@@ -47,6 +48,13 @@ export const PRIMARY_APP_DESTINATIONS = [
     href: "/automations",
     icon: AutomationsIcon,
     requiredPermission: "automations.read",
+  },
+  {
+    label: "Agents",
+    description: "Create agents with their own instructions, skills, and model",
+    href: "/agents",
+    icon: AgentsIcon,
+    requiredPermission: "agents.read",
   },
   {
     label: "Analytics",

@@ -87,6 +87,11 @@ export const PERSONAL_ACCESS_TOKEN_PERMISSION_COPY = {
     label: "Manage any automation",
     description: "Edit, pause, and delete any automation in the workspace",
   },
+  "agents.read": {
+    group: "skills",
+    label: "Read agents",
+    description: "Start sessions with custom agents",
+  },
   "skills.read": {
     group: "skills",
     label: "Read skills",

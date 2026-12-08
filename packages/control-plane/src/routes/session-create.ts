@@ -37,6 +37,8 @@ import {
   resolveSessionScopedSettings,
 } from "../session/integration-settings-resolution";
 import { resolveManagedSkills, SkillResolutionError } from "../session/skill-resolution";
+import { AgentStore } from "../db/agents";
+import { agentAllowsRepositories, type Agent } from "@open-inspect/shared/types/agents";
 import { resolvedPin } from "../session/pinned";
 import { createSessionMemorySelector } from "../memory/session-memory-selector-factory";
 import type { Env } from "../types";
@@ -145,6 +147,16 @@ export async function handleCreateSession(
     return error("Provider selections are not accepted from personal access tokens", 400);
   }
 
+  let agent: Agent | null = null;
+  if (body.agentId) {
+    // The agent's instructions reach the session, so starting with one reads it.
+    if (ctx.authorization && !ctx.authorization.permissions.includes("agents.read")) {
+      return json({ error: "Permission denied", code: "permission_denied" }, 403);
+    }
+    agent = await new AgentStore(ctx.db).get(body.agentId);
+    if (!agent) return error("Agent not found", 404);
+  }
+
   let repositoryContext: RepositoryPair | null;
   try {
     repositoryContext = normalizeOptionalRepositoryPair(body, INVALID_SESSION_REQUEST_BODY_ERROR);
@@ -220,6 +232,20 @@ export async function handleCreateSession(
     defaultBranch = resolved.defaultBranch;
   }
 
+  if (agent) {
+    const targetRepositories =
+      repositories ?? (repoOwner && repoName ? [{ repoOwner, repoName }] : []);
+    if (!agentAllowsRepositories(agent, targetRepositories)) {
+      return json(
+        {
+          error: `The ${agent.name} agent can't work in this repository`,
+          code: "agent_repository_not_allowed",
+        },
+        400
+      );
+    }
+  }
+
   const participantUserId = enforced.participantUserId;
   const spawnSource = enforced.spawnSource ?? undefined;
 
@@ -290,8 +316,10 @@ export async function handleCreateSession(
   try {
     selection = await resolveHarnessSelection(ctx.db, {
       harness,
-      model: body.model,
-      reasoningEffort: body.reasoningEffort,
+      // An agent's model applies when the request names none.
+      model: body.model ?? agent?.model ?? undefined,
+      reasoningEffort:
+        body.reasoningEffort ?? (body.model ? undefined : (agent?.reasoningEffort ?? undefined)),
       providerConnections,
     });
   } catch (cause) {
@@ -393,7 +421,8 @@ export async function handleCreateSession(
         environmentId,
       },
       body.skillSelection ?? { mode: "all" },
-      resolvedUserId
+      resolvedUserId,
+      agent?.skillIds ?? []
     );
   } catch (e) {
     if (e instanceof SkillResolutionError) return error(e.message, e.status);
@@ -437,6 +466,9 @@ export async function handleCreateSession(
     // Only the GitHub bot's own service principal can mark a review session.
     githubReview: spawnSource === "github-bot" && body.githubReview === true,
     managedSkills: resolvedPin(managedSkillsManifest),
+    agent: agent
+      ? resolvedPin({ agentId: agent.id, name: agent.name, instructions: agent.instructions })
+      : undefined,
     providerAuth,
   };
 

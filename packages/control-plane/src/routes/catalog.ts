@@ -46,6 +46,7 @@ import { sessionRoutes } from "./sessions";
 import { slackNotifyRoutes } from "./slack-notify";
 import { signInProviderRoutes } from "./sign-in-providers";
 import { skillRoutes } from "./skills";
+import { agentRoutes } from "./agents";
 import { teamRoutes } from "./teams";
 import { teamChannelBindingRoutes } from "./team-channel-bindings";
 import { teamSecretsRoutes } from "./team-secrets";
@@ -129,6 +130,9 @@ export const catalog: readonly RouteModule[] = [
 
   // Installation-wide managed skills and personal profiles
   skillRoutes,
+
+  // Workspace custom agents
+  agentRoutes,
 
   // Personal keyboard shortcuts
   keyboardShortcutRoutes,

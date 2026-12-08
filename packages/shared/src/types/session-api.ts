@@ -261,6 +261,12 @@ const createSessionRequestBaseSchema = z.object({
   environmentId: z.string().trim().min(1).nullish(),
   /** Managed skills are resolved and pinned when the session is created. */
   skillSelection: sessionSkillSelectionSchema.optional(),
+  /**
+   * Custom agent to start the session with. Its instructions are pinned into the session's boot
+   * context, its skills are added, its repositories bound the target, and its model applies when
+   * the request names none.
+   */
+  agentId: z.string().trim().min(1).optional(),
   includePersonalMemories: z.boolean().optional(),
   /** Explicit account/API-key choices. Omission resolves provider policy. */
   providerSelections: modelProviderSelectionsSchema.optional(),

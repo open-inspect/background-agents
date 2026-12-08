@@ -230,6 +230,10 @@
       "import": "./dist/types/session-diffs.js",
       "types": "./dist/types/session-diffs.d.ts"
     },
+    "./types/agents": {
+      "import": "./dist/types/agents.js",
+      "types": "./dist/types/agents.d.ts"
+    },
     "./types/skills": {
       "import": "./dist/types/skills.js",
       "types": "./dist/types/skills.d.ts"

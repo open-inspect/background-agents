@@ -44,6 +44,8 @@ export async function cleanD1TablesWithoutProviders(): Promise<void> {
     DELETE FROM session_failed_turns;
     DELETE FROM session_repositories;
     DELETE FROM child_admission_leases;
+    DELETE FROM session_agents;
+    DELETE FROM agents;
     DELETE FROM session_skill_revisions;
     DELETE FROM session_skill_manifests;
     DELETE FROM session_collaborators;

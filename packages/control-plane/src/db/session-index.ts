@@ -1,3 +1,4 @@
+import { SessionAgentStore, type SessionAgentPin } from "./agents";
 import { DEFAULT_HARNESS, type HarnessId } from "@open-inspect/shared/harnesses";
 import type { SessionMemoryPin } from "../memory/types";
 import {
@@ -183,6 +184,8 @@ export interface CreateSessionCommand extends SessionEntry {
   memory?: SessionMemoryPin;
   /** Managed-skill manifest to pin atomically with the session row. */
   managedSkills?: Pinned<SessionSkillManifestInput>;
+  /** Custom agent to pin atomically with the session row. */
+  agent?: Pinned<SessionAgentPin>;
   /** Complete immutable model-provider authentication snapshot. */
   providerAuth?: SessionModelProviderAuthInput[];
   /** Copy access grants with the parent row in the creation batch. */
@@ -367,6 +370,9 @@ export class SessionIndexStore {
         ? new SessionMemorySelectionStore(this.db).bindPinned(session.id, session.memory)
         : []),
       ...providerAuthStmts,
+      ...(session.agent
+        ? new SessionAgentStore(this.db).bindPinned(session.id, session.agent, session.createdAt)
+        : []),
       ...(session.collaboratorSourceSessionId
         ? [
             this.db

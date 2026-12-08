@@ -16,6 +16,8 @@ export type WarmDraftSessionRequest = SessionTargetRequestFields & {
   model: string;
   reasoningEffort?: string;
   skillSelection: SessionSkillSelection;
+  /** Custom agent the session starts with. */
+  agentId?: string;
   includePersonalMemories?: boolean;
   providerSelections: ModelProviderSelections;
   teamId: string | null;

@@ -50,6 +50,8 @@ export function isPersonalAccessTokenFormat(value: string): boolean {
  * that already names it.
  */
 export const PERSONAL_ACCESS_TOKEN_GRANTABILITY = {
+  "agents.manage": "withheld",
+  "agents.read": "grantable",
   "analytics.read": "grantable",
   "automations.create": "grantable",
   "automations.manage.any": "grantable",
@@ -123,6 +125,7 @@ export function isPersonalAccessTokenGrantable(
  * granted unless the user chooses more.
  */
 export const PERSONAL_ACCESS_TOKEN_PERMISSION_ACCESS = {
+  "agents.read": "read",
   "analytics.read": "read",
   "automations.create": "write",
   "automations.manage.any": "write",
