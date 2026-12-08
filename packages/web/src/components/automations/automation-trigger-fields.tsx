@@ -26,12 +26,24 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ChevronDownIcon } from "@/components/ui/icons";
+import { ChevronDownIcon, PlusIcon, TrashIcon } from "@/components/ui/icons";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ConditionBuilder } from "./condition-builder";
 import { CONDITION_LABELS } from "./condition-labels";
 import { CronPicker } from "./cron-picker";
 import { FieldDescription } from "./automation-form-field";
-import { TriggerTypeSelector } from "./trigger-type-selector";
+import {
+  AUTOMATIC_TRIGGER_OPTIONS,
+  ON_DEMAND_TRIGGER,
+  TriggerTypeIcon,
+  triggerLabel,
+} from "./trigger-catalog";
 import type { AutomationFormMode, AutomationTriggerDraft } from "./automation-form-policy";
 import { transitionAutomationTriggerType } from "./automation-form-policy";
 
@@ -56,14 +68,6 @@ const CONCURRENT_RUN_OPTIONS = Array.from(
   (_, index) => index + 1
 );
 const ALL_TIMEZONES = Intl.supportedValuesOf("timeZone");
-const TRIGGER_LABELS: Record<AutomationTriggerType, string> = {
-  schedule: "Schedule",
-  sentry: "Sentry Alert",
-  webhook: "Inbound Webhook",
-  github_event: "GitHub Event",
-  linear_event: "Linear Event",
-  slack_event: "Slack Message",
-};
 
 const toOption = (timezone: string) => ({
   value: timezone,
@@ -91,48 +95,99 @@ interface AutomationTriggerConfigurationFieldsProps extends AutomationTriggerFie
   conditionErrors: string[];
 }
 
-export function AutomationTriggerTypeField({
-  mode,
-  value,
-  onChange,
-}: AutomationTriggerFieldsProps) {
+/**
+ * The Triggers section: the On demand row every automation has, plus the automatic trigger
+ * card. One automatic trigger per automation; picking another replaces it.
+ */
+export function AutomationTriggersSection(props: AutomationTriggerConfigurationFieldsProps) {
+  const { mode, value, onChange } = props;
+  const automatic = value.type !== "manual";
+  const canChange = mode === "create";
+  const label = triggerLabel(value.type);
   const changeTriggerType = (nextType: AutomationTriggerType) => {
     onChange(transitionAutomationTriggerType(value, nextType));
   };
 
   return (
-    <div>
-      <div
-        id="automation-trigger-type-label"
-        className="block text-sm font-medium text-foreground mb-1.5"
-      >
-        Trigger Type
-      </div>
-      {mode === "create" ? (
-        <>
-          <FieldDescription className="my-1">
-            Scheduled automations run once or on a repeating timer. Other types run when the
-            connected service sends an event (for example a GitHub webhook or Sentry alert).
-          </FieldDescription>
-          <TriggerTypeSelector
-            value={value.type}
-            onChange={changeTriggerType}
-            labelledBy="automation-trigger-type-label"
-          />
-        </>
-      ) : (
-        <>
-          <div className="text-sm text-muted-foreground px-3 py-2 border border-border-muted rounded-md bg-muted/30">
-            {TRIGGER_LABELS[value.type]}
-            <span className="text-xs ml-2">(cannot be changed)</span>
-          </div>
-          <FieldDescription>
-            Trigger type is fixed after the automation is created. Create a new automation to use a
-            different trigger.
-          </FieldDescription>
-        </>
+    <section aria-labelledby="automation-triggers-heading" className="space-y-3">
+      <h2 id="automation-triggers-heading" className="text-lg font-medium text-foreground">
+        Triggers
+      </h2>
+      {canChange && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" size="sm" className="gap-1.5">
+              {!automatic && <PlusIcon className="w-4 h-4" />}
+              {automatic ? "Change trigger" : "Add trigger"}
+              <ChevronDownIcon className="w-3.5 h-3.5 text-muted-foreground" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-72">
+            {AUTOMATIC_TRIGGER_OPTIONS.map((option) => (
+              <DropdownMenuItem
+                key={option.type}
+                disabled={option.comingSoon}
+                onSelect={() => changeTriggerType(option.type)}
+                className="items-start"
+              >
+                <TriggerTypeIcon type={option.type} className="mt-0.5 w-4 h-4 shrink-0" />
+                <span className="flex flex-col">
+                  <span className="text-foreground">{option.label}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {option.comingSoon ? "Coming soon" : option.description}
+                  </span>
+                </span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
-    </div>
+
+      <div
+        data-testid="automation-trigger-on-demand"
+        className="flex items-center gap-2 rounded-md border border-border-muted bg-card px-3 py-2.5 text-sm text-foreground"
+      >
+        <TriggerTypeIcon type="manual" className="w-4 h-4 shrink-0 text-muted-foreground" />
+        {ON_DEMAND_TRIGGER.label}
+        <span className="ml-auto text-xs text-muted-foreground">
+          {automatic ? "Also runs with Run now" : "Runs only when started with Run now"}
+        </span>
+      </div>
+
+      {automatic && (
+        <div
+          data-testid="automation-trigger-card"
+          className="rounded-md border border-border-muted bg-card"
+        >
+          <div className="flex items-center gap-2 px-3 py-2.5 text-sm font-medium text-foreground">
+            <TriggerTypeIcon type={value.type} className="w-4 h-4 shrink-0 text-muted-foreground" />
+            {label}
+            {canChange && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="ml-auto"
+                aria-label={`Remove ${label} trigger`}
+                onClick={() => changeTriggerType("manual")}
+              >
+                <TrashIcon className="w-4 h-4" />
+              </Button>
+            )}
+          </div>
+          <div className="space-y-4 border-t border-border-muted p-3">
+            <AutomationTriggerConfigurationFields key={value.type} {...props} />
+          </div>
+        </div>
+      )}
+
+      {!canChange && (
+        <FieldDescription>
+          Triggers are fixed after the automation is created. Duplicate it to use a different
+          trigger.
+        </FieldDescription>
+      )}
+    </section>
   );
 }
 

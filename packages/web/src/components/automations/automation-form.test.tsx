@@ -2,10 +2,16 @@
 /// <reference types="@testing-library/jest-dom" />
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render as renderElement,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import * as matchers from "@testing-library/jest-dom/matchers";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { MAX_AUTOMATION_REPOSITORIES } from "@open-inspect/shared/types/automations";
 import type { ProviderConnection } from "@open-inspect/shared/model-providers";
 import { DEFAULT_MODEL, TEST_MODELS } from "@open-inspect/shared/models";
@@ -16,6 +22,30 @@ import { CronPicker } from "./cron-picker";
 expect.extend(matchers);
 
 afterEach(cleanup);
+
+const FOLDED_FORM_SECTIONS = ["Agent, model & repositories", "Collaboration & sharing"];
+
+/** Open the form's folded sections so their fields can be found and used. */
+function openFormSections() {
+  for (const name of FOLDED_FORM_SECTIONS) {
+    const toggle = screen.queryByRole("button", { name });
+    if (toggle?.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
+  }
+}
+
+/** Render with every folded form section open, as most tests use their fields. */
+function render(ui: ReactElement) {
+  const result = renderElement(ui);
+  openFormSections();
+  return result;
+}
+
+/** Pick an automatic trigger from the Add trigger (or Change trigger) menu. */
+function chooseTrigger(label: RegExp) {
+  const menuButton = screen.getByRole("button", { name: /^(Add|Change) trigger$/ });
+  fireEvent.keyDown(menuButton, { key: "Enter" });
+  fireEvent.click(screen.getByRole("menuitem", { name: label }));
+}
 
 interface MockRepo {
   id: number;
@@ -193,7 +223,7 @@ describe("automation model provider connection", () => {
     const { container } = render(
       <AutomationForm mode="edit" submitting={false} onSubmit={onSubmit} initialValues={values} />
     );
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
 
     // The server refuses a reasoning-effort change while the model's provider is not connected.
     await user.click(screen.getByRole("combobox", { name: "Reasoning Effort" }));
@@ -202,14 +232,14 @@ describe("automation model provider connection", () => {
     expect(
       screen.getByText(/Choose a model from a connected provider before changing the harness/)
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     fireEvent.submit(container.querySelector("form")!);
     expect(onSubmit).not.toHaveBeenCalled();
 
     // Undoing the execution edit makes the non-execution save possible again.
     await user.click(screen.getByRole("combobox", { name: "Reasoning Effort" }));
     await user.click(await screen.findByRole("option", { name: "Use model default" }));
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
   });
 
   it("blocks a new automation when no enabled model has a connected provider", () => {
@@ -221,7 +251,7 @@ describe("automation model provider connection", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent(/has a connected provider/);
     expect(screen.getByRole("link", { name: "Settings › Model Providers" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Create Automation" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create automation" })).toBeDisabled();
     fireEvent.submit(container.querySelector("form")!);
     expect(onSubmit).not.toHaveBeenCalled();
   });
@@ -237,6 +267,7 @@ describe("automation cron submission", () => {
         submitting={false}
         onSubmit={onSubmit}
         initialValues={{
+          triggerType: "schedule",
           name: "After deploy",
           instructions: "Investigate deploy",
           repositories: singleRepository,
@@ -250,11 +281,11 @@ describe("automation cron submission", () => {
     expect(screen.queryByRole("combobox", { name: "Concurrent runs" })).not.toBeInTheDocument();
     const input = screen.getByLabelText("Run at");
     fireEvent.change(input, { target: { value: "2020-01-01T09:00:42.123" } });
-    expect(screen.getByRole("button", { name: "Create Automation" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create automation" })).toBeDisabled();
     fireEvent.submit(container.querySelector("form")!);
     expect(onSubmit).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: "2099-01-01T09:00" } });
-    expect(screen.getByRole("button", { name: "Create Automation" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Create automation" })).toBeEnabled();
     fireEvent.submit(container.querySelector("form")!);
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -276,6 +307,7 @@ describe("automation cron submission", () => {
         submitting={false}
         onSubmit={onSubmit}
         initialValues={{
+          triggerType: "schedule",
           name: "After deploy",
           instructions: "Investigate deploy",
           repositories: singleRepository,
@@ -330,7 +362,7 @@ describe("automation cron submission", () => {
     );
     scopeMocks.allowWorkspace = false;
     await chooseTeam(user, "Workspace (no team)");
-    expect(screen.getByRole("button", { name: "Create Automation" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create automation" })).toBeDisabled();
     fireEvent.submit(container.querySelector("form")!);
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
@@ -451,6 +483,7 @@ describe("automation cron submission", () => {
         submitting={false}
         onSubmit={onSubmit}
         initialValues={{
+          triggerType: "schedule",
           name: "Daily review",
           repositories: singleRepository,
           model: TEST_MODELS.reasoning,
@@ -466,37 +499,80 @@ describe("automation cron submission", () => {
       target: { value: "not a cron" },
     });
 
-    expect(screen.getByRole("button", { name: "Create Automation" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create automation" })).toBeDisabled();
 
     fireEvent.submit(container.querySelector("form")!);
 
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it("exposes trigger choices as a named radio group with selection state", () => {
+  it("offers On demand by default and adds, replaces and removes the automatic trigger", () => {
+    renderElement(<AutomationForm mode="create" submitting={false} onSubmit={vi.fn()} />);
+
+    expect(screen.getByTestId("automation-trigger-on-demand")).toHaveTextContent(
+      "Runs only when started with Run now"
+    );
+    expect(screen.queryByTestId("automation-trigger-card")).toBeNull();
+
+    chooseTrigger(/^Schedule/);
+    expect(screen.getByTestId("automation-trigger-card")).toHaveTextContent("Schedule");
+    expect(screen.getByTestId("automation-trigger-on-demand")).toHaveTextContent(
+      "Also runs with Run now"
+    );
+
+    chooseTrigger(/^Sentry/);
+    expect(screen.getByTestId("automation-trigger-card")).toHaveTextContent("Sentry Alert");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Sentry Alert trigger" }));
+    expect(screen.queryByTestId("automation-trigger-card")).toBeNull();
+  });
+
+  it("submits an On demand automation with no trigger fields", async () => {
+    const onSubmit = vi.fn();
     render(
       <AutomationForm
         mode="create"
         submitting={false}
-        onSubmit={vi.fn()}
+        onSubmit={onSubmit}
         initialValues={{
-          name: "Daily review",
-          repositories: singleRepository,
+          name: "Release notes",
           model: TEST_MODELS.reasoning,
-          instructions: "Review the repo.",
-          triggerType: "schedule",
+          instructions: "Draft release notes.",
         }}
       />
     );
 
-    const group = screen.getByRole("radiogroup", { name: "Trigger Type" });
-    expect(within(group).getByRole("radio", { name: /Schedule/ })).toBeChecked();
-    expect(within(group).getByRole("radio", { name: /Sentry/ })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Create automation" }));
 
-    fireEvent.click(within(group).getByRole("radio", { name: /Sentry/ }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const values = onSubmit.mock.calls[0][0] as AutomationFormValues;
+    expect(values.triggerType).toBe("manual");
+    expect(values).not.toHaveProperty("scheduleCron");
+    expect(values).not.toHaveProperty("triggerConfig");
+    expect(values).not.toHaveProperty("eventType");
+  });
 
-    expect(within(group).getByRole("radio", { name: /Sentry/ })).toBeChecked();
-    expect(within(group).getByRole("radio", { name: /Schedule/ })).not.toBeChecked();
+  it("folds agent and sharing settings away until opened", () => {
+    renderElement(<AutomationForm mode="create" submitting={false} onSubmit={vi.fn()} />);
+
+    const agentToggle = screen.getByRole("button", { name: "Agent, model & repositories" });
+    expect(agentToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("combobox", { name: "Agent harness" })).toBeNull();
+
+    fireEvent.click(agentToggle);
+    expect(agentToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("combobox", { name: "Agent harness" })).toBeInTheDocument();
+  });
+
+  it("opens the agent section by itself when the trigger needs a repository", () => {
+    renderElement(<AutomationForm mode="create" submitting={false} onSubmit={vi.fn()} />);
+
+    chooseTrigger(/^GitHub/);
+
+    expect(screen.getByRole("button", { name: "Agent, model & repositories" })).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    );
   });
 
   it("names the repository picker with its visible label", () => {
@@ -535,7 +611,7 @@ describe("automation cron submission", () => {
       />
     );
 
-    expect(screen.getByRole("button", { name: "Create Automation" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create automation" })).toBeDisabled();
     expect(screen.getByText("Event type is required.")).toBeInTheDocument();
 
     fireEvent.submit(container.querySelector("form")!);
@@ -697,7 +773,7 @@ describe("automation cron submission", () => {
 
     expect(screen.getByPlaceholderText(/Exact workflow name/)).toHaveValue("CI");
 
-    fireEvent.click(screen.getByRole("radio", { name: /^Sentry / }));
+    chooseTrigger(/^Sentry/);
 
     expect(screen.queryByPlaceholderText(/Exact workflow name/)).not.toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
@@ -712,6 +788,7 @@ describe("automation cron submission", () => {
         submitting={false}
         onSubmit={onSubmit}
         initialValues={{
+          triggerType: "schedule",
           name: "Daily review",
           repositories: singleRepository,
           model: TEST_MODELS.reasoning,
@@ -741,6 +818,7 @@ describe("automation cron submission", () => {
         submitting={false}
         onSubmit={onSubmit}
         initialValues={{
+          triggerType: "schedule",
           name: "Daily review",
           repositories: singleRepository,
           model: TEST_MODELS.reasoning,
@@ -986,7 +1064,7 @@ describe("automation cron submission", () => {
     );
 
     expect(screen.getByText("At least one branch pattern required")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 });
 
@@ -1027,17 +1105,17 @@ describe("environment binding", () => {
       );
       openRepositoryPicker();
       expect(screen.getByRole("checkbox", { name: /Fullstack/ })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
       fireEvent.submit(container.querySelector("form")!);
       expect(onSubmit).toHaveBeenLastCalledWith(
         expect.objectContaining({ environmentIds: ["env_1", "env_2"] })
       );
       fireEvent.click(screen.getByRole("button", { name: "Select One" }));
-      expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
       fireEvent.submit(container.querySelector("form")!);
       expect(onSubmit).toHaveBeenCalledTimes(1);
       fireEvent.click(screen.getByRole("button", { name: "No repository" }));
-      expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
       fireEvent.submit(container.querySelector("form")!);
       expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ environmentIds: [] }));
     }
@@ -1054,7 +1132,7 @@ describe("environment binding", () => {
         initialValues={{ ...scheduleBase, environmentIds: ["env_1"] }}
       />
     );
-    expect(screen.getByRole("button", { name: "Create Automation" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create automation" })).toBeDisabled();
     fireEvent.submit(container.querySelector("form")!);
     expect(onSubmit).not.toHaveBeenCalled();
   });
@@ -1289,7 +1367,7 @@ describe("repository selection", () => {
     expect(
       screen.getByText("Select no repository, one repository, or one environment.")
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Create Automation" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Create automation" })).toBeEnabled();
 
     fireEvent.submit(container.querySelector("form")!);
 
@@ -1469,7 +1547,9 @@ describe("repository selection", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("radio", { name: /GitHub Event/ }));
+    chooseTrigger(/^GitHub/);
+    // Let the closed trigger menu hand focus back before the repository popover opens.
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(
       screen.getByText(
@@ -1482,7 +1562,7 @@ describe("repository selection", () => {
     );
     expect(screen.queryByText("No repository")).not.toBeInTheDocument();
     // No selection yet, so the form can't be submitted.
-    expect(screen.getByRole("button", { name: "Create Automation" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create automation" })).toBeDisabled();
 
     openRepositoryPicker();
     // Non-repo workspace option is omitted; multi-repo selection is available.
@@ -1508,7 +1588,7 @@ describe("repository selection", () => {
       `2 repositories2/${MAX_AUTOMATION_REPOSITORIES}`
     );
 
-    await user.click(screen.getByRole("button", { name: "Create Automation" }));
+    await user.click(screen.getByRole("button", { name: "Create automation" }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit.mock.calls[0][0]).toMatchObject({
       triggerType: "github_event",
@@ -1552,7 +1632,7 @@ describe("repository selection", () => {
     expect(screen.getByLabelText("open-inspect/background-agents")).toBeChecked();
     expect(screen.getByLabelText("open-inspect/control-plane")).toBeChecked();
 
-    await user.click(screen.getByRole("button", { name: "Save Changes" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit.mock.calls[0][0].repositories).toEqual([
       { repoOwner: "open-inspect", repoName: "background-agents", baseBranch: "release" },
@@ -1587,7 +1667,7 @@ describe("repository selection", () => {
       "2 repositories + 1 environment"
     );
 
-    fireEvent.click(screen.getByRole("radio", { name: /GitHub Event/ }));
+    chooseTrigger(/^GitHub/);
 
     expect(screen.getByRole("button", { name: "Repository Configuration" })).toHaveTextContent(
       `2 repositories2/${MAX_AUTOMATION_REPOSITORIES}`
@@ -1669,7 +1749,7 @@ describe("slack_event automation", () => {
       />
     );
 
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     fireEvent.submit(container.querySelector("form")!);
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByText(/require at least one Slack Channel/)).toBeInTheDocument();
@@ -1707,7 +1787,7 @@ describe("slack_event automation", () => {
       />
     );
 
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     expect(
       screen.getByText("Slack Channel requires at least one nonblank channel ID")
     ).toBeInTheDocument();
@@ -1975,7 +2055,7 @@ describe("model normalization", () => {
         initialValues={{ ...baseInitialValues, model: TEST_MODELS.codex }}
       />
     );
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 });
 
@@ -2136,7 +2216,7 @@ describe("agent harness", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "No enabled models can run on Claude Agent."
     );
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     submit();
     expect(onSubmit).not.toHaveBeenCalled();
   });

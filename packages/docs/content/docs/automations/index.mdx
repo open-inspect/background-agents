@@ -18,7 +18,7 @@ relatedCode:
   - packages/control-plane/src/routes/automation-runs.ts
   - packages/control-plane/src/automation/authorization-guard.ts
   - packages/control-plane/src/routes/team-ownership.ts
-  - packages/web/src/components/automations/trigger-type-selector.tsx
+  - packages/web/src/components/automations/trigger-catalog.tsx
   - packages/web/src/components/automations/automation-status-badge.tsx
   - packages/web/src/lib/automation-invocation-status.ts
   - packages/control-plane/src/scheduler/scheduler.ts
@@ -65,6 +65,7 @@ Open **Automations** in the sidebar to see the automations available to you in t
 
 | Trigger         | Fires when                                                                    | Availability                                    |
 | --------------- | ----------------------------------------------------------------------------- | ----------------------------------------------- |
+| On demand       | Someone clicks **Trigger Now** (no automatic trigger)                         | Available                                       |
 | Schedule        | A cron schedule comes due                                                     | Available                                       |
 | Inbound Webhook | Any system sends an authenticated HTTP `POST`                                 | Available                                       |
 | Sentry Alert    | A Sentry Custom Integration delivers a new error, regression, or metric alert | Available                                       |
@@ -72,7 +73,11 @@ Open **Automations** in the sidebar to see the automations available to you in t
 | GitHub Event    | A pull request, issue, comment, check suite, or workflow run event arrives    | Available when the GitHub bot is deployed       |
 | Linear Event    | Linear issue activity                                                         | Planned (shown as "Soon" in the trigger picker) |
 
-The trigger type is fixed after creation. To change it, create a new automation.
+Every automation can be run on demand with **Trigger Now**. A new automation starts with only **On demand**; click **Add trigger** to give it an automatic trigger, or leave it on demand only. The trigger is fixed after creation. To change it, duplicate the automation.
+
+## Placing event details in the prompt
+
+For event triggers, a summary of the event (the pull request, Sentry issue, webhook payload or Slack message) is added after your instructions. To put it somewhere else, write `{{context}}` in the instructions where it should go; the summary is inserted there instead, between `---` markers. Runs without an event, scheduled or on demand, drop `{{context}}`. The event summary is treated as untrusted input either way.
 
 ## Common use cases
 
@@ -222,7 +227,7 @@ To give one automation a different budget without changing its repository's sett
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Automation name                              | 200 characters                                                                                                |
 | Instructions                                 | 15,000 characters                                                                                             |
-| Repositories and environments per automation | 10 combined (schedule triggers only; event triggers take 0 or 1 repository)                                   |
+| Repositories and environments per automation | 10 combined (schedule and on demand only; event triggers take 0 or 1 repository)                              |
 | Minimum schedule interval                    | 15 minutes                                                                                                    |
 | Inbound webhook payload                      | 64 KB                                                                                                         |
 | Sentry webhook payload                       | 256 KB                                                                                                        |

@@ -129,6 +129,7 @@ export default function EditAutomationPage({ params }: { params: Promise<{ id: s
             initialValues={automationToFormValues(automation)}
             onSubmit={handleSubmit}
             submitting={submitting}
+            cancelHref={navigation.detail(automation.id)}
           />
         </div>
       </div>
