@@ -1,3 +1,4 @@
+import { SessionAgentStore } from "../db/agents";
 import { Hono } from "hono";
 import { memorySearchSchema, sandboxMemoryWriteSchema } from "@open-inspect/shared/types/memories";
 import { createSessionMemoryAccessPolicy } from "../authorization/memory-access-factory";
@@ -55,6 +56,7 @@ async function view(_request: Request, _env: Env, params: { id: string }, ctx: U
 function sessionMemoryService(ctx: SandboxMemoryContext): SessionMemoryService {
   return new SessionMemoryService({
     selections: new SessionMemorySelectionStore(ctx.db),
+    agents: new SessionAgentStore(ctx.db),
     records: new MemoryRecordStore(ctx.db),
     factIndex: new LexicalFactIndex(ctx.db),
     access: createSessionMemoryAccessPolicy(ctx),

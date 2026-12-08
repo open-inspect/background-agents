@@ -93,6 +93,7 @@ function setup(
     readable?: boolean[];
     /** Successive prompt lookups; the last answer repeats. */
     prompts?: MemoryPromptContext[];
+    agent?: { agentId: string; name: string; instructions: string };
   } = {}
 ) {
   const records = new Map((options.records ?? []).map((memory) => [memory.id, memory]));
@@ -103,6 +104,9 @@ function setup(
       loadSession: vi.fn(async () => options.session ?? memorySession()),
       loadSelection: vi.fn(async () => options.loaded ?? null),
       isPinned: vi.fn(async (_session: string, id: string) => !!options.pinned?.includes(id)),
+    },
+    agents: {
+      get: vi.fn(async () => options.agent ?? null),
     },
     records: {
       get: vi.fn(async (id: string) => records.get(id) ?? null),
@@ -530,6 +534,28 @@ describe("SessionMemoryService.renderedContext", () => {
     const rendered = await service.renderedContext("session");
     expect(rendered).toMatchObject({ schemaVersion: 1, manifestSha256: selection.manifestSha256 });
     expect(rendered.rendered).toContain(harnessMemoryToolName(harness, "memory_write"));
+  });
+
+  it("leads the boot context with the pinned agent's instructions", async () => {
+    const { service } = setup({
+      loaded,
+      agent: { agentId: "agent_1", name: "Reviewer", instructions: "Review for security issues." },
+    });
+    const { rendered } = await service.renderedContext("session");
+    expect(rendered.startsWith("# Agent: Reviewer\n")).toBe(true);
+    expect(rendered).toContain("Review for security issues.");
+    expect(rendered.indexOf("Review for security issues.")).toBeLessThan(
+      rendered.indexOf("# Memory workflow")
+    );
+    expect(rendered).toContain("Test setup");
+  });
+
+  it("adds no agent section when the agent has no instructions", async () => {
+    const { service } = setup({
+      loaded,
+      agent: { agentId: "agent_1", name: "Reviewer", instructions: "  " },
+    });
+    expect((await service.renderedContext("session")).rendered).not.toContain("# Agent:");
   });
 
   it("keeps pinned personal records after the owner opts out", async () => {

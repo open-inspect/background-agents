@@ -41,6 +41,9 @@ import { SessionTargetPicker } from "@/components/session-target-picker";
 import { ModelReasoningSelector } from "@/components/model-reasoning-selector";
 import { PaperclipIcon, SendIcon } from "@/components/ui/icons";
 import { SessionSkillSelector } from "@/components/session-skill-selector";
+import { SessionAgentSelector } from "@/components/session-agent-selector";
+import { useAgents } from "@/hooks/use-agents";
+import type { Agent } from "@open-inspect/shared/types/agents";
 import { PromptSkillTextarea } from "@/components/prompt-skill-autocomplete";
 import type { SessionSkillSelection } from "@open-inspect/shared/types/skills";
 import {
@@ -115,6 +118,10 @@ export default function Home() {
   const { data: session } = useAuthSession();
   const { hasPermission } = useCurrentUserAuthorization();
   const canCreateSession = hasPermission("sessions.create");
+  const { agents } = useAgents(canCreateSession && hasPermission("agents.read"));
+  const [agentId, setAgentId] = useState<string | null>(null);
+  // A deleted agent drops out of the composer rather than failing the launch.
+  const selectedAgentId = agents.some((agent) => agent.id === agentId) ? agentId : null;
   const router = useRouter();
   const teamContext = useActiveTeam();
   const { teams, requireTeamOnCreate, loading: loadingTeams, error: teamError } = teamContext;
@@ -216,6 +223,7 @@ export default function Home() {
           model: selectedModel,
           reasoningEffort,
           skillSelection,
+          agentId: selectedAgentId ?? undefined,
           providerSelections,
           teamId,
           visibility,
@@ -355,6 +363,21 @@ export default function Home() {
         },
       }}
       modelOptions={preferences.modelOptions}
+      agents={agents}
+      agentId={selectedAgentId}
+      onAgentChange={(agent) => {
+        setAgentId(agent?.id ?? null);
+        // An agent's model replaces the composer's when it is one the composer offers.
+        const agentModel = agent?.model;
+        if (
+          agentModel &&
+          preferences.modelOptions.some((group) =>
+            group.models.some((model) => model.id === agentModel)
+          )
+        ) {
+          preferences.handleModelChange(agentModel as ValidModel);
+        }
+      }}
       skillSelection={skillSelection}
       setSkillSelection={setSkillSelection}
       skillPreviewTarget={currentSkillPreviewTarget}
@@ -397,6 +420,9 @@ function HomeContent({
   attachments,
   launch,
   modelOptions,
+  agents,
+  agentId,
+  onAgentChange,
   skillSelection,
   setSkillSelection,
   skillPreviewTarget,
@@ -451,6 +477,9 @@ function HomeContent({
     onSubmit: (event: React.FormEvent) => void;
   };
   modelOptions: ModelCategory[];
+  agents: readonly Agent[];
+  agentId: string | null;
+  onAgentChange: (agent: Agent | null) => void;
   skillSelection: SessionSkillSelection;
   setSkillSelection: (value: SessionSkillSelection) => void;
   skillPreviewTarget: Omit<SkillResolutionPreviewInput, "selection"> | null;
@@ -636,6 +665,14 @@ function HomeContent({
                 {/* Agent configuration stays inside the composer. */}
                 <div className="flex flex-col gap-2 px-4 py-2 border-t border-border-muted sm:flex-row sm:items-center sm:gap-0">
                   <div className="flex flex-wrap items-center gap-2 sm:gap-4 min-w-0">
+                    {agents.length > 0 && (
+                      <SessionAgentSelector
+                        agents={agents}
+                        value={agentId}
+                        onChange={onAgentChange}
+                        disabled={creating}
+                      />
+                    )}
                     <ModelReasoningSelector
                       selectedModel={selectedModel}
                       reasoningEffort={reasoningEffort}

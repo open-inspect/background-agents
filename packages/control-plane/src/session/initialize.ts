@@ -1,3 +1,4 @@
+import type { SessionAgentPin } from "../db/agents";
 import type { HarnessId } from "@open-inspect/shared/harnesses";
 import type { SessionMemoryPin } from "../memory/types";
 import type { Env } from "../types";
@@ -91,6 +92,8 @@ export interface SessionInitInput {
   memory: SessionMemoryPin;
   /** Managed skills, resolved for a root session or copied from the parent. */
   managedSkills: Pinned<SessionSkillManifestInput>;
+  /** Custom agent the session starts with, pinned for a root session or copied from the parent. */
+  agent?: Pinned<SessionAgentPin>;
   /** Complete, immutable provider routing snapshot resolved by the caller. */
   providerAuth: SessionModelProviderAuthInput[];
 }
@@ -210,6 +213,7 @@ export async function initializeSession(
     updatedAt: now,
     memory: input.memory,
     managedSkills: input.managedSkills,
+    agent: input.agent,
     providerAuth: input.providerAuth,
   });
 

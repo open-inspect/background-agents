@@ -41,6 +41,8 @@ export function isWorkspaceAdmin(roleKey: string | null | undefined): boolean {
 
 /** Canonical permission identifiers accepted by the RBAC policy and persistence layers. */
 export const PERMISSION_IDS = [
+  "agents.manage",
+  "agents.read",
   "analytics.read",
   "automations.create",
   "automations.manage.any",
@@ -136,6 +138,7 @@ export function hasScopedPermission(
 }
 
 const VIEWER_PERMISSIONS = new Set<PermissionId>([
+  "agents.read",
   "analytics.read",
   "automations.read",
   "environments.read",

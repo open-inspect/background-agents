@@ -104,7 +104,7 @@ interface CurrentSkillRevisionRow {
 
 export class SkillConflictError extends Error {}
 export class SkillValidationError extends Error {}
-interface ApplicableSkill {
+export interface ApplicableSkill {
   id: string;
   name: string;
   description: string;
@@ -580,6 +580,50 @@ export class SkillStore {
       });
     }
     return applicable;
+  }
+
+  /**
+   * Enabled skills named by id, whatever their assignments. A custom agent installs its skills in
+   * every session it runs; disabled and deleted skills are still left out. The assignments are
+   * the ones matching the target, if any.
+   */
+  async listEnabledByIds(
+    ids: readonly string[],
+    applicable: readonly ApplicableSkill[]
+  ): Promise<ApplicableSkill[]> {
+    const applicableById = new Map(applicable.map((skill) => [skill.id, skill]));
+    const missing = [...new Set(ids)].filter((id) => !applicableById.has(id));
+    const fetched: ApplicableSkill[] = [];
+    if (missing.length > 0) {
+      const rows = await this.db
+        .prepare(
+          `${this.currentSkillSelect()}
+           WHERE s.enabled = 1 AND s.deleted_at IS NULL
+             AND s.id IN (${missing.map(() => "?").join(", ")})
+           ORDER BY s.name`
+        )
+        .bind(...missing)
+        .all<SkillRow>();
+      for (const row of rows.results ?? []) {
+        fetched.push({
+          id: row.id,
+          name: row.name,
+          description: row.description,
+          currentRevisionId: row.current_revision_id,
+          revisionNumber: row.revision_number,
+          revisionSha256: row.revision_sha256,
+          assignments: [],
+          totalBytes: row.total_bytes,
+        });
+      }
+    }
+    return [
+      ...ids.flatMap((id) => {
+        const skill = applicableById.get(id);
+        return skill ? [skill] : [];
+      }),
+      ...fetched,
+    ];
   }
 
   async filesForRevision(revisionId: string): Promise<SkillFile[]> {

@@ -511,3 +511,27 @@ export type {
 export { formatGitHubNoreplyEmail, githubLoginSchema } from "./github-identity";
 
 export * from "./integrations";
+
+export {
+  MAX_AGENT_NAME_LENGTH,
+  MAX_AGENT_DESCRIPTION_LENGTH,
+  MAX_AGENT_INSTRUCTIONS_CHARS,
+  MAX_AGENT_SKILLS,
+  MAX_AGENT_REPOSITORIES,
+  agentInputSchema,
+  agentRepositorySchema,
+  agentSchema,
+  listAgentsResponseSchema,
+  agentDetailResponseSchema,
+  sessionAgentSchema,
+  agentAllowsRepositories,
+} from "./agents";
+export type {
+  AgentInput,
+  ParsedAgentInput,
+  Agent,
+  AgentRepository,
+  ListAgentsResponse,
+  AgentDetailResponse,
+  SessionAgent,
+} from "./agents";

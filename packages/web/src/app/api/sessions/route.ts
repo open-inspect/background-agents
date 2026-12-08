@@ -54,6 +54,7 @@ export async function POST(request: NextRequest) {
       environmentId: body.environmentId,
       repositories: body.repositories,
       skillSelection: body.skillSelection,
+      agentId: body.agentId,
       includePersonalMemories: body.includePersonalMemories,
       providerSelections: body.providerSelections,
       teamId: body.teamId,

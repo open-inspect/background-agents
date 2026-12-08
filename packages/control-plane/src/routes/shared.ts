@@ -135,6 +135,7 @@ const AUDITED_ALLOWED_PERMISSIONS = new Set<PermissionId>([
   "skill_profiles.manage_own",
   "memories.manage_own",
   "skills.manage",
+  "agents.manage",
   "workspace.members.manage",
   "workspace.members.merge",
   "workspace.personal_access_tokens.manage",

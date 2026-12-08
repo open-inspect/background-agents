@@ -1,5 +1,6 @@
 import {
   memorySearchTerms,
+  MEMORY_SELECTION_BUDGET,
   SANDBOX_MEMORY_SCHEMA_VERSION,
   type MemoryScope,
   type MemorySearchInput,
@@ -13,10 +14,11 @@ import type { SessionMemoryAccessPolicy } from "../authorization/memory-access";
 import type { PersonalMemoryAuditStore } from "../db/personal-memory-audit";
 import type { MemoryRecordStore } from "../db/memory-records";
 import type { SessionMemorySelectionStore } from "../db/session-memory-selections";
+import type { SessionAgentStore } from "../db/agents";
 import { MemoryAccessError, MemoryNotFoundError, MemoryValidationError, unhandled } from "./errors";
 import { factSearchResponse, type FactSearchIndex, type FactSearchPartition } from "./fact-search";
 import { samePartition, type MemoryPartition } from "./partition";
-import { renderMemorySection } from "./render";
+import { renderAgentSection, renderMemorySection } from "./render";
 import {
   personalReadAccess,
   personalReadDenial,
@@ -52,6 +54,8 @@ export interface SessionMemoryServiceDeps {
    * eligibility), its pinned selection, and whether a record is pinned in it.
    */
   selections: Pick<SessionMemorySelectionStore, "loadSession" | "loadSelection" | "isPinned">;
+  /** The custom agent pinned to the session, whose instructions lead the boot context. */
+  agents: Pick<SessionAgentStore, "get">;
   /** The memory records themselves (content, revisions, lifecycle), independent of any session. */
   records: Pick<MemoryRecordStore, "get" | "create">;
   /** Ranked search over current active facts. */
@@ -85,8 +89,11 @@ export class SessionMemoryService {
    * out while their owner may not use personal memory; an opt-out leaves them in.
    */
   async renderedContext(sessionId: string): Promise<RenderedSessionMemory> {
-    const session = await this.loadSession(sessionId);
-    const loaded = await this.deps.selections.loadSelection(sessionId);
+    const [session, loaded, agent] = await Promise.all([
+      this.loadSession(sessionId),
+      this.deps.selections.loadSelection(sessionId),
+      this.deps.agents.get(sessionId),
+    ]);
     if (!loaded) throw new MemoryNotFoundError(SESSION_NOT_FOUND);
     const personal = loaded.entries.find((entry) => entry.partition.type === "personal");
     const includePersonal =
@@ -107,10 +114,20 @@ export class SessionMemoryService {
           ...loaded.selection,
           items: loaded.selection.items.filter((item) => item.scope.type !== "personal"),
         };
+    // The agent's instructions lead the boot context and come out of memory's rendered budget,
+    // so the whole stays within the sandbox contract's limit.
+    const agentSection = agent ? renderAgentSection(agent) : "";
     return {
       schemaVersion: SANDBOX_MEMORY_SCHEMA_VERSION,
       manifestSha256: loaded.selection.manifestSha256,
-      rendered: renderMemorySection(selection, entries, session.harness),
+      rendered:
+        agentSection +
+        renderMemorySection(
+          selection,
+          entries,
+          session.harness,
+          MEMORY_SELECTION_BUDGET.renderedChars - agentSection.length
+        ),
     };
   }
 

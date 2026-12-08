@@ -339,6 +339,7 @@ export async function handleSpawnChild(
     automationId: parentSession?.automationId ?? null,
     automationRunId: parentSession?.automationRunId ?? null,
     managedSkills: inheritedPin(parentId),
+    agent: inheritedPin(parentId),
     memory: {
       kind: "inherited",
       parentSessionId: parentId,

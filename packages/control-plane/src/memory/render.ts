@@ -61,7 +61,9 @@ export function renderMemoryEntry(entry: RenderableMemory): string {
 export function renderMemorySection(
   selection: SessionMemorySelection,
   entries: readonly RenderableRevision[],
-  harness: HarnessId
+  harness: HarnessId,
+  /** Characters the section may use; less than the full budget when an agent section precedes it. */
+  budgetChars: number = MEMORY_SELECTION_BUDGET.renderedChars
 ): string {
   const byRevision = new Map(entries.map((entry) => [entry.revisionId, entry]));
   const directives: string[] = [];
@@ -73,7 +75,7 @@ export function renderMemorySection(
     if (!entry || entry.memoryId !== item.memoryId || entry.inclusion !== item.inclusion)
       throw new Error(`Missing pinned memory revision ${item.revisionId}`);
     const line = renderMemoryEntry(entry);
-    if (renderedChars + line.length + 1 > MEMORY_SELECTION_BUDGET.renderedChars) {
+    if (renderedChars + line.length + 1 > budgetChars) {
       omitted++;
       continue;
     }
@@ -86,4 +88,15 @@ export function renderMemorySection(
     facts.length ? `${factsHeading(harness)}${facts.join("\n")}\n` : "",
     omitted ? omissionNotice(omitted) : "",
   ].join("");
+}
+
+/**
+ * The boot-context section for the custom agent a session started with, placed before memory.
+ * Agent instructions are written by workspace administrators, so unlike memory they are framed
+ * as instructions. Empty when the agent has none.
+ */
+export function renderAgentSection(agent: { name: string; instructions: string }): string {
+  const instructions = agent.instructions.trim();
+  if (!instructions) return "";
+  return `# Agent: ${agent.name}\n\nThis session runs as the custom agent "${agent.name}". Follow these instructions from your workspace throughout the session, unless the user's request in this session says otherwise.\n\n${instructions}\n\n`;
 }

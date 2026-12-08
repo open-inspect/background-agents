@@ -35,7 +35,12 @@ export async function resolveManagedSkills(
   db: SqlDatabase,
   target: SkillResolutionTarget,
   selection: SessionSkillSelection,
-  canonicalUserId: string | null
+  canonicalUserId: string | null,
+  /**
+   * Skills a custom agent installs in every session it runs, added to the selection whatever
+   * their assignments. Disabled and deleted skills are skipped.
+   */
+  agentSkillIds: readonly string[] = []
 ): Promise<SessionSkillManifestInput> {
   const skills = new SkillStore(db);
   const profiles = new SkillProfileStore(db);
@@ -63,8 +68,19 @@ export async function resolveManagedSkills(
 
     // Profiles filter the already-applicable set; membership never bypasses
     // disabled state or repository/environment assignment scope.
-    const resolved = applicable
-      .filter((skill) => selectedIds === null || selectedIds.has(skill.id))
+    const selected = applicable.filter(
+      (skill) => selectedIds === null || selectedIds.has(skill.id)
+    );
+    // An agent's skills join the selection; only disabled state still excludes them.
+    const selectedSkillIds = new Set(selected.map((skill) => skill.id));
+    const agentSkills =
+      agentSkillIds.length === 0
+        ? []
+        : (await skills.listEnabledByIds(agentSkillIds, applicable)).filter(
+            (skill) => !selectedSkillIds.has(skill.id)
+          );
+    const resolved = [...selected, ...agentSkills]
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
       .map<ResolvedSkill>((skill) => ({
         skillId: skill.id,
         revisionId: skill.currentRevisionId,
