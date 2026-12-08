@@ -47,7 +47,7 @@ async function installationRepositories(env: Env): Promise<InstallationRepositor
   try {
     return await readCachedInstallationRepositories(env);
   } catch {
-    return createRouteSourceControlProvider(env).listRepositories();
+    return await createRouteSourceControlProvider(env).listRepositories();
   }
 }
 
