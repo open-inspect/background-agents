@@ -3195,6 +3195,7 @@ describe("review settings", () => {
     expect(result).toEqual({ outcome: "skipped", skip_reason: "review_cost_limit_reached" });
     const costCall = getControlPlaneFetch(env).mock.calls.find(([url]) => url === COST_URL)!;
     expect(JSON.parse(costCall[1].body)).toEqual({ repositoryId: 99, pullNumber: 42 });
+    expect(costCall[1].signal).toBeInstanceOf(AbortSignal);
     expect(new Headers(costCall[1].headers).has("X-OpenInspect-Actor")).toBe(false);
     expect(
       getControlPlaneFetch(env).mock.calls.some(([url]) => url === "https://internal/sessions")
@@ -3322,6 +3323,7 @@ describe("handleMergeGroupChecksRequested", () => {
 
   it.each([
     { status: 500, throws: true },
+    { status: 429, throws: true },
     { status: null, throws: true },
     { status: 403, throws: false },
   ])("handles a status write answered $status", async ({ status, throws }) => {

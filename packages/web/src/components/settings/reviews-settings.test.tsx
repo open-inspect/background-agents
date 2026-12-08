@@ -123,6 +123,19 @@ describe("ReviewsSettings", () => {
     expect(savedSettings(2).defaults?.reviews).toEqual({ costLimitUsd: null });
   });
 
+  it("shows a stored limit exactly and does not rewrite it on blur", async () => {
+    settings = { defaults: { reviews: { costLimitUsd: 0.125 } } };
+    const user = userEvent.setup();
+    render(<ReviewsSettings />);
+
+    const input = screen.getByLabelText("Cost limit in US dollars");
+    expect(input).toHaveValue("0.125");
+    await user.click(input);
+    await user.tab();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("refuses a cost limit of zero without saving", async () => {
     settings = { defaults: { reviews: { costLimitUsd: 5 } } };
     const user = userEvent.setup();

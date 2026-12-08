@@ -105,7 +105,8 @@ of them through the integration settings API; a repository's fields merge over t
   for checks on a commit whose branch matches (for example `^gh-readonly-queue/`), the bot writes a
   passing `open-inspect/review` status on it, so a branch protection rule that requires the check
   does not stall the queue. This needs the App's **Merge queues: Read** permission and its **Merge
-  group** webhook event.
+  group** webhook event. On an App that is already installed, each installation must approve the new
+  permission before GitHub sends the event.
 
 ### What It Posts
 

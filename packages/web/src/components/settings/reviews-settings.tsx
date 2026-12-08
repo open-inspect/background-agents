@@ -368,6 +368,7 @@ function SkippedBranchesRow({
   );
 }
 
+/** Shows the stored amount exactly, so leaving the field unedited never rewrites it. */
 function formatUsd(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(2);
+  return String(value);
 }
