@@ -27,10 +27,11 @@ describe("composeAutomationPrompt", () => {
     );
   });
 
-  it("accepts spaces inside the braces and replaces every occurrence", () => {
-    const prompt = composeAutomationPrompt("ctx", "A {{ context }} B {{context}}");
+  it("accepts spaces inside the braces and puts the context only at the first occurrence", () => {
+    const prompt = composeAutomationPrompt("ctx", "A {{ context }} B {{context}} C");
 
-    expect(prompt.match(/ctx/g)).toHaveLength(2);
+    expect(prompt.match(/ctx/g)).toHaveLength(1);
+    expect(prompt.startsWith("A \n---\n\nctx\n\n---\n B  C")).toBe(true);
     expect(prompt).not.toContain("{{");
   });
 
