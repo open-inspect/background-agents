@@ -327,7 +327,8 @@ Supporting-file paths must:
 - Not use `SKILL.md`, which Open-Inspect generates
 
 Canonical names must be unique. The names `agent-browser`, `record-video`, `upload-screenshot`,
-`visual-verification`, and `customize-opencode` are reserved by the sandbox runtime.
+`visual-verification`, `customize-opencode`, and `onboard-repository` are reserved by the sandbox
+runtime.
 
 ---
 
