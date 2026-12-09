@@ -29,6 +29,7 @@ import {
   scheduleStartingStatus,
   type LaunchModelSource,
 } from "../messages/blocks";
+import { maybeAskModeInstruction } from "../messages/ask-mode";
 import { formatChannelContext, formatThreadContext } from "../messages/context";
 import { branchPreferenceRepo, targetLabel, type SlackSessionTarget } from "../targets";
 import { createLogger } from "../logger";
@@ -119,6 +120,8 @@ export interface StartSessionOptions {
   /** True when the triggering message had no user text, only images. */
   imageOnly?: boolean;
   launchPlan?: SessionLaunchPlan;
+  /** True when the request used `!ask`: the thread answers read-only. */
+  askMode?: boolean;
   launchSettings?: SlackLaunchSettings;
   traceId?: string;
 }
@@ -150,6 +153,7 @@ export async function startSessionAndSendPrompt(
     contextImages,
     imageOnly,
     launchPlan,
+    askMode = false,
     launchSettings: providedLaunchSettings,
     traceId,
   } = options;
@@ -335,6 +339,7 @@ export async function startSessionAndSendPrompt(
     repoFullName: targetLabel(target),
     model,
     reasoningEffort,
+    ...(askMode ? { askMode } : {}),
   };
   const channelContext = channelName ? formatChannelContext(channelName, channelDescription) : "";
   const threadContext = previousMessages ? formatThreadContext(previousMessages) : "";
@@ -344,7 +349,7 @@ export async function startSessionAndSendPrompt(
   }
   const delivery = await deliverPrompt(env, {
     sessionId: session.sessionId,
-    content,
+    content: maybeAskModeInstruction(askMode, content),
     authorId: `slack:${actor.userId}`,
     attachments: preparedImages,
     imageOnly: Boolean(imageOnly),
@@ -375,7 +380,15 @@ export async function startSessionAndSendPrompt(
     env,
     channel,
     threadTs,
-    buildThreadSession(session.sessionId, target, model, reasoningEffort, messageTs, teamId)
+    buildThreadSession(
+      session.sessionId,
+      target,
+      model,
+      reasoningEffort,
+      messageTs,
+      teamId,
+      askMode
+    )
   );
   return { sessionId: session.sessionId, sessionDefaults, differsFromUserDefaults };
 }
