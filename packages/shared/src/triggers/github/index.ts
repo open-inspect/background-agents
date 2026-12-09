@@ -7,6 +7,8 @@ import { GITHUB_WEBHOOK_EVENT_CATALOG } from "./webhook-types";
 
 export { githubConditions } from "./conditions";
 export { normalizeGitHubEvent } from "./normalizer";
+export { normalizePullRequestSignal, pullRequestSignalSchema } from "./pull-request-signal";
+export type { PullRequestSignal } from "./pull-request-signal";
 export {
   GITHUB_WEBHOOK_EVENT_CATALOG,
   DEFAULT_GITHUB_CONCLUSION,
