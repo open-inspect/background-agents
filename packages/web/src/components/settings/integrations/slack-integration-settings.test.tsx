@@ -166,7 +166,7 @@ function withClassifier(
 }
 
 function getClassificationModelPicker() {
-  return screen.getByRole("button", { name: /^Classification model / });
+  return screen.getByRole("combobox", { name: /^Classification model / });
 }
 
 async function chooseClassificationModel(

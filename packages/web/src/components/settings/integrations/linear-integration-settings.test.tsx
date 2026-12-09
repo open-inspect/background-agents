@@ -102,7 +102,7 @@ function withClassifier(
 }
 
 function getClassificationModelPicker() {
-  return screen.getByRole("button", { name: /^Classification model / });
+  return screen.getByRole("combobox", { name: /^Classification model / });
 }
 
 async function chooseClassificationModel(
@@ -982,7 +982,7 @@ describe("LinearIntegrationSettings classification model", () => {
     expect(body.settings.defaults.classificationModel).toBe("openai/gpt-5.4");
   });
 
-  it("keeps a saved model that is no longer usable visible and flagged", () => {
+  it("keeps a saved model that is no longer usable visible, flagged, and disabled in the list", async () => {
     modelState.providerConnections = [{ id: "openai", apiKey: true, subscription: false }];
     setupSWR({ settings: { defaults: {} } });
     render(<LinearIntegrationSettings />);
@@ -991,6 +991,32 @@ describe("LinearIntegrationSettings classification model", () => {
       "Claude Haiku 4.5 (Anthropic API key needed)"
     );
     expect(screen.getByText(/needs an API key for Anthropic, and none is connected/)).toBeVisible();
+
+    const user = userEvent.setup();
+    await user.click(getClassificationModelPicker());
+    const savedOption = screen.getByRole("option", {
+      name: "Claude Haiku 4.5 (Anthropic API key needed)",
+    });
+    expect(savedOption).toHaveAttribute("aria-disabled", "true");
+    expect(savedOption.tagName).not.toBe("BUTTON");
+    await user.click(savedOption);
+    expect(getClassificationModelPicker()).toHaveTextContent(
+      "Claude Haiku 4.5 (Anthropic API key needed)"
+    );
+  });
+
+  it("exposes the active option on the trigger during keyboard navigation", async () => {
+    const user = userEvent.setup();
+    setupSWR({ settings: null });
+    render(<LinearIntegrationSettings />);
+
+    const trigger = getClassificationModelPicker();
+    await user.click(trigger);
+    const options = within(screen.getByRole("listbox")).getAllByRole("option");
+    expect(trigger).toHaveAttribute("aria-activedescendant", options[0].id);
+
+    await user.keyboard("{ArrowDown}");
+    expect(trigger).toHaveAttribute("aria-activedescendant", options[1].id);
   });
 
   it("shows a classification save error beside the picker", async () => {

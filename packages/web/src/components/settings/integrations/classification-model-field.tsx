@@ -209,6 +209,7 @@ export function ClassificationModelField({
       <Combobox
         id={id}
         labelId={labelId}
+        triggerAsCombobox
         describedBy={helpId}
         invalid={!value || issue !== null || Boolean(error)}
         value={value}

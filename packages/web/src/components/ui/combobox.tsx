@@ -60,6 +60,7 @@ interface ComboboxProps<T = string> {
   prependContent?: (helpers: { select: (value: T) => void }) => ReactNode;
   disabled?: boolean;
   triggerClassName?: string;
+  triggerAsCombobox?: boolean;
   maxDisplayed?: number;
   describedBy?: string;
   invalid?: boolean;
@@ -80,6 +81,7 @@ export function Combobox<T = string>({
   prependContent,
   disabled = false,
   triggerClassName = "",
+  triggerAsCombobox = false,
   maxDisplayed,
   describedBy,
   invalid = false,
@@ -279,9 +281,12 @@ export function Combobox<T = string>({
         onClick={() => !disabled && setOpen(!open)}
         disabled={disabled}
         className={triggerClassName}
+        role={triggerAsCombobox ? "combobox" : undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listboxId}
+        aria-activedescendant={triggerAsCombobox && open ? activeOptionId : undefined}
+        aria-autocomplete={triggerAsCombobox ? "none" : undefined}
         aria-labelledby={labelId ? `${labelId} ${valueId}` : undefined}
         aria-describedby={describedBy}
         aria-invalid={invalid || undefined}
