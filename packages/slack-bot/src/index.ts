@@ -5,3 +5,5 @@ export default {
   fetch: app.fetch,
   queue: consumeSlackCompletions,
 };
+
+export { SessionCardDO } from "./card/card-do";

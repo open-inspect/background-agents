@@ -321,7 +321,15 @@ export async function handleTargetSelection(
   if (ackTs) {
     await announceLaunchedSession(
       env,
-      { channel, threadTs: threadKey, ackTs, ownerUserId: userId, session: sessionResult },
+      {
+        channel,
+        threadTs: threadKey,
+        ackTs,
+        ownerUserId: userId,
+        // Never the picker or acknowledgement message: only the user's own request carries the reaction.
+        originTs: sourceMessageTs,
+        session: sessionResult,
+      },
       scheduleBackground,
       traceId
     );

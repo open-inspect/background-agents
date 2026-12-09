@@ -433,6 +433,19 @@ describe("handleTargetSelection", () => {
     );
   });
 
+  it("carries the user's original message to the card, never the picker's", async () => {
+    vi.mocked(getPendingRequest).mockResolvedValue(pendingRequest({ messageTs: "111.000001" }));
+
+    await handleTargetSelection(selectionRequest(), makeEnv(), "trace-1", vi.fn());
+
+    expect(announceLaunchedSession).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ originTs: "111.000001" }),
+      expect.any(Function),
+      "trace-1"
+    );
+  });
+
   it("keeps the picker as a retry control when the launch fails", async () => {
     vi.mocked(getPendingRequest).mockResolvedValue(pendingRequest());
     // Once: clearAllMocks keeps implementations, so a persistent override would

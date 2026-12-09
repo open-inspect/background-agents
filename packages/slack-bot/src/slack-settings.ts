@@ -1,4 +1,8 @@
-import type { SlackGlobalConfig } from "@open-inspect/shared/types/integrations";
+import {
+  sessionCardEmojiSchema,
+  type SessionCardEmoji,
+  type SlackGlobalConfig,
+} from "@open-inspect/shared/types/integrations";
 import { DEFAULT_HARNESS, harnessIdSchema, type HarnessId } from "@open-inspect/shared/harnesses";
 import { isValidModel } from "@open-inspect/shared/models";
 import { z } from "zod";
@@ -16,6 +20,9 @@ const slackSettingsResponseSchema = z.object({
           harness: harnessIdSchema.default(DEFAULT_HARNESS),
           model: z.string().optional(),
           sessionInstructions: z.string().optional(),
+          sessionCard: z.boolean().optional(),
+          // A malformed map must not take the rest of the settings down with it.
+          sessionCardEmoji: sessionCardEmojiSchema.optional().catch(undefined),
         })
         .optional(),
     })
@@ -27,6 +34,10 @@ export interface SlackSettings {
   harness: HarnessId;
   defaultModel?: string;
   sessionInstructions?: string;
+  /** Keep one live status card per session thread instead of separate replies. */
+  sessionCard?: boolean;
+  /** Emoji names the card uses; absent roles use the defaults. */
+  sessionCardEmoji?: SessionCardEmoji;
 }
 
 // Shared by absent settings and App Home's display fallback.
@@ -63,11 +74,19 @@ export async function getAuthoritativeSlackSettings(
     }
     const defaults = parsed.data.settings?.defaults;
     if (!defaults) return DEFAULT_SLACK_SETTINGS;
-    const { harness, model, sessionInstructions: instructions } = defaults;
+    const {
+      harness,
+      model,
+      sessionInstructions: instructions,
+      sessionCard,
+      sessionCardEmoji,
+    } = defaults;
     return {
       harness,
       defaultModel: model && isValidModel(model) ? model : undefined,
       sessionInstructions: instructions?.trim() ? instructions : undefined,
+      ...(sessionCard === true ? { sessionCard } : {}),
+      ...(sessionCardEmoji && Object.keys(sessionCardEmoji).length > 0 ? { sessionCardEmoji } : {}),
     };
   } catch (error) {
     log.warn("slack_settings.fetch_error", {

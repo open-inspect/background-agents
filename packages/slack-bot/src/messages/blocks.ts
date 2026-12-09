@@ -92,6 +92,17 @@ export function formatSoloThreadEndedNotice(botUserId: string): string {
   return `This thread now has multiple people. From now on, mention <@${botUserId}> to send an instruction to this session.`;
 }
 
+/** The context lines a launch acknowledgement carries beyond its status. */
+export function launchContextLines(options: {
+  sessionDefaultsNotice?: string;
+  soloThreadHint?: boolean;
+}): string[] {
+  return [
+    options.sessionDefaultsNotice,
+    options.soloThreadHint ? SOLO_THREAD_HINT : undefined,
+  ].filter((line) => line !== undefined);
+}
+
 export interface WorkingMessage {
   /** Also the notification preview and the screen-reader fallback. */
   text: string;
@@ -114,10 +125,7 @@ export function buildWorkingMessage(
     running?: boolean;
   } = {}
 ): WorkingMessage {
-  const contextLines = [
-    options.sessionDefaultsNotice,
-    options.soloThreadHint ? SOLO_THREAD_HINT : undefined,
-  ].filter((line) => line !== undefined);
+  const contextLines = launchContextLines(options);
   const blocks: Array<Record<string, unknown>> = [
     {
       type: "section",

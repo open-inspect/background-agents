@@ -444,6 +444,22 @@ export class MessageRepository {
     return rows[0] ?? null;
   }
 
+  /**
+   * The callback context of the newest message from `source` that has one: how a
+   * session finds the Slack thread it belongs to when nothing is in flight (a
+   * pull request merged after its turn ended).
+   */
+  getLatestCallbackContext(source: string): string | null {
+    const result = this.sql.exec(
+      `SELECT callback_context, source FROM messages
+       WHERE source = ? AND callback_context IS NOT NULL
+       ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      source
+    );
+    const rows = parseStorageRows(result.toArray(), messageCallbackContextRowSchema);
+    return rows[0]?.callback_context ?? null;
+  }
+
   createMessage(data: CreateMessageData): void {
     this.sql.exec(
       `INSERT INTO messages (

@@ -11,6 +11,7 @@
  */
 
 import { createKvCacheStore } from "@open-inspect/shared/cache-store";
+import { EXECUTION_STOPPED_ERROR } from "@open-inspect/shared/types/session-api";
 import { z } from "zod";
 import type { Env } from "../types";
 
@@ -22,11 +23,13 @@ const STOP_REQUESTED_TTL_MS = 5 * 60 * 1000;
 const COMPLETED_MESSAGE_TTL_MS = 10 * 60 * 1000;
 
 /** The control plane's failure reason for an execution stopped on request. */
-export const STOP_FAILURE_ERROR = "Execution was stopped";
+export const STOP_FAILURE_ERROR = EXECUTION_STOPPED_ERROR;
 
 const runningTurnSchema = z.object({
   sessionId: z.string().min(1),
   messageIds: z.array(z.string().min(1)),
+  /** The session has a status card, which renders Stop and the end of the turn itself. */
+  card: z.literal(true).optional(),
   /** The acknowledgement message carrying the Stop button, when the session has one. */
   ack: z
     .object({
@@ -89,7 +92,7 @@ export async function markTurnRunning(
   env: Env,
   channel: string,
   threadTs: string,
-  turn: { sessionId: string; messageId: string; ack?: RunningTurn["ack"] }
+  turn: { sessionId: string; messageId: string; ack?: RunningTurn["ack"]; card?: boolean }
 ): Promise<boolean> {
   const store = createKvCacheStore(env.SLACK_KV);
   if ((await store.get(getCompletedMessageKey(turn.sessionId, turn.messageId))) === "1") {
@@ -99,8 +102,11 @@ export async function markTurnRunning(
   const same = previous?.sessionId === turn.sessionId ? previous : undefined;
   await writeRunningTurn(env, channel, threadTs, {
     sessionId: turn.sessionId,
-    messageIds: [...(same?.messageIds ?? []), turn.messageId],
+    messageIds: same?.messageIds.includes(turn.messageId)
+      ? same.messageIds
+      : [...(same?.messageIds ?? []), turn.messageId],
     ack: turn.ack ?? same?.ack,
+    ...(turn.card || same?.card ? { card: true as const } : {}),
   });
   return true;
 }

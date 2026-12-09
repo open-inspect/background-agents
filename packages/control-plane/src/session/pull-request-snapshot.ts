@@ -13,6 +13,7 @@
  */
 
 import { toDisplayStatus, type SessionArtifact } from "@open-inspect/shared/types/artifacts";
+import type { SlackPullRequestSnapshot } from "@open-inspect/shared/types/session-api";
 import { z } from "zod";
 import type { SessionPullRequestRecord } from "../db/session-pull-request-store";
 import { parseArtifactMetadataJson } from "./artifact-metadata";
@@ -173,5 +174,34 @@ export function preparePullRequestArtifactUpdate(
       createdAt: artifact.created_at,
       updatedAt,
     },
+  };
+}
+
+/**
+ * The Slack card's view of a `pr` artifact after a lifecycle change. The
+ * artifact keeps no title, so the card keeps the one it was given when the
+ * pull request was opened. Null when the metadata cannot name the pull
+ * request.
+ */
+export function artifactToSlackPullRequest(
+  artifact: SessionArtifact
+): SlackPullRequestSnapshot | null {
+  const metadata = artifact.metadata;
+  if (!metadata || !artifact.url) return null;
+  const { number, lifecycleState, isDraft, repoOwner, repoName } = metadata;
+  if (
+    typeof number !== "number" ||
+    (lifecycleState !== "open" && lifecycleState !== "closed" && lifecycleState !== "merged") ||
+    typeof repoOwner !== "string" ||
+    typeof repoName !== "string"
+  ) {
+    return null;
+  }
+  return {
+    number,
+    url: artifact.url,
+    repo: `${repoOwner}/${repoName}`,
+    lifecycle: lifecycleState,
+    isDraft: isDraft === true,
   };
 }

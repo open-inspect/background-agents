@@ -1,6 +1,7 @@
 import { escapeMrkdwnText, postMessage, updateMessage } from "@open-inspect/shared/slack";
 import type { CallbackContext } from "@open-inspect/shared/types/session-api";
 import type { ValidModel } from "@open-inspect/shared/models";
+import type { SessionCardEmoji } from "@open-inspect/shared/types/integrations";
 import type { ProviderConnection } from "@open-inspect/shared/model-providers";
 import {
   checkHarnessCompatibility,
@@ -20,6 +21,7 @@ import {
   type SlackImageAttachment,
 } from "../attachments";
 import { getUserRepoBranchPreference } from "../branch-preferences";
+import { applyCardEvent, createSessionCard } from "../card/update";
 import {
   buildSettledWorkingMessage,
   buildWorkingMessage,
@@ -27,6 +29,7 @@ import {
   formatHarnessLaunchRefusal,
   formatSessionDefaultsNotice,
   formatUnconnectedModelLaunchRefusal,
+  launchContextLines,
   scheduleStartingStatus,
   type LaunchModelSource,
 } from "../messages/blocks";
@@ -133,6 +136,12 @@ export interface StartSessionResult {
   sessionDefaults: ModelSelection;
   /** True when those are not the user's App Home preferences. */
   differsFromUserDefaults: boolean;
+  /** The session's target label, as the card and completion show it. */
+  repoFullName: string;
+  /** The workspace keeps a status card per session thread (read once, at launch). */
+  sessionCard?: boolean;
+  /** The workspace's configured card emoji names, as of launch. */
+  sessionCardEmoji?: SessionCardEmoji;
 }
 
 export async function startSessionAndSendPrompt(
@@ -339,6 +348,7 @@ export async function startSessionAndSendPrompt(
     repoFullName: targetLabel(target),
     model,
     reasoningEffort,
+    ...(slackConfig.sessionCard ? { sessionCard: true as const } : {}),
   };
   const channelContext = channelName ? formatChannelContext(channelName, channelDescription) : "";
   const threadContext = previousMessages ? formatThreadContext(previousMessages) : "";
@@ -379,13 +389,24 @@ export async function startSessionAndSendPrompt(
     env,
     channel,
     threadTs,
-    buildThreadSession(session.sessionId, target, model, reasoningEffort, messageTs, teamId)
+    buildThreadSession(
+      session.sessionId,
+      target,
+      model,
+      reasoningEffort,
+      messageTs,
+      teamId,
+      slackConfig.sessionCard === true
+    )
   );
   return {
     sessionId: session.sessionId,
     messageId: delivery.data.messageId,
     sessionDefaults,
     differsFromUserDefaults,
+    repoFullName: targetLabel(target),
+    sessionCard: slackConfig.sessionCard === true,
+    sessionCardEmoji: slackConfig.sessionCardEmoji,
   };
 }
 
@@ -401,17 +422,63 @@ export async function announceLaunchedSession(
     threadTs: string;
     ackTs: string;
     ownerUserId: string;
+    /** The user's message that started the session; carries the state reaction when the card is on. */
+    originTs?: string;
     session: StartSessionResult;
   },
   scheduleBackground: BackgroundTaskScheduler,
   traceId?: string
 ): Promise<void> {
-  const { channel, threadTs, ackTs, ownerUserId, session } = launch;
+  const { channel, threadTs, ackTs, ownerUserId, originTs, session } = launch;
   const soloThreadHint = await armSoloThread(env, { channel, threadTs, ownerUserId }, traceId);
+  const sessionDefaultsNotice = formatSessionDefaultsNotice(session);
+  if (session.sessionCard) {
+    // The card replaces the acknowledgement in place and is rendered from its own
+    // state, so the running marker needs no copy of the message blocks.
+    const marked = await markTurnRunning(env, channel, threadTs, {
+      sessionId: session.sessionId,
+      messageId: session.messageId,
+      card: true,
+    }).catch((error: unknown) => {
+      log.warn("running_turn.mark_failed", {
+        trace_id: traceId,
+        channel,
+        thread_ts: threadTs,
+        session_id: session.sessionId,
+        error: error instanceof Error ? error : new Error(String(error)),
+      });
+      return true;
+    });
+    const created = await createSessionCard(env, {
+      sessionId: session.sessionId,
+      channel,
+      threadTs,
+      cardTs: ackTs,
+      originTs,
+      requesterSlackId: ownerUserId,
+      repoFullName: session.repoFullName,
+      contextLines: launchContextLines({ sessionDefaultsNotice, soloThreadHint }),
+      emoji: session.sessionCardEmoji,
+      messageId: session.messageId,
+    });
+    if (created) {
+      // A turn that already finished (its completion beat this) must not leave a running card.
+      if (!marked) {
+        await applyCardEvent(env, session.sessionId, {
+          type: "turn_completed",
+          messageId: session.messageId,
+          success: true,
+        });
+      } else {
+        scheduleStartingStatus(scheduleBackground, env, channel, threadTs, traceId);
+      }
+      return;
+    }
+  }
   const launched = buildWorkingMessage({
     sessionId: session.sessionId,
     webAppUrl: env.WEB_APP_URL,
-    sessionDefaultsNotice: formatSessionDefaultsNotice(session),
+    sessionDefaultsNotice,
     soloThreadHint,
     running: true,
   });

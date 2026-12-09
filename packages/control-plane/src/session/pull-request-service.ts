@@ -1,6 +1,6 @@
 import { generateBranchName } from "@open-inspect/shared/git";
 import type { ScmSettings } from "@open-inspect/shared/types/integrations";
-import { toDisplayStatus } from "@open-inspect/shared/types/artifacts";
+import { toDisplayStatus, type SessionArtifact } from "@open-inspect/shared/types/artifacts";
 import type {
   SessionPullRequestRecord,
   SessionPullRequestStore,
@@ -168,6 +168,8 @@ export interface PullRequestServiceDeps {
   sessionPullRequests: Pick<SessionPullRequestStore, "upsert">;
   /** Resolves SCM policy for the pull request's target repository. */
   resolveScmSettings: (repo: RepoIdentity) => Promise<ScmSettings>;
+  /** Called with the artifact a healed snapshot changed, after it was broadcast. */
+  onArtifactUpdated?: (artifact: SessionArtifact) => void;
 }
 
 /**
@@ -645,6 +647,7 @@ export class SessionPullRequestService {
         type: "artifact_updated",
         artifact: applied.updatedArtifact,
       });
+      this.deps.onArtifactUpdated?.(applied.updatedArtifact);
     }
   }
 }

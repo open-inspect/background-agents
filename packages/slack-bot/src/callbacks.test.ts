@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { computeHmacHex } from "@open-inspect/shared/auth";
 import { callbacksRouter } from "./callbacks";
+import { createSessionCard } from "./card/update";
 import { markCompletionPosted } from "./completion/delivery-ledger";
 import { slackCompletionDeliveryId } from "./completion/job";
 import { makeExecutionContext as makeCtx } from "./test-helpers";
+import { attachCardNamespace } from "./card/test-support";
 import type { Env } from "./types";
 import {
   isThreadSessionClosed,
@@ -31,7 +33,7 @@ function memoryKv(): KVNamespace {
 }
 
 function makeEnv(overrides: Partial<Env> = {}): Env {
-  return {
+  const env: Env = {
     SLACK_KV: {
       get: vi.fn(async () => null),
       put: vi.fn(async () => {}),
@@ -48,6 +50,8 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
     LOG_LEVEL: "error",
     ...overrides,
   };
+  attachCardNamespace(env);
+  return env;
 }
 
 function makeApp() {
@@ -727,6 +731,189 @@ describe("POST /callbacks/thread_closed", () => {
     }
     expect(fetch).not.toHaveBeenCalled();
     expect(env.SLACK_COMPLETION_QUEUE.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /callbacks/pr_state", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function prStatePayload(overrides: Record<string, unknown> = {}, secret?: string) {
+    const { context } = await makeToolCallPayload({
+      context: { ...(await makeToolCallPayload()).context, sessionCard: true },
+    });
+    return signPayload(
+      {
+        kind: "slack.pr_state",
+        sessionId: "session-1",
+        pullRequest: {
+          number: 42,
+          url: "https://github.com/acme/app/pull/42",
+          repo: "acme/app",
+          title: "Fix it",
+          lifecycle: "open",
+          isDraft: false,
+          at: 100,
+        },
+        timestamp: Date.now(),
+        context,
+        ...overrides,
+      },
+      secret
+    );
+  }
+
+  it("does nothing for a session whose context says it has no card", async () => {
+    const fetch = okFetchMock();
+    const env = makeEnv({ SLACK_KV: memoryKv() });
+    const { sessionCard: _omitted, ...plain } = (await makeToolCallPayload()).context as Record<
+      string,
+      unknown
+    >;
+    const { response, ctx } = await postCallback(
+      "/callbacks/pr_state",
+      await prStatePayload({ context: plain }),
+      env
+    );
+    expect(response.status).toBe(200);
+    expect(ctx.waitUntil).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(env.SESSION_CARD).toBeDefined();
+  });
+
+  it("updates the card when the session has one", async () => {
+    const fetch = okFetchMock();
+    const env = makeEnv({ SLACK_KV: memoryKv() });
+    await createSessionCard(env, {
+      sessionId: "session-1",
+      channel: "C123",
+      threadTs: "111.222",
+      cardTs: "222.333",
+      originTs: "111.222",
+      requesterSlackId: "U123",
+      repoFullName: "acme/app",
+      contextLines: [],
+      messageId: "msg-1",
+    });
+    fetch.mockClear();
+
+    const { response, ctx } = await postCallback(
+      "/callbacks/pr_state",
+      await prStatePayload(),
+      env
+    );
+    expect(response.status).toBe(200);
+    await flushWaitUntil(ctx);
+
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith("chat.postMessage"))).toBe(false);
+    const update = slackCall(fetch, "chat.update");
+    expect(JSON.stringify(update?.body.blocks)).toContain("#42 Fix it");
+  });
+
+  it("acknowledges and swallows a failing Slack post", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network down"));
+    const { response, ctx } = await postCallback(
+      "/callbacks/pr_state",
+      await prStatePayload(),
+      makeEnv({ SLACK_KV: memoryKv() })
+    );
+    expect(response.status).toBe(200);
+    await expect(flushWaitUntil(ctx)).resolves.toBeUndefined();
+  });
+
+  it("rejects bad signatures, other routes' kinds and malformed snapshots", async () => {
+    const fetch = okFetchMock();
+    const bad = await postCallback(
+      "/callbacks/pr_state",
+      await prStatePayload({}, "wrong-secret"),
+      makeEnv()
+    );
+    expect(bad.response.status).toBe(401);
+    const wrongKind = await postCallback(
+      "/callbacks/pr_state",
+      await prStatePayload({ kind: "slack.activity_refresh" }),
+      makeEnv()
+    );
+    expect(wrongKind.response.status).toBe(400);
+    const malformed = await postCallback(
+      "/callbacks/pr_state",
+      await prStatePayload({ pullRequest: { number: 0 } }),
+      makeEnv()
+    );
+    expect(malformed.response.status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not act on a closed thread", async () => {
+    const fetch = okFetchMock();
+    const env = makeEnv({ SLACK_KV: memoryKv() });
+    await env.SLACK_KV.put("thread-closed:C123:111.222:session-1", "1");
+    const { response } = await postCallback("/callbacks/pr_state", await prStatePayload(), env);
+    expect(response.status).toBe(200);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /callbacks/tool_call with a session card", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function envWithCard() {
+    const env = makeEnv({ SLACK_KV: memoryKv() });
+    await createSessionCard(env, {
+      sessionId: "session-1",
+      channel: "C123",
+      threadTs: "111.222",
+      cardTs: "222.333",
+      originTs: "111.222",
+      requesterSlackId: "U123",
+      repoFullName: "acme/app",
+      contextLines: [],
+      messageId: "msg-1",
+    });
+    return env;
+  }
+
+  it("shows the step on the card, at most once per window", async () => {
+    const fetch = okFetchMock();
+    const env = await envWithCard();
+    fetch.mockClear();
+
+    for (const [callId, filePath] of [
+      ["call-1", "src/a.ts"],
+      ["call-2", "src/b.ts"],
+      ["call-3", "src/c.ts"],
+    ]) {
+      const { ctx } = await postToolCall(
+        await makeToolCallPayload({
+          callId,
+          args: { filePath },
+          context: { ...(await makeToolCallPayload()).context, sessionCard: true },
+        }),
+        env
+      );
+      await flushWaitUntil(ctx);
+    }
+
+    const updates = fetch.mock.calls.filter(([url]) => String(url).endsWith("chat.update"));
+    expect(updates).toHaveLength(1);
+    expect(String((updates[0][1] as RequestInit).body)).toContain("src/a.ts");
+    // The transient assistant status keeps updating regardless.
+    expect(
+      fetch.mock.calls.filter(([url]) => String(url).includes("assistant.threads.setStatus"))
+    ).toHaveLength(3);
+  });
+
+  it("does not touch Slack for a card-less session beyond the status line", async () => {
+    const fetch = okFetchMock();
+    const { ctx } = await postToolCall(
+      await makeToolCallPayload(),
+      makeEnv({ SLACK_KV: memoryKv() })
+    );
+    await flushWaitUntil(ctx);
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith("chat.update"))).toBe(false);
   });
 });
 

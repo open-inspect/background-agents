@@ -1544,6 +1544,50 @@ describe("IntegrationSettingsStore", () => {
       ).rejects.toThrow(IntegrationSettingsValidationError);
     });
 
+    it("round-trips sessionCard at global level", async () => {
+      await store.setGlobal("slack", { defaults: { sessionCard: true } });
+      expect((await store.getGlobal("slack"))?.defaults).toEqual({ sessionCard: true });
+    });
+
+    it("rejects non-boolean sessionCard at global level", async () => {
+      await expect(
+        store.setGlobal("slack", {
+          defaults: { sessionCard: "yes" as unknown as boolean },
+        })
+      ).rejects.toThrow(IntegrationSettingsValidationError);
+    });
+
+    it("round-trips sessionCardEmoji and rejects invalid names", async () => {
+      await store.setGlobal("slack", { defaults: { sessionCardEmoji: { prOpen: "my-pr" } } });
+      expect((await store.getGlobal("slack"))?.defaults).toEqual({
+        sessionCardEmoji: { prOpen: "my-pr" },
+      });
+      await expect(
+        store.setGlobal("slack", { defaults: { sessionCardEmoji: { prOpen: ":Bad:" } } })
+      ).rejects.toThrow(IntegrationSettingsValidationError);
+      await expect(
+        store.setGlobal("slack", {
+          defaults: { sessionCardEmoji: "pr-open" as unknown as Record<string, string> },
+        })
+      ).rejects.toThrow(IntegrationSettingsValidationError);
+    });
+
+    it("rejects sessionCardEmoji at per-repo level (global-only field)", async () => {
+      await expect(
+        store.setRepoSettings("slack", "acme/widgets", {
+          sessionCardEmoji: { prOpen: "pr-open" },
+        } as unknown as { agentNotificationsEnabled?: boolean })
+      ).rejects.toThrow(IntegrationSettingsValidationError);
+    });
+
+    it("rejects sessionCard at per-repo level (global-only field)", async () => {
+      await expect(
+        store.setRepoSettings("slack", "acme/widgets", {
+          sessionCard: true,
+        } as unknown as { agentNotificationsEnabled?: boolean })
+      ).rejects.toThrow(IntegrationSettingsValidationError);
+    });
+
     it("rejects unknown field at global level", async () => {
       await expect(
         store.setGlobal("slack", {

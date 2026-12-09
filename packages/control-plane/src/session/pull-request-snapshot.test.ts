@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  artifactToSlackPullRequest,
   mergeSnapshotMetadata,
   parsePullRequestArtifactMetadata,
   preparePullRequestArtifactUpdate,
@@ -223,5 +224,39 @@ describe("preparePullRequestArtifactUpdate", () => {
       createdAt: 100,
       updatedAt: 300,
     });
+  });
+});
+
+describe("artifactToSlackPullRequest", () => {
+  const prArtifact = {
+    id: "artifact-1",
+    type: "pr" as const,
+    url: "https://github.com/octo/repo/pull/123",
+    metadata: {
+      number: 123,
+      lifecycleState: "merged",
+      isDraft: false,
+      repoOwner: "octo",
+      repoName: "repo",
+      providerUpdatedAt: 1_500,
+    },
+    createdAt: 100,
+    updatedAt: 300,
+  };
+
+  it("maps the artifact metadata to the card's pull request snapshot", () => {
+    expect(artifactToSlackPullRequest(prArtifact)).toEqual({
+      number: 123,
+      url: "https://github.com/octo/repo/pull/123",
+      repo: "octo/repo",
+      lifecycle: "merged",
+      isDraft: false,
+    });
+  });
+
+  it("returns null when the metadata cannot name the pull request", () => {
+    expect(artifactToSlackPullRequest({ ...prArtifact, metadata: { number: 1 } })).toBeNull();
+    expect(artifactToSlackPullRequest({ ...prArtifact, metadata: null })).toBeNull();
+    expect(artifactToSlackPullRequest({ ...prArtifact, url: null })).toBeNull();
   });
 });

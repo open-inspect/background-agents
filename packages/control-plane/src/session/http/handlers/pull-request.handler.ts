@@ -1,3 +1,4 @@
+import type { SessionArtifact } from "@open-inspect/shared/types/artifacts";
 import type { Logger } from "../../../logger";
 import type { SessionMessenger } from "../../messenger";
 import type { CreatePullRequestInput, CreatePullRequestResult } from "../../pull-request-service";
@@ -45,7 +46,9 @@ export class PullRequestHandler {
     ) => Promise<CreatePullRequestResult>,
     /** Kicks off a background read-through refresh. */
     private readonly triggerPullRequestRefresh: () => void,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    /** Called with each artifact a pushed snapshot changed, after it was broadcast. */
+    private readonly onArtifactUpdated?: (artifact: SessionArtifact) => void
   ) {}
 
   async createPr(request: Request, log: Logger): Promise<Response> {
@@ -168,6 +171,7 @@ export class PullRequestHandler {
 
     this.artifactRepository.updateArtifact(artifact.id, artifactUpdate.update);
     this.messenger.broadcast({ type: "artifact_updated", artifact: artifactUpdate.artifact });
+    this.onArtifactUpdated?.(artifactUpdate.artifact);
     return Response.json({ applied: true });
   }
 

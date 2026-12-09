@@ -2,6 +2,7 @@ import { TEST_MODELS } from "@open-inspect/shared/models";
 import type { ExecutionContext as HonoExecutionContext } from "hono";
 import type { ControlPlaneFetcher } from "@open-inspect/shared/service-auth";
 import { vi } from "vitest";
+import { attachCardNamespace } from "./card/test-support";
 import type { Env } from "./types";
 
 export function makeExecutionContext() {
@@ -116,6 +117,7 @@ export function makeEnv() {
     LOG_LEVEL: "error",
   };
   env satisfies Env;
+  attachCardNamespace(env as Partial<Env>);
   return env;
 }
 
@@ -317,6 +319,14 @@ export function mockSlackFetch(
 
     if (url.includes("chat.update")) {
       order.push("update");
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    if (url.includes("reactions.remove")) {
+      order.push("reaction_remove");
       return new Response(JSON.stringify({ ok: true }), {
         status: 200,
         headers: { "Content-Type": "application/json" },

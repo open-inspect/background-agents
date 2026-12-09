@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  slackPullRequestSnapshotSchema,
   linearCallbackContextSchema,
   linearCompletionCallbackSchema,
   linearStartCallbackSchema,
@@ -78,5 +79,31 @@ describe("Linear callback channel context", () => {
     expect(
       linearCallbackContextSchema.safeParse({ ...legacyContext, teamId: "internal-team-1" }).success
     ).toBe(false);
+  });
+});
+
+describe("slackPullRequestSnapshotSchema", () => {
+  const snapshot = {
+    number: 1,
+    url: "https://github.com/acme/app/pull/1",
+    repo: "acme/app",
+    lifecycle: "open",
+    isDraft: false,
+  };
+
+  it("accepts an https url", () => {
+    expect(slackPullRequestSnapshotSchema.safeParse(snapshot).success).toBe(true);
+  });
+
+  it.each([
+    "http://github.com/acme/app/pull/1",
+    "javascript:alert(1)",
+    "https://github.com/a>b",
+    "https://github.com/a|b",
+    "https://github.com/a b",
+    "https://github.com/<!channel>",
+    `https://github.com/${"x".repeat(500)}`,
+  ])("rejects the url %j", (url) => {
+    expect(slackPullRequestSnapshotSchema.safeParse({ ...snapshot, url }).success).toBe(false);
   });
 });

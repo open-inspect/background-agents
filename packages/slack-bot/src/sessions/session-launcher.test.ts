@@ -194,7 +194,8 @@ describe("startSessionAndSendPrompt team boundaries", () => {
         TEST_MODELS.reasoning,
         "high",
         undefined,
-        teamId
+        teamId,
+        false
       );
       expect(storeThreadSession).toHaveBeenCalledWith(
         env,

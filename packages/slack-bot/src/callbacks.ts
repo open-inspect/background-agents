@@ -4,7 +4,11 @@
 
 import { postEphemeral, postMessage } from "@open-inspect/shared/slack";
 import { TOKEN_VALIDITY_MS, verifyCallbackFromControlPlane } from "@open-inspect/shared/auth";
-import { SLACK_ACTIVITY_REFRESH_KIND } from "@open-inspect/shared/types/session-api";
+import {
+  SLACK_ACTIVITY_REFRESH_KIND,
+  SLACK_PR_STATE_KIND,
+  slackPullRequestSnapshotSchema,
+} from "@open-inspect/shared/types/session-api";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import {
@@ -12,6 +16,8 @@ import {
   isCompletionPosted,
   markCompletionEnqueued,
 } from "./completion/delivery-ledger";
+import { handlePullRequestState } from "./card/pr-state";
+import { noteCardStep } from "./card/update";
 import { createSlackCompletionJob, type SlackCompletionJob } from "./completion/job";
 import { createLogger } from "./logger";
 import type { Env } from "./types";
@@ -51,6 +57,7 @@ const slackCallbackContextSchema = z.looseObject({
   model: z.string(),
   reasoningEffort: z.string().optional(),
   reactionMessageTs: z.string().optional(),
+  sessionCard: z.literal(true).optional(),
   /** Present when the control plane owns this thread as an automation. */
   automationId: z.string().optional(),
 });
@@ -84,6 +91,15 @@ const activityCallbackSchema = z.looseObject({
   kind: z.literal(SLACK_ACTIVITY_REFRESH_KIND),
   sessionId: z.string(),
   messageId: z.string(),
+  timestamp: z.number(),
+  signature: z.string(),
+  context: slackCallbackContextSchema,
+});
+
+const prStateCallbackSchema = z.looseObject({
+  kind: z.literal(SLACK_PR_STATE_KIND),
+  sessionId: z.string().min(1),
+  pullRequest: slackPullRequestSnapshotSchema,
   timestamp: z.number(),
   signature: z.string(),
   context: slackCallbackContextSchema,
@@ -344,6 +360,7 @@ callbacksRouter.post("/complete", async (c) => {
       channel: valid.context.channel,
       threadTs: valid.context.threadTs,
       reactionMessageTs: valid.context.reactionMessageTs,
+      sessionCard: valid.context.sessionCard,
       context: {
         repoFullName: valid.context.repoFullName,
         model: valid.context.model,
@@ -407,6 +424,8 @@ callbacksRouter.post("/activity", async (c) => {
     ASSISTANT_WORKING_STATUS,
     { event: "refresh", traceId, sessionId: valid.sessionId }
   );
+  // The heartbeat also flushes a step line the throttle held back. Best-effort: it never throws.
+  if (valid.context.sessionCard) await noteCardStep(c.env, valid.sessionId, null);
 
   log.info("http.request", {
     trace_id: traceId,
@@ -418,6 +437,56 @@ callbacksRouter.post("/activity", async (c) => {
     duration_ms: Date.now() - startTime,
   });
 
+  return c.json({ ok: true });
+});
+
+/**
+ * Callback endpoint for pull request state: a pull request the agent opened,
+ * or a later lifecycle change (merged, closed, reopened). Updates the session
+ * card; a session without a card is left alone.
+ */
+callbacksRouter.post("/pr_state", async (c) => {
+  const startTime = Date.now();
+  const traceId = c.req.header("x-trace-id") || crypto.randomUUID();
+  let payload: unknown;
+  try {
+    payload = await c.req.json();
+  } catch {
+    return rejectInvalidPayload(c, "/callbacks/pr_state", traceId, startTime);
+  }
+  const parsed = prStateCallbackSchema.safeParse(payload);
+  if (!parsed.success || !isSignedCallbackPayload(payload)) {
+    return rejectInvalidPayload(c, "/callbacks/pr_state", traceId, startTime);
+  }
+  const valid = parsed.data;
+
+  const rejection = await rejectInvalidCallback(c, payload, {
+    path: "/callbacks/pr_state",
+    traceId,
+    startTime,
+  });
+  if (rejection) return rejection;
+
+  if (Math.abs(startTime - valid.timestamp) > TOKEN_VALIDITY_MS) {
+    return c.json({ error: "unauthorized" }, 401);
+  }
+
+  // A session without a card is left exactly as it was: nothing is looked up or posted.
+  if (!valid.context.sessionCard) return c.json({ ok: true });
+  const { channel, threadTs } = valid.context;
+  if (await isThreadSessionClosed(c.env, channel, threadTs, valid.sessionId)) {
+    return c.json({ ok: true });
+  }
+
+  c.executionCtx.waitUntil(
+    handlePullRequestState(c.env, {
+      sessionId: valid.sessionId,
+      pullRequest: valid.pullRequest,
+      channel,
+      threadTs,
+      traceId,
+    })
+  );
   return c.json({ ok: true });
 });
 
@@ -576,13 +645,16 @@ async function handleToolCallCallback(
   };
 
   const status = formatToolStatus(payload.tool, payload.args);
-  await setAssistantThreadStatusBestEffort(env, context.channel, context.threadTs, status, {
-    event: "tool_call",
-    traceId,
-    sessionId: payload.sessionId,
-    tool: payload.tool,
-    callId: payload.callId,
-  });
+  await Promise.all([
+    setAssistantThreadStatusBestEffort(env, context.channel, context.threadTs, status, {
+      event: "tool_call",
+      traceId,
+      sessionId: payload.sessionId,
+      tool: payload.tool,
+      callId: payload.callId,
+    }),
+    context.sessionCard ? noteCardStep(env, payload.sessionId, status) : undefined,
+  ]);
 
   log.info("callback.tool_call", {
     ...base,

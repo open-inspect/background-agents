@@ -1,4 +1,7 @@
 import { updateMessage } from "@open-inspect/shared/slack";
+import { isExecutionStoppedFailure } from "../card/stopped";
+import type { CardEvent } from "../card/state";
+import { applyCardEvent } from "../card/update";
 import { createLogger } from "../logger";
 import { buildSettledWorkingMessage, buildStopRequestedWorkingMessage } from "../messages/blocks";
 import type { Env } from "../types";
@@ -20,7 +23,8 @@ const STOP_STALE_MESSAGE = "This session is no longer available from this channe
 export const NOT_RUNNING_MESSAGE = "This session isn't running right now.";
 
 export type StopOutcome =
-  | { kind: "requested" }
+  /** `card` is true when the session's card shows the request, so the thread needs no notice of its own. */
+  | { kind: "requested"; card: boolean }
   /** Only with `requireRunning`: the session is not running; no request was made. */
   | { kind: "not_running" }
   /** The user is told why with `message`. */
@@ -94,6 +98,11 @@ export async function stopRunningTurn(
   const current = await lookupRunningTurn(env, channel, threadTs).catch(() => null);
   const stillRunning =
     current?.sessionId === sessionId && current.messageIds.some((id) => messageIds.includes(id));
+  if (turn?.card && stillRunning) {
+    // The card shows the request and its turn's completion settles it.
+    const card = await applyCardEvent(env, sessionId, { type: "stop_requested", by: userId });
+    return { kind: "requested", card: card !== null };
+  }
   if (turn?.ack && stillRunning) {
     const requested = buildStopRequestedWorkingMessage(turn.ack.blocks, userId);
     const update = await updateMessage(env.SLACK_BOT_TOKEN, channel, turn.ack.ts, requested.text, {
@@ -111,7 +120,7 @@ export async function stopRunningTurn(
       await updateRunningAck(env, channel, threadTs, sessionId, requested.blocks).catch(() => null);
     }
   }
-  return { kind: "requested" };
+  return { kind: "requested", card: false };
 }
 
 /**
@@ -121,11 +130,29 @@ export async function stopRunningTurn(
  */
 export async function settleRunningTurn(
   env: Env,
-  job: { channel: string; threadTs: string; sessionId: string; messageId: string; traceId?: string }
+  job: {
+    channel: string;
+    threadTs: string;
+    sessionId: string;
+    messageId: string;
+    success: boolean;
+    error?: string;
+    /** The session has a status card. */
+    sessionCard?: boolean;
+    traceId?: string;
+  }
 ): Promise<void> {
-  const { channel, threadTs, sessionId, messageId, traceId } = job;
+  const { channel, threadTs, sessionId, messageId, success, traceId } = job;
   try {
     const finished = await finishTurn(env, channel, threadTs, sessionId, messageId);
+    // With a card, it alone shows the turn's end: a stop failure settles it as stopped, and
+    // anything else as done or failed. Without one, the acknowledgement does.
+    if (job.sessionCard) {
+      const event: CardEvent = isExecutionStoppedFailure(job)
+        ? { type: "turn_stopped", messageId }
+        : { type: "turn_completed", messageId, success };
+      if (await applyCardEvent(env, sessionId, event)) return;
+    }
     if (!finished?.ack) return;
     const settled = buildSettledWorkingMessage(finished.ack.blocks);
     await updateMessage(env.SLACK_BOT_TOKEN, channel, finished.ack.ts, settled.text, {

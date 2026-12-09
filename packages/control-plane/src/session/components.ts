@@ -104,6 +104,8 @@ import { SessionClientCommandFacade } from "./client-command-facade";
 import { SessionPullRequestStore } from "../db/session-pull-request-store";
 import { PullRequestCreationClaims, SessionPullRequestService } from "./pull-request-service";
 import { refreshSessionPullRequests } from "./pull-request-refresh";
+import { artifactToSlackPullRequest } from "./pull-request-snapshot";
+import type { SessionArtifact } from "@open-inspect/shared/types/artifacts";
 import { ScmCredentialsService } from "./scm-credentials-service";
 import { ParticipantService } from "./participant-service";
 import { resolveCurrentGitHubAccessToken } from "./identity";
@@ -709,6 +711,20 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     redriveIdleQueue: () => lifecycleManager.redriveIdleQueue(),
   });
 
+  /**
+   * Tell the session's Slack thread a pull request changed lifecycle. Every
+   * path that applies a snapshot calls this, so a merge reaches Slack whether
+   * the webhook, the read-through refresh, or a creation-time repair saw it.
+   */
+  const notifySlackPullRequestUpdated = (artifact: SessionArtifact): void => {
+    const pullRequest = artifactToSlackPullRequest(artifact);
+    if (!pullRequest) return;
+    backgroundTasks.submit(() => callbackService.notifyPullRequestState(pullRequest), {
+      name: "callback.notify_pull_request_state",
+      context: { pr_number: pullRequest.number },
+    });
+  };
+
   const schedulePullRequestRefresh = (trigger: "open" | "manual"): void => {
     backgroundTasks.submit(
       () =>
@@ -721,6 +737,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
         ).then(({ updated, failures }) => {
           for (const artifact of updated) {
             messenger.broadcast({ type: "artifact_updated", artifact });
+            notifySlackPullRequestUpdated(artifact);
           }
           for (const failure of failures) {
             log.error("Pull request refresh failed for artifact", {
@@ -845,11 +862,34 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
         appName: resolveAppName(env),
         sessionPullRequests: sessionPullRequestStore,
         resolveScmSettings: (repo) => resolveScmSettings(db, repo),
+        onArtifactUpdated: notifySlackPullRequestUpdated,
       });
 
-      return pullRequestService.createPullRequest(input);
+      const result = await pullRequestService.createPullRequest(input);
+      if (result.kind === "created" && !result.updated) {
+        // The thread learns of the new pull request while the turn is still
+        // running; the title exists only here, so the card keeps it.
+        backgroundTasks.submit(
+          () =>
+            callbackService.notifyPullRequestState({
+              number: result.prNumber,
+              url: result.prUrl,
+              repo: `${input.repoOwner}/${input.repoName}`,
+              title: input.title,
+              lifecycle: result.state === "draft" ? "open" : result.state,
+              isDraft: result.state === "draft",
+            }),
+          {
+            name: "callback.notify_pull_request_state",
+            context: { pr_number: result.prNumber },
+          }
+        );
+      }
+      return result;
     },
-    () => schedulePullRequestRefresh("manual")
+    () => schedulePullRequestRefresh("manual"),
+    undefined,
+    notifySlackPullRequestUpdated
   );
 
   const participantsHandler = new ParticipantsHandler(participantRepository);

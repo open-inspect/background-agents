@@ -97,7 +97,7 @@ function clickStop(user: string, blocks?: Array<Record<string, unknown>>) {
 }
 
 function completion(messageId: string) {
-  return { channel: CHANNEL, threadTs: THREAD, sessionId: "session-1", messageId };
+  return { channel: CHANNEL, threadTs: THREAD, sessionId: "session-1", messageId, success: true };
 }
 
 async function flush(ctx: ReturnType<typeof makeCtx>) {
@@ -664,6 +664,7 @@ describe("stopping a session from Slack", () => {
             messageId: "msg-1",
             sessionDefaults: { model: TEST_MODELS.default },
             differsFromUserDefaults: false,
+            repoFullName: "acme/app",
           },
         },
         vi.fn(),

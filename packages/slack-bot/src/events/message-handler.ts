@@ -14,6 +14,7 @@ import {
   toImageAttachments,
   type SlackImageAttachment,
 } from "../attachments";
+import { applyCardEvent } from "../card/update";
 import { createClassifier } from "../classifier";
 import {
   CHANNEL_BINDING_UNAVAILABLE_MESSAGE,
@@ -259,7 +260,8 @@ async function stopFromKeyword(
     await postEphemeral(env.SLACK_BOT_TOKEN, channel, user, outcome.message, {
       thread_ts: threadTs,
     });
-  } else if (outcome.kind === "requested") {
+  } else if (outcome.kind === "requested" && !outcome.card) {
+    // With a card, it says who asked; a reply would only repeat it.
     await postMessage(env.SLACK_BOT_TOKEN, channel, formatStopRequestedNotice(user), {
       thread_ts: threadTs,
     });
@@ -358,6 +360,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       model: turnPlan?.effective.model ?? existingSession.model,
       reasoningEffort: turnPlan?.effective.reasoningEffort ?? existingSession.reasoningEffort,
       reactionMessageTs: ts,
+      ...(existingSession.sessionCard ? { sessionCard: true as const } : {}),
     };
     const channelContext = channelName ? formatChannelContext(channelName, channelDescription) : "";
     // The session already has its own turns, so only forward the human
@@ -407,9 +410,16 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       traceId,
     });
     if (promptResult.ok) {
+      const card = existingSession.sessionCard
+        ? await applyCardEvent(env, existingSession.sessionId, {
+            type: "turn_accepted",
+            messageId: promptResult.data.messageId,
+          })
+        : null;
       await markTurnRunning(env, channel, threadTs, {
         sessionId: existingSession.sessionId,
         messageId: promptResult.data.messageId,
+        card: existingSession.sessionCard === true,
       }).catch((error: unknown) =>
         log.warn("running_turn.mark_failed", {
           trace_id: traceId,
@@ -427,6 +437,8 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       if (!interimFetchFailed) {
         await advanceLastPromptTs(env, channel, threadTs, ts);
       }
+      // With a card, the state reaction on the original message replaces the eyes.
+      if (card) return;
       const reactionResult = await addReaction(env.SLACK_BOT_TOKEN, channel, ts, "eyes");
       if (!reactionResult.ok && reactionResult.error !== "already_reacted") {
         log.warn("slack.reaction.add", {
@@ -656,7 +668,14 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
   if (ackTs) {
     await announceLaunchedSession(
       env,
-      { channel, threadTs: threadKey, ackTs, ownerUserId: user, session: sessionResult },
+      {
+        channel,
+        threadTs: threadKey,
+        ackTs,
+        ownerUserId: user,
+        originTs: ts,
+        session: sessionResult,
+      },
       scheduleBackground,
       traceId
     );

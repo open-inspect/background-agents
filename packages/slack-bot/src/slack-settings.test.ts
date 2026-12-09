@@ -122,6 +122,13 @@ describe("getSlackSettings", () => {
     ]);
   });
 
+  it("reads the session card setting, defaulting to off", async () => {
+    const on = vi.fn().mockResolvedValue(settingsResponse({ sessionCard: true }));
+    expect((await getSlackSettings(makeEnv(on))).sessionCard).toBe(true);
+    const off = vi.fn().mockResolvedValue(settingsResponse({ sessionCard: false }));
+    expect((await getSlackSettings(makeEnv(off))).sessionCard).toBeUndefined();
+  });
+
   it("returns no instructions when whitespace-only", async () => {
     const fetch = vi.fn().mockResolvedValue(settingsResponse({ sessionInstructions: "   \n" }));
 
