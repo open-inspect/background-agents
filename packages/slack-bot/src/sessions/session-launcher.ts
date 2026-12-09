@@ -44,6 +44,7 @@ import { isDirectMessageChannel } from "../dm-utils";
 import { createSession } from "./control-plane-client";
 import { getAuthoritativeSlackSettings, type SlackSettings } from "../slack-settings";
 import { deliverPrompt } from "./prompt-delivery";
+import { markTurnRunning } from "./running-turn-store";
 import { buildThreadSession, storeThreadSession } from "./thread-session-store";
 import {
   normalizeModelSelection,
@@ -126,6 +127,8 @@ export interface StartSessionOptions {
 /** What the session was actually created with, for the acknowledgement. */
 export interface StartSessionResult {
   sessionId: string;
+  /** The launch prompt's message, which is what the session is running. */
+  messageId: string;
   sessionDefaults: ModelSelection;
   /** True when those are not the user's App Home preferences. */
   differsFromUserDefaults: boolean;
@@ -377,7 +380,12 @@ export async function startSessionAndSendPrompt(
     threadTs,
     buildThreadSession(session.sessionId, target, model, reasoningEffort, messageTs, teamId)
   );
-  return { sessionId: session.sessionId, sessionDefaults, differsFromUserDefaults };
+  return {
+    sessionId: session.sessionId,
+    messageId: delivery.data.messageId,
+    sessionDefaults,
+    differsFromUserDefaults,
+  };
 }
 
 /**
@@ -404,7 +412,22 @@ export async function announceLaunchedSession(
     webAppUrl: env.WEB_APP_URL,
     sessionDefaultsNotice: formatSessionDefaultsNotice(session),
     soloThreadHint,
+    running: true,
   });
+  // Marked before the message offers Stop, so a click always finds the turn.
+  await markTurnRunning(env, channel, threadTs, {
+    sessionId: session.sessionId,
+    messageId: session.messageId,
+    ack: { ts: ackTs, blocks: launched.blocks },
+  }).catch((error: unknown) =>
+    log.warn("running_turn.mark_failed", {
+      trace_id: traceId,
+      channel,
+      thread_ts: threadTs,
+      session_id: session.sessionId,
+      error: error instanceof Error ? error : new Error(String(error)),
+    })
+  );
   await updateMessage(env.SLACK_BOT_TOKEN, channel, ackTs, launched.text, {
     blocks: launched.blocks,
   });

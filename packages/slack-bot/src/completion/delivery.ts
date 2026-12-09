@@ -4,6 +4,8 @@ import { ProtectedReadError } from "@open-inspect/shared/completion/extractor";
 import type { Env } from "../types";
 import { createLogger } from "../logger";
 import { requirePublicationAccess } from "../sessions/control-plane-client";
+import { isStoppedMessage } from "../sessions/running-turn-store";
+import { settleRunningTurn } from "../sessions/stop-session";
 import { isThreadSessionClosed } from "../sessions/thread-session-store";
 import { buildCompletionBlocks, truncateError } from "./blocks";
 import { isCompletionPosted, markCompletionPosted } from "./delivery-ledger";
@@ -91,8 +93,18 @@ export async function processSlackCompletion(
     return true;
   };
 
+  // The turn is over, whatever is posted below: Stop no longer applies.
+  await settleRunningTurn(env, job);
+
   try {
     if (await ackPostedDuplicate()) return { kind: "ack" };
+    // Someone stopped this message from Slack and the thread already says so;
+    // the control plane's failure for it is not news.
+    if (!job.success && (await isStoppedMessage(env, job.sessionId, job.messageId))) {
+      log.info("slack.completion.stopped", { ...base, outcome: "skipped" });
+      shouldClearReaction = true;
+      return { kind: "ack" };
+    }
     if (await isThreadSessionClosed(env, job.channel, job.threadTs, job.sessionId))
       return { kind: "ack" };
     const agentResponse = await extractAgentResponse(

@@ -5,7 +5,9 @@ import {
   isTargetInteractionBlockId,
   parseTargetInteractionRequestId,
 } from "../target-clarification";
+import { STOP_SESSION_ACTION_ID } from "../messages/blocks";
 import type { BackgroundTaskScheduler, SlackInteractionPayload, Env } from "../types";
+import { handleStopSessionClick } from "./stop-session";
 import { handleTargetSelection } from "./target-selection";
 
 export async function handleSlackInteraction(
@@ -58,6 +60,22 @@ export async function handleSlackInteraction(
           scheduleBackground
         );
       }
+      break;
+    }
+    case STOP_SESSION_ACTION_ID: {
+      if (!channel || !messageTs || !userId || !action.value) return;
+      await handleStopSessionClick(
+        {
+          sessionId: action.value,
+          channel,
+          messageTs,
+          threadTs,
+          messageBlocks: payload.message?.blocks,
+          userId,
+        },
+        env,
+        traceId
+      );
       break;
     }
     case "view_session":

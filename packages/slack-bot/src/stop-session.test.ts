@@ -1,0 +1,402 @@
+import { TEST_MODELS } from "@open-inspect/shared/models";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  makeExecutionContext as makeCtx,
+  makeSessionEnv,
+  mockSlackFetch,
+  promptFetchBodies,
+  slackApiBodies,
+  slackEventRequest,
+  slackInteractionRequest,
+} from "./test-helpers";
+import type * as SlackModule from "@open-inspect/shared/slack";
+
+const { mockVerifySlackSignature, mockRequestClassification } = vi.hoisted(() => ({
+  mockVerifySlackSignature: vi.fn(),
+  mockRequestClassification: vi.fn(),
+}));
+
+vi.mock("./classifier/classify-route", () => ({
+  requestSlackClassification: mockRequestClassification,
+}));
+
+vi.mock("@open-inspect/shared/slack", async () => {
+  const actual = await vi.importActual<typeof SlackModule>("@open-inspect/shared/slack");
+  return { ...actual, verifySlackSignature: mockVerifySlackSignature };
+});
+
+import app from "./index";
+import { clearBotIdentityCache } from "./bot-identity";
+import { clearLocalCache } from "./classifier/repos";
+import { clearEnvironmentsLocalCache } from "./classifier/environments";
+import { buildWorkingMessage, STOP_SESSION_ACTION_ID } from "./messages/blocks";
+import {
+  isStoppedMessage,
+  lookupRunningTurn,
+  markTurnRunning,
+} from "./sessions/running-turn-store";
+import { settleRunningTurn } from "./sessions/stop-session";
+
+const CHANNEL = "C123";
+const THREAD = "111.222";
+const ACK_TS = "222.333";
+
+type Env = ReturnType<typeof makeSessionEnv>;
+
+/** Answer `/sessions/:id/stop` with `status`, delegating every other request to the env's stub. */
+function stubStop(env: Env, status = 200) {
+  const delegate = env.CONTROL_PLANE.fetch.getMockImplementation()!;
+  env.CONTROL_PLANE.fetch.mockImplementation(async (input, init) => {
+    if (new URL(String(input)).pathname.endsWith("/stop")) {
+      return Response.json(status === 200 ? { status: "stopping" } : { error: "no" }, { status });
+    }
+    return delegate(input, init);
+  });
+}
+
+function stopCalls(env: Env) {
+  return env.CONTROL_PLANE.fetch.mock.calls
+    .filter(([input]) => new URL(String(input)).pathname.endsWith("/stop"))
+    .map(([input, init]) => ({
+      url: new URL(String(input)),
+      method: init?.method,
+      actor: new Headers(init?.headers).get("X-OpenInspect-Actor"),
+    }));
+}
+
+async function seedThread(env: Env, options: { running: boolean }) {
+  await env.SLACK_KV.put(
+    `thread:${CHANNEL}:${THREAD}`,
+    JSON.stringify({
+      sessionId: "session-1",
+      repoId: "acme/app",
+      repoFullName: "acme/app",
+      model: TEST_MODELS.default,
+      createdAt: Date.now(),
+    })
+  );
+  if (options.running) {
+    const ack = buildWorkingMessage({
+      sessionId: "session-1",
+      webAppUrl: "https://app.test",
+      running: true,
+    });
+    await markTurnRunning(env, CHANNEL, THREAD, {
+      sessionId: "session-1",
+      messageId: "msg-1",
+      ack: { ts: ACK_TS, blocks: ack.blocks },
+    });
+  }
+}
+
+function clickStop(user: string, blocks?: Array<Record<string, unknown>>) {
+  return slackInteractionRequest({
+    type: "block_actions",
+    user: { id: user },
+    channel: { id: CHANNEL },
+    message: { ts: ACK_TS, thread_ts: THREAD, ...(blocks ? { blocks } : {}) },
+    actions: [{ action_id: STOP_SESSION_ACTION_ID, value: "session-1" }],
+  });
+}
+
+function completion(messageId: string) {
+  return { channel: CHANNEL, threadTs: THREAD, sessionId: "session-1", messageId };
+}
+
+async function flush(ctx: ReturnType<typeof makeCtx>) {
+  for (const [promise] of ctx.waitUntil.mock.calls) await promise;
+}
+
+describe("stopping a session from Slack", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearBotIdentityCache();
+    clearLocalCache();
+    clearEnvironmentsLocalCache();
+    mockVerifySlackSignature.mockResolvedValue(true);
+    mockRequestClassification.mockResolvedValue({
+      ok: true,
+      provider: "anthropic",
+      model: "anthropic/claude-haiku-4-5",
+      output: {
+        targetId: "acme/app",
+        confidence: "high",
+        reasoning: "The request applies to the available repository.",
+        alternatives: [],
+      },
+    });
+  });
+
+  describe("Stop button", () => {
+    it("stops the session as the clicking user and marks the message stopped", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      stubStop(env);
+      await seedThread(env, { running: true });
+      const ctx = makeCtx();
+
+      expect((await app.fetch(clickStop("U123"), env, ctx)).status).toBe(200);
+      await flush(ctx);
+
+      const [call] = stopCalls(env);
+      expect(stopCalls(env)).toHaveLength(1);
+      expect(call.method).toBe("POST");
+      expect(call.url.pathname).toBe("/sessions/session-1/stop");
+      expect(call.url.searchParams.get("channel")).toBe(`slack:${CHANNEL}`);
+      expect(call.actor).toBe("slack:U123");
+
+      const [update] = slackApiBodies(slackFetch, "chat.update");
+      expect(update).toMatchObject({ channel: CHANNEL, ts: ACK_TS });
+      expect(JSON.stringify(update.blocks)).toContain("Stopped by <@U123>");
+      expect(JSON.stringify(update.blocks)).not.toContain(STOP_SESSION_ACTION_ID);
+      expect(slackApiBodies(slackFetch, "chat.postEphemeral")).toEqual([]);
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toBeNull();
+      slackFetch.mockRestore();
+    });
+
+    it("refuses a user the control plane does not allow, with an ephemeral message", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      stubStop(env, 403);
+      await seedThread(env, { running: true });
+      const ctx = makeCtx();
+
+      await app.fetch(clickStop("U999"), env, ctx);
+      await flush(ctx);
+
+      expect(stopCalls(env).map((call) => call.actor)).toEqual(["slack:U999"]);
+      expect(slackApiBodies(slackFetch, "chat.postEphemeral")).toEqual([
+        expect.objectContaining({
+          channel: CHANNEL,
+          user: "U999",
+          thread_ts: THREAD,
+          text: "You don't have permission to stop this session.",
+        }),
+      ]);
+      expect(slackApiBodies(slackFetch, "chat.update")).toEqual([]);
+      // Nothing was stopped, so the session is still marked running.
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.not.toBeNull();
+      slackFetch.mockRestore();
+    });
+
+    it("does not call stop for a session that is not running and removes the stale button", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      stubStop(env);
+      await seedThread(env, { running: false });
+      const ctx = makeCtx();
+      const { blocks } = buildWorkingMessage({
+        sessionId: "session-1",
+        webAppUrl: "https://app.test",
+        running: true,
+      });
+
+      await app.fetch(clickStop("U123", blocks), env, ctx);
+      await flush(ctx);
+
+      expect(stopCalls(env)).toEqual([]);
+      const [update] = slackApiBodies(slackFetch, "chat.update");
+      expect(JSON.stringify(update.blocks)).not.toContain(STOP_SESSION_ACTION_ID);
+      expect(slackApiBodies(slackFetch, "chat.postEphemeral")).toEqual([
+        expect.objectContaining({ user: "U123", text: "This session isn't running right now." }),
+      ]);
+      slackFetch.mockRestore();
+    });
+
+    it("ignores a button that names a different session than the thread's running one", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      stubStop(env);
+      await seedThread(env, { running: true });
+      const ctx = makeCtx();
+      const request = slackInteractionRequest({
+        type: "block_actions",
+        user: { id: "U123" },
+        channel: { id: CHANNEL },
+        message: { ts: ACK_TS, thread_ts: THREAD },
+        actions: [{ action_id: STOP_SESSION_ACTION_ID, value: "other-session" }],
+      });
+
+      await app.fetch(request, env, ctx);
+      await flush(ctx);
+
+      expect(stopCalls(env)).toEqual([]);
+      slackFetch.mockRestore();
+    });
+  });
+
+  describe("stop keyword", () => {
+    const reply = (text: string) =>
+      slackEventRequest({
+        type: "app_mention",
+        text,
+        user: "U123",
+        channel: CHANNEL,
+        ts: "333.444",
+        thread_ts: THREAD,
+      });
+
+    it.each(["<@B123> stop", "<@B123>   Stop  ", "<@B123> STOP"])(
+      "stops a running session instead of queueing a prompt for %j",
+      async (text) => {
+        const slackFetch = mockSlackFetch();
+        const env = makeSessionEnv();
+        stubStop(env);
+        await seedThread(env, { running: true });
+        const ctx = makeCtx();
+
+        await app.fetch(reply(text), env, ctx);
+        await flush(ctx);
+
+        expect(stopCalls(env).map((call) => [call.url.pathname, call.actor])).toEqual([
+          ["/sessions/session-1/stop", "slack:U123"],
+        ]);
+        expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([]);
+        expect(slackApiBodies(slackFetch, "chat.postMessage")).toEqual([
+          expect.objectContaining({
+            channel: CHANNEL,
+            thread_ts: THREAD,
+            text: "Stopped by <@U123>.",
+          }),
+        ]);
+        slackFetch.mockRestore();
+      }
+    );
+
+    it("refuses an unauthorized user ephemerally and sends no prompt", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      stubStop(env, 403);
+      await seedThread(env, { running: true });
+      const ctx = makeCtx();
+
+      await app.fetch(reply("<@B123> stop"), env, ctx);
+      await flush(ctx);
+
+      expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([]);
+      expect(slackApiBodies(slackFetch, "chat.postEphemeral")).toEqual([
+        expect.objectContaining({
+          user: "U123",
+          text: "You don't have permission to stop this session.",
+        }),
+      ]);
+      expect(slackApiBodies(slackFetch, "chat.postMessage")).toEqual([]);
+      slackFetch.mockRestore();
+    });
+
+    it("treats `stop` as an ordinary prompt when the session is not running", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      stubStop(env);
+      await seedThread(env, { running: false });
+      const ctx = makeCtx();
+
+      await app.fetch(reply("<@B123> stop"), env, ctx);
+      await flush(ctx);
+
+      expect(stopCalls(env)).toEqual([]);
+      expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toHaveLength(1);
+      slackFetch.mockRestore();
+    });
+
+    it("only matches the whole message", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      stubStop(env);
+      await seedThread(env, { running: true });
+      const ctx = makeCtx();
+
+      await app.fetch(reply("<@B123> stop touching the config"), env, ctx);
+      await flush(ctx);
+
+      expect(stopCalls(env)).toEqual([]);
+      expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toHaveLength(1);
+      slackFetch.mockRestore();
+    });
+  });
+
+  describe("running marker", () => {
+    it("offers Stop on a newly launched session's message and records the turn", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      const ctx = makeCtx();
+
+      await app.fetch(
+        slackEventRequest({
+          type: "app_mention",
+          text: "<@B123> fix the auth tests",
+          user: "U123",
+          channel: CHANNEL,
+          ts: THREAD,
+        }),
+        env,
+        ctx
+      );
+      await flush(ctx);
+
+      const updates = slackApiBodies(slackFetch, "chat.update");
+      expect(JSON.stringify(updates)).toContain(STOP_SESSION_ACTION_ID);
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toMatchObject({
+        sessionId: "session-1",
+        messageIds: ["msg-1"],
+        ack: { ts: ACK_TS },
+      });
+      slackFetch.mockRestore();
+    });
+
+    it("takes the Stop button off the message when the turn completes", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      await seedThread(env, { running: true });
+
+      await settleRunningTurn(env, completion("msg-1"));
+
+      const [update] = slackApiBodies(slackFetch, "chat.update");
+      expect(update).toMatchObject({ channel: CHANNEL, ts: ACK_TS });
+      expect(JSON.stringify(update.blocks)).not.toContain(STOP_SESSION_ACTION_ID);
+      expect(JSON.stringify(update.blocks)).toContain("view_session");
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toBeNull();
+      slackFetch.mockRestore();
+    });
+
+    it("keeps a queued follow-up stoppable when an earlier message completes", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      await seedThread(env, { running: true });
+      await markTurnRunning(env, CHANNEL, THREAD, { sessionId: "session-1", messageId: "msg-2" });
+
+      await settleRunningTurn(env, completion("msg-1"));
+
+      expect(slackApiBodies(slackFetch, "chat.update")).toEqual([]);
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toMatchObject({
+        messageIds: ["msg-2"],
+      });
+      slackFetch.mockRestore();
+    });
+
+    it("stops the processing message only and ignores its late completion", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      stubStop(env);
+      await seedThread(env, { running: true });
+      await markTurnRunning(env, CHANNEL, THREAD, { sessionId: "session-1", messageId: "msg-2" });
+      const ctx = makeCtx();
+
+      await app.fetch(clickStop("U123"), env, ctx);
+      await flush(ctx);
+
+      await expect(isStoppedMessage(env, "session-1", "msg-1")).resolves.toBe(true);
+      await expect(isStoppedMessage(env, "session-1", "msg-2")).resolves.toBe(false);
+      // The queued prompt still runs, so the session stays stoppable.
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toMatchObject({
+        messageIds: ["msg-2"],
+      });
+      // The stopped message's late failure must not delete the newer marker.
+      await settleRunningTurn(env, completion("msg-1"));
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toMatchObject({
+        messageIds: ["msg-2"],
+      });
+      slackFetch.mockRestore();
+    });
+  });
+});
