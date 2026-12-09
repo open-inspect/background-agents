@@ -14,6 +14,7 @@ declare global {
     // session-do-access.ts instead.
     interface Env extends WorkerBindings {
       TEST_MIGRATIONS: D1Migration[];
+      TEST_DB_SNAPSHOT: string;
     }
   }
 }
