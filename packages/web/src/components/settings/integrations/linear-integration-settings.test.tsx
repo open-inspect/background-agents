@@ -101,12 +101,21 @@ function withClassifier(
   return { ...settings, defaults: { classificationModel, ...settings.defaults } };
 }
 
+function getClassificationModelPicker() {
+  return screen.getByRole("button", { name: /^Classification model / });
+}
+
 async function chooseClassificationModel(
   user: ReturnType<typeof userEvent.setup>,
   name = "Claude Haiku 4.5"
 ) {
-  await user.click(screen.getByRole("combobox", { name: "Classification model" }));
-  await user.click(await within(await screen.findByRole("listbox")).findByRole("option", { name }));
+  await user.click(getClassificationModelPicker());
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await user.click(
+    await within(await screen.findByRole("listbox")).findByRole("option", {
+      name: new RegExp(`^${escaped}`),
+    })
+  );
 }
 
 function setupSWR(opts: {
@@ -917,10 +926,10 @@ describe("LinearIntegrationSettings harness", () => {
 
 describe("LinearIntegrationSettings classification model", () => {
   async function classifierOptionNames(user: ReturnType<typeof userEvent.setup>) {
-    await user.click(screen.getByRole("combobox", { name: "Classification model" }));
+    await user.click(getClassificationModelPicker());
     const names = within(screen.getByRole("listbox"))
       .getAllByRole("option")
-      .map((option) => option.textContent);
+      .map((option) => option.querySelector("span")?.textContent ?? option.textContent);
     await user.keyboard("{Escape}");
     return names;
   }
@@ -978,7 +987,7 @@ describe("LinearIntegrationSettings classification model", () => {
     setupSWR({ settings: { defaults: {} } });
     render(<LinearIntegrationSettings />);
 
-    expect(screen.getByRole("combobox", { name: "Classification model" })).toHaveTextContent(
+    expect(getClassificationModelPicker()).toHaveTextContent(
       "Claude Haiku 4.5 (Anthropic API key needed)"
     );
     expect(screen.getByText(/needs an API key for Anthropic, and none is connected/)).toBeVisible();
@@ -1054,9 +1063,7 @@ describe("LinearIntegrationSettings classification model", () => {
       body: JSON.stringify(resetBody),
     });
     view.rerender(<LinearIntegrationSettings />);
-    expect(screen.getByRole("combobox", { name: "Classification model" })).toHaveTextContent(
-      "Claude Haiku 4.5"
-    );
+    expect(getClassificationModelPicker()).toHaveTextContent("Claude Haiku 4.5");
     expect(screen.getByRole("combobox", { name: "Unbound Linear teams" })).toHaveTextContent(
       "Create workspace-level sessions"
     );

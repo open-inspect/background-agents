@@ -61,6 +61,8 @@ interface ComboboxProps<T = string> {
   disabled?: boolean;
   triggerClassName?: string;
   maxDisplayed?: number;
+  describedBy?: string;
+  invalid?: boolean;
 }
 
 export function Combobox<T = string>({
@@ -79,6 +81,8 @@ export function Combobox<T = string>({
   disabled = false,
   triggerClassName = "",
   maxDisplayed,
+  describedBy,
+  invalid = false,
 }: ComboboxProps<T>) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -279,6 +283,8 @@ export function Combobox<T = string>({
         aria-expanded={open}
         aria-controls={listboxId}
         aria-labelledby={labelId ? `${labelId} ${valueId}` : undefined}
+        aria-describedby={describedBy}
+        aria-invalid={invalid || undefined}
       >
         {/* `contents` keeps this wrapper out of the trigger's layout while giving the
             rendered value an id that aria-labelledby can point at. */}
