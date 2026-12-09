@@ -6,7 +6,7 @@ import { ProviderDefaultStore } from "../../src/db/provider-account-defaults";
 import { SessionIndexStore } from "../../src/db/session-index";
 import { cleanD1Tables } from "./cleanup";
 import { connectProviderApiKey } from "./connected-providers";
-import { enrollSlackActor, serviceFetch } from "./helpers";
+import { enrollSlackActor, serviceFetch, withClassificationModel } from "./helpers";
 
 const BASE = "https://test.local";
 const SLACK_ACTOR = "slack:U0PROVIDERS";
@@ -15,7 +15,7 @@ const SUBSCRIPTION_ID = "5".repeat(32);
 async function putSlackSettings(defaults: Record<string, unknown>): Promise<Response> {
   return serviceFetch(`${BASE}/integration-settings/slack`, {
     method: "PUT",
-    body: JSON.stringify({ settings: { defaults } }),
+    body: JSON.stringify({ settings: withClassificationModel({ defaults }) }),
   });
 }
 
@@ -71,11 +71,10 @@ describe("provider connection enforcement and integration provider selections", 
     const created = await createSlackSession({ harness: "claude", model: TEST_MODELS.default });
     expect(created.status).toBe(201);
     const { sessionId } = (await created.json()) as { sessionId: string };
-    const auth = await new SessionIndexStore(env.DB).getCompleteProviderAuth(sessionId);
-    expect(auth.find((entry) => entry.provider === "anthropic")).toMatchObject({
-      authMode: "api_key",
-      selectionSource: "explicit",
-    });
+    const auth = await new SessionIndexStore(env.DB).getProviderAuth(sessionId);
+    // The API-key pin names no key, so it writes no row: a missing row is the default API key,
+    // never the subscription default.
+    expect(auth.find((entry) => entry.provider === "anthropic")).toBeUndefined();
 
     // Without the pin the subscription default applies.
     expect((await putSlackSettings({ harness: "claude", model: TEST_MODELS.default })).status).toBe(
@@ -84,7 +83,7 @@ describe("provider connection enforcement and integration provider selections", 
     const unpinned = await createSlackSession({ harness: "claude", model: TEST_MODELS.default });
     const unpinnedId = ((await unpinned.json()) as { sessionId: string }).sessionId;
     expect(
-      (await new SessionIndexStore(env.DB).getCompleteProviderAuth(unpinnedId)).find(
+      (await new SessionIndexStore(env.DB).getProviderAuth(unpinnedId)).find(
         (entry) => entry.provider === "anthropic"
       )
     ).toMatchObject({ authMode: "provider_account", providerAccountId: SUBSCRIPTION_ID });

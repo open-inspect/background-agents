@@ -69,11 +69,6 @@ const TEST_NAMED_SESSION_DEFAULTS = {
   repoId: 12345,
   userId: "user-1",
 } as const;
-export const TEST_SESSION_PROVIDER_AUTH: SessionModelProviderAuthInput[] = [
-  { provider: "openai", authMode: "legacy_scoped_oauth", selectionSource: "legacy_fallback" },
-  { provider: "xai", authMode: "legacy_scoped_oauth", selectionSource: "legacy_fallback" },
-  { provider: "anthropic", authMode: "api_key", selectionSource: "api_key_fallback" },
-];
 
 /** Seed a canonical Better Auth session; `as` signs in a distinct user with its own role. */
 async function testBrowserSessionCookie(
@@ -234,7 +229,7 @@ export async function initSession(overrides?: {
   };
   const id = env.SESSION.idFromName(defaults.sessionName);
   const stub = env.SESSION.get(id);
-  const { providerAuth = TEST_SESSION_PROVIDER_AUTH, ...doDefaults } = defaults;
+  const { providerAuth = [], ...doDefaults } = defaults;
   const now = Date.now();
   await new SessionIndexStore(env.DB).create({
     id: defaults.sessionName,
@@ -402,11 +397,7 @@ export async function initNamedSession(
     ...TEST_NAMED_SESSION_DEFAULTS,
     ...overrides,
   };
-  const {
-    providerAuth = TEST_SESSION_PROVIDER_AUTH,
-    githubReview = false,
-    ...doDefaults
-  } = defaults;
+  const { providerAuth = [], githubReview = false, ...doDefaults } = defaults;
   const now = Date.now();
   await new SessionIndexStore(env.DB).create({
     id: sessionName,
@@ -687,4 +678,17 @@ export async function seedSandboxAuthHash(
       opts.status ?? "ready"
     );
   });
+}
+
+/**
+ * Global Slack and Linear settings saves require a classification model. Tests about other
+ * settings add the noop one (noop is connected by API key in every integration test) with this.
+ */
+export function withClassificationModel<T extends { defaults?: object }>(
+  settings: T
+): T & { defaults: { classificationModel: string } } {
+  return {
+    ...settings,
+    defaults: { classificationModel: TEST_MODELS.default, ...settings.defaults },
+  };
 }

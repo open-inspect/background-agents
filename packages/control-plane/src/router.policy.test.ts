@@ -41,6 +41,19 @@ describe("route policy table", () => {
     expect(routeFor("GET", "/github/reviews/supersede")).toBeUndefined();
   });
 
+  it("restricts each classify route to its own bot", () => {
+    for (const integration of ["slack", "linear"]) {
+      expect(routeFor("POST", `/integrations/${integration}/classify`)).toMatchObject({
+        authentication: { kind: "service" },
+        authorization: { kind: "service", services: [`${integration}-bot`], actor: "optional" },
+        supportedScmProviders: "all",
+        cacheControl: "private, no-store",
+      });
+      expect(routeFor("GET", `/integrations/${integration}/classify`)).toBeUndefined();
+    }
+    expect(routeFor("POST", "/integrations/github/classify")).toBeUndefined();
+  });
+
   it("does not expose a member-facing team activity route", () => {
     expect(routeFor("GET", "/teams/team-1/activity")).toBeUndefined();
     expect(routeFor("GET", "/audit-events")?.authorization).toMatchObject({
@@ -66,30 +79,26 @@ describe("route policy table", () => {
     });
   });
 
-  it("serves the hosted MCP server as a route that grants nothing itself", () => {
-    // Each tool call is admitted by the route it reaches; /mcp authenticates in its handler only
-    // to refuse a dead token early, and must never accept a principal for a route of its own.
+  it("serves the hosted MCP server only to the web app, granting nothing itself", () => {
+    // Each tool call is admitted by the route it reaches using the forwarded PAT; /internal/mcp
+    // authenticates the web-service boundary at admission and must never accept a PAT for a route
+    // of its own.
     for (const method of ["POST", "GET", "DELETE"] as const) {
-      expect(routeFor(method, "/mcp")).toMatchObject({
-        authentication: { kind: "handler-authenticated" },
+      expect(routeFor(method, "/internal/mcp")).toMatchObject({
+        authentication: { kind: "web-service" },
         authorization: { kind: "none" },
         supportedScmProviders: "all",
         cacheControl: "no-store",
       });
-      expect(routeFor(method, "/mcp")).not.toHaveProperty("personalAccessTokens");
+      expect(routeFor(method, "/internal/mcp")).not.toHaveProperty("personalAccessTokens");
     }
   });
 
   it("serves OAuth sign-in for MCP clients without accepting a token anywhere in it", () => {
-    // The resource metadata is public: clients read it before they hold any credential.
-    expect(routeFor("GET", "/.well-known/oauth-protected-resource/mcp")).toMatchObject({
-      authentication: { kind: "public" },
-      authorization: { kind: "none" },
-      supportedScmProviders: "all",
-    });
-    // The web app publishes the issuer metadata and forwards the token endpoint; nothing else
-    // may call them.
+    // The web app publishes the resource metadata, issuer metadata, and forwards the token
+    // endpoint; nothing else may call them.
     for (const [method, path] of [
+      ["GET", "/internal/oauth/protected-resource-metadata"],
       ["GET", "/internal/oauth/authorization-server-metadata"],
       ["POST", "/internal/oauth/token"],
     ] as const) {
@@ -109,7 +118,7 @@ describe("route policy table", () => {
     }
     // No token takes part in issuing another.
     for (const [method, path] of [
-      ["GET", "/.well-known/oauth-protected-resource/mcp"],
+      ["GET", "/internal/oauth/protected-resource-metadata"],
       ["GET", "/internal/oauth/authorization-server-metadata"],
       ["POST", "/internal/oauth/token"],
       ["POST", "/oauth/authorize/check"],
@@ -135,7 +144,20 @@ describe("route policy table", () => {
     });
   });
 
-  it("gates member merges on the merge grant, with member reads for previews", () => {
+  it("gates member reads and merges on their respective permissions", () => {
+    for (const path of ["/members", "/members/user-1"]) {
+      const route = routeFor("GET", path);
+      expect(route, `GET ${path}`).toMatchObject({
+        authentication: { kind: "user" },
+        authorization: {
+          kind: "active-user",
+          allOf: [{ kind: "permission", permission: "workspace.members.read" }],
+          auditAllowed: false,
+        },
+        cacheControl: "private, no-store",
+      });
+      expect(route?.personalAccessTokens, `GET ${path}`).toBeUndefined();
+    }
     expect(routeFor("POST", "/members/merge/preview")?.authorization).toMatchObject({
       kind: "active-user",
       allOf: [{ permission: "workspace.members.merge" }, { permission: "workspace.members.read" }],
@@ -242,23 +264,15 @@ describe("route policy table", () => {
   it("declares every path in the literal-or-parameter grammar", () => {
     // Hono gives `*`, `?`, `{...}` and `.` routing meaning, and raw parameters
     // are read back from the pathname by position, so a path outside this
-    // grammar could be selected by Hono and yield the wrong parameters. A
-    // leading literal `.well-known` is the one exception, and only the hosted
-    // MCP server's resource metadata uses it.
+    // grammar could be selected by Hono and yield the wrong parameters.
     for (const route of routes) {
-      expect(route.path, `${route.method} ${route.path}`).toMatch(
-        /^(\/\.well-known)?(\/([A-Za-z0-9_-]+|:\w+))+$/
-      );
+      expect(route.path, `${route.method} ${route.path}`).toMatch(/^(\/([A-Za-z0-9_-]+|:\w+))+$/);
     }
-    expect(
-      routes.filter((route) => route.path.startsWith("/.well-known/")).map((route) => route.path)
-    ).toEqual(["/.well-known/oauth-protected-resource/mcp"]);
   });
 
   it.each([
     ["GET", "/sessions/inbox", "/sessions/:id"],
     ["GET", "/sessions/export", "/sessions/:id"],
-    ["GET", "/model-provider-accounts/legacy-credentials", "/model-provider-accounts/:id"],
   ])("orders the static overlap %s %s before %s", (method, staticPath, dynamicPath) => {
     const staticIndex = routes.findIndex(
       (route) => route.method === method && route.path === staticPath
@@ -631,7 +645,6 @@ describe("route policy table", () => {
       "user",
     ],
     ["DELETE", `/model-provider-accounts/anthropic/authorization-codes/${"0".repeat(64)}`, "user"],
-    ["GET", "/model-provider-accounts/legacy-credentials", "user"],
     ["GET", "/model-provider-account-defaults", "user"],
     ["PUT", "/model-provider-account-defaults/openai", "user"],
     ["PUT", "/model-provider-account-defaults/anthropic/api-key", "user"],
@@ -671,8 +684,6 @@ describe("route policy table", () => {
     ["GET", "/sessions/session-1/commit-signing"],
     ["POST", "/sessions/session-1/commit-signing"],
     ["POST", "/sessions/parent-1/children/child-1/prompt"],
-    ["POST", "/sessions/session-1/openai-token-refresh"],
-    ["POST", "/sessions/session-1/xai-token-refresh"],
     ["GET", "/sessions/session-1/sandbox-skills"],
     ["POST", "/sessions/session-1/provider-auth/openai/access-token"],
     ["POST", "/sessions/session-1/provider-auth/anthropic/runtime-credential"],
@@ -752,7 +763,6 @@ describe("route policy table", () => {
     ["GET", "/sessions/session-1/tunnel-urls"],
     ["GET", "/sessions/session-1/commit-signing"],
     ["GET", "/sessions/session-1/participant-profiles"],
-    ["POST", "/sessions/session-1/openai-token-refresh"],
     ["GET", "/sessions/session-1/skills"],
     ["GET", "/sessions/session-1/diff"],
     ["POST", "/sessions/parent-1/children/child-1/prompt"],

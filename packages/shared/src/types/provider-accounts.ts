@@ -1,7 +1,10 @@
 import { z } from "zod";
 import {
   MODEL_PROVIDERS,
+  credentialFieldsSchema,
+  getModelProvider,
   modelProviderIdSchema,
+  type CredentialField,
   type SubscriptionCatalogProviderId,
 } from "../model-providers";
 
@@ -22,6 +25,14 @@ export const SUBSCRIPTION_PROVIDER_DISPLAY_METADATA = {
   openai: { displayName: "OpenAI", subscriptionName: "ChatGPT" },
   xai: { displayName: "xAI", subscriptionName: "SuperGrok" },
   anthropic: { displayName: "Anthropic", subscriptionName: "Claude" },
+  "google-vertex": {
+    displayName: "Google Vertex AI",
+    subscriptionName: "Google Vertex AI keyless access",
+  },
+  "amazon-bedrock": {
+    displayName: "Amazon Bedrock",
+    subscriptionName: "AWS default credentials",
+  },
 } as const satisfies Readonly<
   Record<SubscriptionProviderId, { displayName: string; subscriptionName: string }>
 >;
@@ -32,13 +43,18 @@ export const subscriptionProviderIdSchema = z.enum(SUBSCRIPTION_PROVIDER_IDS);
  * How a provider account is connected from Settings. Device authorization
  * polls the provider for a user-code approval; authorization code sends the
  * user to the provider's consent page and takes the code it shows back
- * (Anthropic's hosted callback displays the code for the user to paste).
+ * (Anthropic's hosted callback displays the code for the user to paste);
+ * configure is keyless: the user fills in the provider's non-secret fields and
+ * the account is saved directly, with no OAuth (`POST /model-provider-accounts`).
  */
-export type ModelProviderAccountConnectionMethod = "device_authorization" | "authorization_code";
+export type ModelProviderAccountConnectionMethod =
+  "device_authorization" | "authorization_code" | "configure";
 export const MODEL_PROVIDER_ACCOUNT_CONNECTION_METHOD = {
   openai: "device_authorization",
   xai: "device_authorization",
   anthropic: "authorization_code",
+  "google-vertex": "configure",
+  "amazon-bedrock": "configure",
 } as const satisfies Readonly<Record<SubscriptionProviderId, ModelProviderAccountConnectionMethod>>;
 
 export function modelProviderAccountConnectionMethod(
@@ -49,10 +65,25 @@ export function modelProviderAccountConnectionMethod(
 
 /**
  * Providers whose stored credential never refreshes: the token is what the
- * runtime receives (a Claude setup token). Verification against the provider
- * is not offered for them.
+ * runtime receives (a Claude setup token), or there is no token at all (the
+ * keyless Vertex configuration). Verification against the provider is not
+ * offered for them.
  */
-export const STATIC_CREDENTIAL_PROVIDER_IDS: readonly SubscriptionProviderId[] = ["anthropic"];
+export const STATIC_CREDENTIAL_PROVIDER_IDS: readonly SubscriptionProviderId[] = [
+  "anthropic",
+  "google-vertex",
+  "amazon-bedrock",
+];
+
+/** The non-secret fields a keyless subscription provider stores, from the catalog. */
+export function keylessSubscriptionFields(provider: SubscriptionProviderId): CredentialField[] {
+  return getModelProvider(provider)?.subscription?.fields ?? [];
+}
+
+/** Whether a subscription provider is keyless (configured with fields, no OAuth). */
+export function isKeylessSubscriptionProvider(provider: SubscriptionProviderId): boolean {
+  return MODEL_PROVIDER_ACCOUNT_CONNECTION_METHOD[provider] === "configure";
+}
 
 /** Provider account IDs use the installation's canonical 16-byte hex ID format. */
 export const MODEL_PROVIDER_ACCOUNT_ID_PATTERN = /^[0-9a-f]{32}$/;
@@ -80,13 +111,14 @@ export const providerAuthSelectionSchema = z.discriminatedUnion("mode", [
 export type ProviderAuthSelection = z.infer<typeof providerAuthSelectionSchema>;
 export const providerAuthModeSchema = z.enum(["provider_account", "api_key"]);
 export type ProviderAuthMode = z.infer<typeof providerAuthModeSchema>;
-export type SessionProviderAuthMode = ProviderAuthMode | "legacy_scoped_oauth";
 
 /** Closed, bounded map: one optional selection for each supported subscription provider. */
 export const modelProviderSelectionsSchema = z.strictObject({
   openai: providerAuthSelectionSchema.optional(),
   xai: providerAuthSelectionSchema.optional(),
   anthropic: providerAuthSelectionSchema.optional(),
+  "google-vertex": providerAuthSelectionSchema.optional(),
+  "amazon-bedrock": providerAuthSelectionSchema.optional(),
 });
 export type ModelProviderSelections = z.infer<typeof modelProviderSelectionsSchema>;
 
@@ -96,6 +128,57 @@ export const modelProviderAccountStatusSchema = z.enum([
   "reconnect_required",
 ]);
 export type ModelProviderAccountStatus = z.infer<typeof modelProviderAccountStatusSchema>;
+
+/** Upper bound for each metadata string; longer provider values are truncated at capture. */
+export const PROVIDER_ACCOUNT_METADATA_MAX_LENGTH = 200;
+
+const providerAccountMetadataStringSchema = z
+  .string()
+  .min(1)
+  .max(PROVIDER_ACCOUNT_METADATA_MAX_LENGTH);
+
+/**
+ * Non-secret facts about the provider account behind a connection (who it is, not how to
+ * authenticate), shown on the settings page. Never holds tokens or credentials.
+ */
+export const providerAccountMetadataSchema = z.strictObject({
+  email: providerAccountMetadataStringSchema.optional(),
+  organizationName: providerAccountMetadataStringSchema.optional(),
+  plan: providerAccountMetadataStringSchema.optional(),
+  displayName: providerAccountMetadataStringSchema.optional(),
+});
+export type ProviderAccountMetadata = z.infer<typeof providerAccountMetadataSchema>;
+
+/** Trim and cap one provider-supplied metadata value; anything unusable becomes undefined. */
+export function sanitizeProviderAccountMetadataValue(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  // eslint-disable-next-line no-control-regex
+  const trimmed = value.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+  return trimmed ? trimmed.slice(0, PROVIDER_ACCOUNT_METADATA_MAX_LENGTH) : undefined;
+}
+
+/** Build metadata from untrusted values, dropping empty ones; undefined when nothing remains. */
+export function buildProviderAccountMetadata(
+  values: Partial<Record<keyof ProviderAccountMetadata, unknown>>
+): ProviderAccountMetadata | undefined {
+  const metadata: ProviderAccountMetadata = {};
+  for (const key of ["email", "organizationName", "plan", "displayName"] as const) {
+    const value = sanitizeProviderAccountMetadataValue(values[key]);
+    if (value) metadata[key] = value;
+  }
+  return Object.keys(metadata).length > 0 ? metadata : undefined;
+}
+
+/** Parse a stored metadata JSON column; malformed or absent values yield undefined. */
+export function parseProviderAccountMetadata(raw: string | null | undefined) {
+  if (!raw) return undefined;
+  try {
+    const parsed = providerAccountMetadataSchema.safeParse(JSON.parse(raw));
+    return parsed.success && Object.keys(parsed.data).length > 0 ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export const modelProviderAccountSchema = z.strictObject({
   id: modelProviderAccountIdSchema,
@@ -110,11 +193,20 @@ export const modelProviderAccountSchema = z.strictObject({
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
   archivedAt: z.number().int().nonnegative().nullable(),
+  /** Name of the user who connected the account; absent when unknown or not resolved. */
+  createdByName: z.string().min(1).nullable().optional(),
+  /** Non-secret facts captured from the provider at connect time. */
+  metadata: providerAccountMetadataSchema.optional(),
+  /**
+   * The non-secret configuration of a keyless account (project, location, labels), for editing.
+   * Absent for OAuth accounts.
+   */
+  config: z.record(z.string(), z.union([z.string(), z.record(z.string(), z.string())])).optional(),
 });
 export type ModelProviderAccount = z.infer<typeof modelProviderAccountSchema>;
 
 export type ModelProviderAccountReconnectMethod =
-  "device_authorization" | "authorization_code" | "refresh_token";
+  "device_authorization" | "authorization_code" | "refresh_token" | "configure";
 
 /**
  * Canonical reconnect capability for provider accounts.
@@ -208,11 +300,6 @@ export const sessionModelProviderAuthSchema = z.discriminatedUnion("authMode", [
     apiKeyAccountId: modelProviderAccountIdSchema.optional(),
     ...sessionModelProviderAuthRoutingSchema,
   }),
-  z.strictObject({
-    provider: subscriptionProviderIdSchema,
-    authMode: z.literal("legacy_scoped_oauth"),
-    ...sessionModelProviderAuthRoutingSchema,
-  }),
 ]);
 export type SessionModelProviderAuth = z.infer<typeof sessionModelProviderAuthSchema>;
 
@@ -221,25 +308,6 @@ export const sessionModelProviderAuthResponseSchema = z.strictObject({
 });
 export type SessionModelProviderAuthResponse = z.infer<
   typeof sessionModelProviderAuthResponseSchema
->;
-
-export const legacyProviderKeyLocationSchema = z.discriminatedUnion("scope", [
-  z.strictObject({ scope: z.literal("global"), key: z.string() }),
-  z.strictObject({
-    scope: z.literal("repository"),
-    scopeId: z.string(),
-    repository: z.string(),
-    key: z.string(),
-  }),
-  z.strictObject({ scope: z.literal("environment"), scopeId: z.string(), key: z.string() }),
-]);
-export type LegacyProviderKeyLocation = z.infer<typeof legacyProviderKeyLocationSchema>;
-
-export const legacyProviderCredentialsResponseSchema = z.strictObject({
-  legacyKeys: z.array(legacyProviderKeyLocationSchema),
-});
-export type LegacyProviderCredentialsResponse = z.infer<
-  typeof legacyProviderCredentialsResponseSchema
 >;
 
 export const modelProviderAccountDisplayNameSchema = z.string().trim().min(1).max(100);
@@ -263,10 +331,26 @@ export const connectAnthropicModelProviderAccountRequestSchema = z.strictObject(
   displayName: modelProviderAccountDisplayNameSchema,
   setupToken: credentialStringSchema,
 });
+/**
+ * Keyless connect: the provider's non-secret fields (the same fields the API-key dialog renders),
+ * saved directly with no OAuth.
+ */
+export const connectGoogleVertexModelProviderAccountRequestSchema = z.strictObject({
+  provider: z.literal("google-vertex"),
+  displayName: modelProviderAccountDisplayNameSchema,
+  fields: credentialFieldsSchema(keylessSubscriptionFields("google-vertex"), "replace"),
+});
+export const connectAmazonBedrockModelProviderAccountRequestSchema = z.strictObject({
+  provider: z.literal("amazon-bedrock"),
+  displayName: modelProviderAccountDisplayNameSchema,
+  fields: credentialFieldsSchema(keylessSubscriptionFields("amazon-bedrock"), "replace"),
+});
 export const connectModelProviderAccountRequestSchema = z.discriminatedUnion("provider", [
   connectOpenAIModelProviderAccountRequestSchema,
   connectXaiModelProviderAccountRequestSchema,
   connectAnthropicModelProviderAccountRequestSchema,
+  connectGoogleVertexModelProviderAccountRequestSchema,
+  connectAmazonBedrockModelProviderAccountRequestSchema,
 ]);
 export type ConnectModelProviderAccountRequest = z.infer<
   typeof connectModelProviderAccountRequestSchema
@@ -285,10 +369,21 @@ export const reconnectAnthropicModelProviderAccountRequestSchema = z.strictObjec
   provider: z.literal("anthropic"),
   setupToken: credentialStringSchema,
 });
+/** Editing a keyless account replaces its configuration. */
+export const reconnectGoogleVertexModelProviderAccountRequestSchema = z.strictObject({
+  provider: z.literal("google-vertex"),
+  fields: credentialFieldsSchema(keylessSubscriptionFields("google-vertex"), "replace"),
+});
+export const reconnectAmazonBedrockModelProviderAccountRequestSchema = z.strictObject({
+  provider: z.literal("amazon-bedrock"),
+  fields: credentialFieldsSchema(keylessSubscriptionFields("amazon-bedrock"), "replace"),
+});
 export const reconnectModelProviderAccountRequestSchema = z.discriminatedUnion("provider", [
   reconnectOpenAIModelProviderAccountRequestSchema,
   reconnectXaiModelProviderAccountRequestSchema,
   reconnectAnthropicModelProviderAccountRequestSchema,
+  reconnectGoogleVertexModelProviderAccountRequestSchema,
+  reconnectAmazonBedrockModelProviderAccountRequestSchema,
 ]);
 export type ReconnectModelProviderAccountRequest = z.infer<
   typeof reconnectModelProviderAccountRequestSchema

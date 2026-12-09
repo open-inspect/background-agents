@@ -2,14 +2,67 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
-## December 5, 2026
-
-**Chrome DevTools CLI in sandboxes.** Agents can profile pages and run Lighthouse.
+## December 9, 2026
 
 **GitHub mentions on PRs from workspace-owned sessions.** When the workspace requires a team for new
 sessions, mentions on a PR opened by a workspace-owned session (such as a workspace automation) now
 route to the sender's team instead of failing. If no team can be chosen, the bot replies on the PR
 instead of reacting with no session.
+
+## December 7, 2026
+
+**Clearer provider connections.** Connections show which account they are and who connected them,
+and the legacy scoped OAuth refresh is removed.
+
+**Upgrade note (provider cleanup).** `OPENAI_OAUTH_*` and `XAI_OAUTH_*` secrets are no longer read;
+after upgrading, run the secret migration in Settings > Migrations and reconnect accounts that used
+scoped secrets.
+
+**Amazon Bedrock model provider.** Run Amazon Ergo and Nova models on OpenCode with a Bedrock API
+key or the sandbox's AWS default credentials.
+
+**Upgrade note (Amazon Bedrock).** `AWS_BEARER_TOKEN_BEDROCK` and `AWS_BEDROCK_REGION` are now
+reserved, and scoped secrets with these names stop applying.
+
+**Sync model catalog (3 removals, 6 additions).** Adds new OpenCode models and new Google Vertex AI
+models; retired models map to their replacements.
+
+**Start a GitHub review from a comment.** Comment `/oi-review` on a pull request to ask the bot for
+a fresh review. See [GitHub integration](docs/integrations/GITHUB.md#supported-workflows).
+
+## December 5, 2026
+
+**Google Vertex AI model provider.** Run Claude and Gemini models on OpenCode from your own Google
+Cloud project, with a service account or keyless Application Default Credentials.
+
+**Upgrade note (Google Vertex AI).** `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION`,
+`GOOGLE_VERTEX_CREDENTIALS_JSON`, and `GOOGLE_VERTEX_LABELS_JSON` are now reserved, and scoped
+secrets with these names stop applying. Connect Vertex under **Settings > Model Providers** instead.
+
+**Chrome DevTools CLI in sandboxes.** Agents can profile pages and run Lighthouse.
+
+**Slack and Linear classification through Model Providers.** The model that picks a repository for a
+Slack message or Linear issue is now the **Classification model** in **Settings > Integrations >
+Slack** and **Linear**, and it runs in the control plane on an API key connected under **Settings >
+Model Providers**. Anthropic and OpenAI models are supported; a subscription does not count. See
+[Slack](packages/docs/content/docs/integrations/slack.mdx#classification-model) and
+[Model providers](packages/docs/content/docs/models/provider-accounts.mdx).
+
+**Upgrade note (classification).**
+
+1. Connect an API key for the classification model's provider under **Settings > Model Providers**.
+2. Pick a **Classification model** in **Settings > Integrations > Slack** and in **Linear**. Saving
+   either integration's settings now requires one. Until it is picked, the bots ask the user for the
+   repository and post a notice for an administrator.
+3. The deploy-time classifier settings are removed: `ANTHROPIC_API_KEY`,
+   `CLASSIFICATION_ANTHROPIC_API_KEY`, `CLASSIFICATION_OPENAI_API_KEY`,
+   `CLASSIFICATION_BEDROCK_API_KEY`, `CLASSIFICATION_MODEL`, and `CLASSIFICATION_REASONING_EFFORT`.
+   The Cloudflare deploy deletes the `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and `BEDROCK_API_KEY`
+   secrets from the Slack and Linear bot Workers. Delete the old values from `deploy.env` and from
+   your GitHub secrets and variables.
+4. Classification through Amazon Bedrock is unavailable until Bedrock support lands. Deployments
+   that set `CLASSIFICATION_MODEL=bedrock/...` should pick an Anthropic or OpenAI model, or the bots
+   ask for the repository each time.
 
 ## December 4, 2026
 
@@ -498,8 +551,9 @@ them when a draft is marked ready without a new push. See
 
 **Classify on Amazon Bedrock.** The Slack and Linear target classifiers can call Claude through
 Amazon Bedrock. Set `classification_model` to `bedrock/<aws-region>/<inference-profile-id>` and
-`classification_bedrock_api_key`; no Anthropic key is needed. Coding sessions are unchanged. See
-[Classify on Amazon Bedrock](docs/GETTING_STARTED.md#classify-on-amazon-bedrock-optional).
+`classification_bedrock_api_key`; no Anthropic key is needed. Coding sessions are unchanged.
+(Removed in the December 5, 2026 release; see
+[Slack and Linear Classification](docs/GETTING_STARTED.md#slack-and-linear-classification).)
 
 **Slack model and target safeguards.** A new Slack request whose model has been disabled is refused
 with recovery steps in the thread instead of running on a different model, and App Home marks a

@@ -27,12 +27,15 @@ import {
   VALID_MODELS,
   type ValidModel,
 } from "./models";
-import { getModelProvider, type ModelProviderId, type ProviderConnection } from "./model-providers";
-import type {
-  ModelProviderSelections,
-  ProviderAuthMode,
-  SessionProviderAuthMode,
-} from "./types/provider-accounts";
+import {
+  DEFAULT_API_KEY_CREDENTIAL_NAME,
+  apiKeyCredentialName,
+  getModelProvider,
+  withIndefiniteArticle,
+  type ModelProviderId,
+  type ProviderConnection,
+} from "./model-providers";
+import type { ModelProviderSelections, ProviderAuthMode } from "./types/provider-accounts";
 
 export const HARNESS_IDS = ["opencode", "claude", "codex"] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
@@ -63,6 +66,10 @@ export const HARNESS_CATALOG = {
       anthropic: ["api_key"],
       openai: ["api_key", "provider_account"],
       xai: ["api_key", "provider_account"],
+      // provider_account is the keyless (Application Default Credentials) configuration.
+      "google-vertex": ["api_key", "provider_account"],
+      // provider_account is the keyless (AWS default credential chain) configuration.
+      "amazon-bedrock": ["api_key", "provider_account"],
     },
     resume: "session_id",
     personalMcp: true,
@@ -281,16 +288,13 @@ export function resolveSelectableModel(options: {
 
 /**
  * Whether the harness can run a provider under an auth mode.
- * `legacy_scoped_oauth` passes through only on legacy harnesses. Codex supports
- * connected Settings accounts and explicit API-key routing, never legacy OAuth.
+ * Codex supports connected Settings accounts and explicit API-key routing.
  */
 export function harnessSupportsProviderAuth(
   harness: HarnessId,
   provider: string,
-  mode: SessionProviderAuthMode
+  mode: ProviderAuthMode
 ): boolean {
-  if (mode === "legacy_scoped_oauth")
-    return getHarnessCapabilities(harness).selectionPolicy === "legacy_fallback";
   const modes = getHarnessCapabilities(harness).providerAuth[provider];
   // No row means the harness does not run the provider at all, so it cannot
   // select any auth mode for it either. The model check reports that to the
@@ -313,7 +317,7 @@ export function filterModelsForHarness<T extends string>(
  */
 export function selectedProviderAuthModes(
   selections: ModelProviderSelections
-): Partial<Record<string, SessionProviderAuthMode>> {
+): Partial<Record<string, ProviderAuthMode>> {
   return Object.fromEntries(
     Object.entries(selections).flatMap(([provider, selection]) =>
       selection ? [[provider, selection.mode]] : []
@@ -370,8 +374,13 @@ export function checkModelProviderConnected(
   if (!provider || isProviderConnectedForHarness(harness, provider, connections)) return null;
   const name = getModelProvider(provider)?.displayName ?? provider;
   const subscriptionOnly = connections.some((entry) => entry.id === provider && entry.subscription);
+  const credential = apiKeyCredentialName(provider);
+  const connectedBy =
+    credential === DEFAULT_API_KEY_CREDENTIAL_NAME
+      ? "by API key"
+      : `with ${withIndefiniteArticle(credential)}`;
   const needs = subscriptionOnly
-    ? `needs ${name} connected by API key: the ${getHarnessLabel(harness)} harness cannot use the connected ${name} subscription`
+    ? `needs ${name} connected ${connectedBy}: the ${getHarnessLabel(harness)} harness cannot use the connected ${name} subscription`
     : `needs ${name}, which is not connected`;
   return {
     code: "provider_not_connected",
@@ -391,7 +400,7 @@ export function checkModelProviderConnected(
 export function checkHarnessCompatibility(
   harness: HarnessId,
   model: string,
-  providerAuthModes?: Readonly<Partial<Record<string, SessionProviderAuthMode>>>,
+  providerAuthModes?: Readonly<Partial<Record<string, ProviderAuthMode>>>,
   reasoningEffort?: string | null,
   /** When given, the model's provider must be connected. Omitted: not checked. */
   providerConnections?: readonly ProviderConnection[]

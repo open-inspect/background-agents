@@ -29,10 +29,10 @@ const pollAuthorization = vi.fn();
 const cancelAuthorization = vi.fn();
 const reconnectAccount = vi.fn();
 const connectAccount = vi.fn();
+const archiveAccount = vi.fn();
 const startAuthorizationCode = vi.fn();
 const completeAuthorizationCode = vi.fn();
 const cancelAuthorizationCode = vi.fn();
-let legacyCredentialsResult: Record<string, unknown>;
 const providers = [
   { provider: "openai" as const, displayName: "OpenAI", subscriptionName: "ChatGPT" },
   { provider: "xai" as const, displayName: "xAI", subscriptionName: "SuperGrok" },
@@ -115,9 +115,8 @@ vi.mock("@/hooks/use-provider-accounts", () => ({
     error: undefined,
     refresh,
   }),
-  useLegacyProviderCredentials: () => legacyCredentialsResult,
   runProviderAccountAction: (...args: unknown[]) => runAction(...args),
-  archiveProviderAccount: vi.fn(),
+  archiveProviderAccount: (...args: unknown[]) => archiveAccount(...args),
   connectProviderAccount: (...args: unknown[]) => connectAccount(...args),
   reconnectProviderAccount: (...args: unknown[]) => reconnectAccount(...args),
   renameProviderAccount: (...args: unknown[]) => renameAccount(...args),
@@ -202,10 +201,6 @@ describe("ProviderAccountsSettings", () => {
       configurable: true,
       value: { writeText: vi.fn().mockResolvedValue(undefined) },
     });
-    legacyCredentialsResult = {
-      loading: false,
-      legacyKeys: [],
-    };
   });
 
   describe("migration hint", () => {
@@ -666,6 +661,56 @@ describe("ProviderAccountsSettings", () => {
     expect(screen.getByText(/verified/)).toBeInTheDocument();
   });
 
+  it("shows provider metadata and who connected the account", () => {
+    accountsResult = [
+      {
+        ...account,
+        createdAt: Date.UTC(2026, 11, 7, 12),
+        createdByName: "Ada Lovelace",
+        metadata: { email: "ada@example.com", organizationName: "Analytical", plan: "plus" },
+      },
+    ];
+    render(<ProviderAccountsSettings />);
+
+    expect(screen.getByText("ada@example.com")).toBeInTheDocument();
+    expect(screen.getByText("Analytical")).toBeInTheDocument();
+    expect(screen.getByText("plus")).toBeInTheDocument();
+    expect(screen.getByText(/^Connected by Ada Lovelace · /)).toBeInTheDocument();
+  });
+
+  it("shows who added an API key and when", () => {
+    modelProvidersResult = modelProvidersResult.map((status) =>
+      status.id === "openai"
+        ? {
+            ...status,
+            apiKey: {
+              configured: true,
+              keys: [
+                storedKey(KEY_A, {
+                  createdByName: "Ada Lovelace",
+                  createdAt: Date.UTC(2026, 11, 7),
+                }),
+              ],
+            },
+          }
+        : status
+    );
+    render(<ProviderAccountsSettings />);
+
+    expect(screen.getByText(/^Added by Ada Lovelace · /)).toBeInTheDocument();
+  });
+
+  it("shows the provider display name only when there is no email", () => {
+    accountsResult = [{ ...account, metadata: { email: "a@example.com", displayName: "Ada" } }];
+    render(<ProviderAccountsSettings />);
+    expect(screen.queryByText("Ada")).not.toBeInTheDocument();
+    cleanup();
+
+    accountsResult = [{ ...account, metadata: { displayName: "Ada" } }];
+    render(<ProviderAccountsSettings />);
+    expect(screen.getByText("Ada")).toBeInTheDocument();
+  });
+
   it("renames an account inline: Enter saves, Escape cancels", async () => {
     render(<ProviderAccountsSettings />);
 
@@ -935,45 +980,6 @@ describe("ProviderAccountsSettings", () => {
     });
   });
 
-  it("renders exact legacy key locations returned by the backend", () => {
-    legacyCredentialsResult = {
-      loading: false,
-      legacyKeys: [
-        { scope: "global", key: "OPENAI_OAUTH_REFRESH_TOKEN" },
-        {
-          scope: "repository",
-          scopeId: "7",
-          repository: "acme/repo",
-          key: "XAI_OAUTH_ACCESS_TOKEN",
-        },
-        { scope: "environment", scopeId: "env-1", key: "XAI_OAUTH_REFRESH_TOKEN" },
-      ],
-      refresh: vi.fn(),
-    };
-
-    render(<ProviderAccountsSettings />);
-
-    expect(screen.getByText("Global: OPENAI_OAUTH_REFRESH_TOKEN")).toBeInTheDocument();
-    expect(
-      screen.getByText("Repository acme/repo (7): XAI_OAUTH_ACCESS_TOKEN")
-    ).toBeInTheDocument();
-    expect(screen.getByText("Environment env-1: XAI_OAUTH_REFRESH_TOKEN")).toBeInTheDocument();
-  });
-
-  it("reports when legacy credential inventory cannot be loaded", () => {
-    legacyCredentialsResult = {
-      loading: false,
-      legacyKeys: [],
-      error: new Error("inventory unavailable"),
-    };
-
-    render(<ProviderAccountsSettings />);
-
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Failed to inspect legacy OAuth credentials."
-    );
-  });
-
   describe("provider cards", () => {
     it("renders one card per provider with only the methods it supports", () => {
       modelProvidersResult = [
@@ -1046,6 +1052,42 @@ describe("ProviderAccountsSettings", () => {
       expect(screen.getByTestId(`api-key-status-anthropic-${KEY_A}`)).toHaveTextContent(
         "API key · sk-ant-svc-1YB...uQAA"
       );
+    });
+
+    it("shows a service account by its derived name and key id, with no tail fingerprint", () => {
+      modelProvidersResult = [
+        {
+          id: "google-vertex",
+          subscription: null,
+          apiKey: {
+            configured: true,
+            keys: [
+              {
+                ...storedKey(KEY_A, { isDefault: true }),
+                displayName: "vertex-runner@my-proj",
+                fields: {
+                  serviceAccountJson: {
+                    kind: "secret",
+                    set: true,
+                    keyId: "1a2b3c4d",
+                    projectId: "my-proj-123",
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ];
+      render(<ProviderAccountsSettings />);
+
+      const row = screen.getByTestId(`api-key-status-google-vertex-${KEY_A}`);
+      expect(row).toHaveTextContent("vertex-runner@my-proj · key 1a2b3c4d");
+      expect(row).not.toHaveTextContent("••••");
+      expect(
+        within(row.parentElement!.parentElement!)
+          .getByRole("link", { name: /service accounts/i })
+          .getAttribute("href")
+      ).toBe("https://console.cloud.google.com/iam-admin/serviceaccounts?project=my-proj-123");
     });
 
     it("renames the API key inline and shows its custom name", async () => {
@@ -1142,6 +1184,191 @@ describe("ProviderAccountsSettings", () => {
       render(<ProviderAccountsSettings />);
       expect(screen.getByText("Team ChatGPT")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /API key$/ })).not.toBeInTheDocument();
+    });
+  });
+
+  describe("Google Vertex AI", () => {
+    const vertexAccount = {
+      ...account,
+      id: "c".repeat(32),
+      provider: "google-vertex" as const,
+      displayName: "Application Default Credentials",
+      externalAccountId: null,
+      config: { project: "my-proj", location: "us-east5", labels: { team: "core" } },
+    };
+
+    function withVertex(connected: boolean) {
+      providers.push({
+        provider: "google-vertex" as never,
+        displayName: "Google Vertex AI",
+        subscriptionName: "Google Vertex AI keyless access",
+      });
+      modelProvidersResult = [
+        ...modelProvidersResult,
+        {
+          id: "google-vertex",
+          subscription: { connected, accounts: connected ? 1 : 0 },
+          apiKey: { configured: false },
+        },
+      ];
+      accountsResult = connected ? [account, vertexAccount] : [account];
+    }
+    afterEach(() => {
+      const index = providers.findIndex((item) => item.provider === ("google-vertex" as never));
+      if (index >= 0) providers.splice(index, 1);
+    });
+
+    it("names the credential a service account and offers the keyless option", () => {
+      withVertex(false);
+      render(<ProviderAccountsSettings />);
+
+      const card = within(screen.getByRole("region", { name: "Google Vertex AI" }));
+      expect(
+        card.getByRole("button", { name: "Add Google Vertex AI service account" })
+      ).toHaveTextContent("Add Google Vertex AI service account");
+      expect(
+        card.getByRole("button", { name: "Use Application Default Credentials" })
+      ).toBeInTheDocument();
+      expect(card.getByText("Service account works with OpenCode")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Add Google Vertex AI API key" })).toBeNull();
+      // Other providers keep "API key".
+      expect(screen.getByRole("button", { name: "Add OpenAI API key" })).toBeInTheDocument();
+    });
+
+    it("shows a connected keyless account with no warning and no verify action", () => {
+      withVertex(true);
+      render(<ProviderAccountsSettings />);
+
+      const card = within(screen.getByRole("region", { name: "Google Vertex AI" }));
+      expect(card.getByText("Application Default Credentials")).toBeInTheDocument();
+      expect(card.getByText("Ready")).toBeInTheDocument();
+      expect(card.getByText("Connected")).toBeInTheDocument();
+      expect(card.getByText("project my-proj")).toBeInTheDocument();
+      expect(card.queryByText(/cannot be verified|not verifiable|managed outside/i)).toBeNull();
+      expect(card.queryByRole("alert")).toBeNull();
+      expect(card.queryByRole("status")).toBeNull();
+    });
+
+    it("archives the keyless account without offering Verify or a token-expiry warning", async () => {
+      archiveAccount.mockResolvedValue(undefined);
+      withVertex(true);
+      render(<ProviderAccountsSettings />);
+
+      fireEvent.pointerDown(
+        screen.getByRole("button", { name: "More actions for Application Default Credentials" }),
+        { button: 0, ctrlKey: false }
+      );
+      expect(await screen.findByRole("menuitem", { name: "Edit" })).toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: "Verify" })).toBeNull();
+      fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+
+      const confirm = within(await screen.findByRole("alertdialog"));
+      expect(confirm.queryByText(/retain issued access/)).toBeNull();
+      fireEvent.click(confirm.getByRole("button", { name: "Archive" }));
+      await waitFor(() => expect(archiveAccount).toHaveBeenCalledWith(vertexAccount.id));
+    });
+
+    it("labels the keyless edit as enabling when the account is disabled", async () => {
+      withVertex(true);
+      accountsResult = [account, { ...vertexAccount, status: "disabled" as const }];
+      render(<ProviderAccountsSettings />);
+
+      fireEvent.pointerDown(
+        screen.getByRole("button", { name: "More actions for Application Default Credentials" }),
+        { button: 0, ctrlKey: false }
+      );
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Edit and enable" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.getByRole("button", { name: "Save and enable" })).toBeInTheDocument();
+    });
+
+    it("edits the keyless account through the configure dialog and reconnects it", async () => {
+      withVertex(true);
+      render(<ProviderAccountsSettings />);
+
+      fireEvent.pointerDown(
+        screen.getByRole("button", { name: "More actions for Application Default Credentials" }),
+        { button: 0, ctrlKey: false }
+      );
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.getByLabelText("Project ID")).toHaveValue("my-proj");
+      fireEvent.change(dialog.getByLabelText("Project ID"), { target: { value: "other" } });
+      fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(reconnectAccount).toHaveBeenCalled());
+      expect(reconnectAccount).toHaveBeenCalledWith(vertexAccount.id, {
+        provider: "google-vertex",
+        fields: { project: "other", location: "us-east5", labels: { team: "core" } },
+      });
+    });
+  });
+
+  describe("Amazon Bedrock", () => {
+    const bedrockAccount = {
+      ...account,
+      id: "e".repeat(32),
+      provider: "amazon-bedrock" as const,
+      displayName: "AWS default credentials",
+      externalAccountId: null,
+      config: { region: "eu-west-1" },
+    };
+
+    function withBedrock(connected: boolean) {
+      providers.push({
+        provider: "amazon-bedrock" as never,
+        displayName: "Amazon Bedrock",
+        subscriptionName: "AWS default credentials",
+      });
+      modelProvidersResult = [
+        ...modelProvidersResult,
+        {
+          id: "amazon-bedrock",
+          subscription: { connected, accounts: connected ? 1 : 0 },
+          apiKey: { configured: false },
+        },
+      ];
+      accountsResult = connected ? [account, bedrockAccount] : [account];
+    }
+    afterEach(() => {
+      const index = providers.findIndex((item) => item.provider === ("amazon-bedrock" as never));
+      if (index >= 0) providers.splice(index, 1);
+    });
+
+    it("offers an API key and the keyless option", () => {
+      withBedrock(false);
+      render(<ProviderAccountsSettings />);
+
+      const card = within(screen.getByRole("region", { name: "Amazon Bedrock" }));
+      expect(card.getByRole("button", { name: "Add Amazon Bedrock API key" })).toBeInTheDocument();
+      expect(card.getByRole("button", { name: "Use AWS default credentials" })).toBeInTheDocument();
+    });
+
+    it("shows a connected keyless account without warnings and edits its region", async () => {
+      withBedrock(true);
+      render(<ProviderAccountsSettings />);
+
+      const card = within(screen.getByRole("region", { name: "Amazon Bedrock" }));
+      expect(card.getByText("AWS default credentials")).toBeInTheDocument();
+      expect(card.queryByText(/cannot be verified|not verifiable|managed outside/i)).toBeNull();
+      expect(card.queryByRole("alert")).toBeNull();
+
+      fireEvent.pointerDown(
+        screen.getByRole("button", { name: "More actions for AWS default credentials" }),
+        { button: 0, ctrlKey: false }
+      );
+      expect(screen.queryByRole("menuitem", { name: "Verify" })).toBeNull();
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.getByRole("combobox", { name: "AWS region" })).toHaveTextContent("eu-west-1");
+      fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
+
+      await waitFor(() => expect(reconnectAccount).toHaveBeenCalled());
+      expect(reconnectAccount).toHaveBeenCalledWith(bedrockAccount.id, {
+        provider: "amazon-bedrock",
+        fields: { region: "eu-west-1" },
+      });
     });
   });
 });

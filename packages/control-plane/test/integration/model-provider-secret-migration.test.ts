@@ -273,51 +273,49 @@ describe("legacy OAuth secrets in the provider secret migration", () => {
     ]);
     expect(await globalKeys()).toEqual(["XAI_OAUTH_REFRESH_TOKEN"]);
   });
+});
 
-  describe("scoped legacy OAuth secrets", () => {
-    const scopedLeftovers = [
-      { scope: { kind: "environment", id: "env-1" }, key: "XAI_OAUTH_REFRESH_TOKEN" },
-      { scope: { kind: "repo", id: "acme/platform/repo" }, key: "OPENAI_OAUTH_REFRESH_TOKEN" },
-    ];
+describe("amazon-bedrock secret migration", () => {
+  beforeEach(cleanD1TablesWithoutProviders);
 
-    beforeEach(async () => {
-      const now = Date.now();
-      await env.DB.batch([
-        env.DB.prepare(
-          `INSERT INTO repo_secrets
-           (repo_id, repo_owner, repo_name, key, encrypted_value, created_at, updated_at)
-           VALUES (7, 'acme/platform', 'repo', 'OPENAI_OAUTH_REFRESH_TOKEN', 'ciphertext', ?, ?)`
-        ).bind(now, now),
-        env.DB.prepare(
-          `INSERT INTO environments (id, name, created_at, updated_at)
-           VALUES ('env-1', 'Environment', ?, ?)`
-        ).bind(now, now),
-        env.DB.prepare(
-          `INSERT INTO environment_secrets
-           (environment_id, key, encrypted_value, created_at, updated_at)
-           VALUES ('env-1', 'XAI_OAUTH_REFRESH_TOKEN', 'ciphertext', ?, ?)`
-        ).bind(now, now),
-      ]);
-    });
+  const KEY = "ABSKQmVkcm9ja0FQSUtleS1zZWNyZXQ=";
 
-    it("are reported when there is no global legacy secret", async () => {
-      for (const dryRun of [true, false]) {
-        const report = await run(dryRun);
-        expect(report.subscriptions).toEqual([]);
-        expect(report.leftovers).toEqual(scopedLeftovers);
-      }
-    });
+  it("moves the bearer key and region into the provider store and removes the originals", async () => {
+    await seedGlobalSecret("AWS_BEARER_TOKEN_BEDROCK", KEY);
+    await seedGlobalSecret("AWS_BEDROCK_REGION", "eu-west-1");
+    await seedGlobalSecret("AWS_REGION", "us-east-1");
 
-    it("are reported for both providers whatever the global outcome", async () => {
-      // OpenAI incomplete (no account identity); xAI refused by the provider.
-      await seedGlobalSecret("OPENAI_OAUTH_REFRESH_TOKEN", "rt-openai");
-      await seedGlobalSecret("XAI_OAUTH_REFRESH_TOKEN", "rt-revoked");
-      const report = await run(false);
-      expect(report.subscriptions).toEqual([
-        { provider: "openai", outcome: "incomplete" },
-        { provider: "xai", outcome: "connect_failed" },
-      ]);
-      expect(report.leftovers).toEqual(scopedLeftovers);
-    });
+    const response = await serviceFetch(URL_, { method: "POST" });
+    const text = await response.text();
+    expect(response.status).toBe(200);
+    expect(text).not.toContain(KEY);
+    expect(await globalKeys()).toEqual(["AWS_REGION"]);
+    expect(
+      await readProviderApiKey(sqlDatabase(env.DB), createCloudflareEnv(env), "amazon-bedrock")
+    ).toMatchObject({ fields: { apiKey: KEY, region: "eu-west-1" }, displayName: "API key" });
+  });
+
+  it("leaves a key containing whitespace in place and reports it as invalid", async () => {
+    await seedGlobalSecret("AWS_BEARER_TOKEN_BEDROCK", "not a key");
+    await seedGlobalSecret("AWS_BEDROCK_REGION", "us-east-1");
+
+    const response = await serviceFetch(URL_, { method: "POST" });
+    expect(response.status).toBe(200);
+    const body = await response.json<{
+      migrated: unknown[];
+      skipped: Array<{ provider: string; reason: string }>;
+    }>();
+    expect(body.migrated).toEqual([]);
+    expect(body.skipped).toContainEqual({ provider: "amazon-bedrock", reason: "invalid" });
+    expect(await globalKeys()).toEqual(["AWS_BEARER_TOKEN_BEDROCK", "AWS_BEDROCK_REGION"]);
+  });
+
+  it("leaves a key without a region in place and reports it as incomplete", async () => {
+    await seedGlobalSecret("AWS_BEARER_TOKEN_BEDROCK", KEY);
+
+    const response = await serviceFetch(URL_, { method: "POST" });
+    const body = await response.json<{ skipped: Array<{ provider: string; reason: string }> }>();
+    expect(body.skipped).toContainEqual({ provider: "amazon-bedrock", reason: "incomplete" });
+    expect(await globalKeys()).toEqual(["AWS_BEARER_TOKEN_BEDROCK"]);
   });
 });

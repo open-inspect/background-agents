@@ -75,10 +75,13 @@ not substitute for that grant. Repository secrets remain workspace resources, no
 Use global secrets for keys that every session needs regardless of which repository it runs against.
 
 > **Model provider keys are not secrets.** `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`,
-> `OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `ZHIPU_API_KEY`, and `KIMI_API_KEY` are reserved. Connect
-> providers under **Settings > Model Providers** instead; their keys are installation-wide and
-> stored encrypted in the provider store. Saving a scoped secret with one of these names is
-> rejected, and existing ones are ignored. See
+> `OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `ZHIPU_API_KEY`, `KIMI_API_KEY`, the Google Vertex AI
+> names `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION`, `GOOGLE_VERTEX_CREDENTIALS_JSON`, and
+> `GOOGLE_VERTEX_LABELS_JSON`, and the Amazon Bedrock names `AWS_BEARER_TOKEN_BEDROCK` and
+> `AWS_BEDROCK_REGION` are reserved. Generic `AWS_*` secrets (`AWS_REGION`, `AWS_ACCESS_KEY_ID`, and
+> so on) are not reserved and keep working. Connect providers under **Settings > Model Providers**
+> instead; their keys are installation-wide and stored encrypted in the provider store. Saving a
+> scoped secret with one of these names is rejected, and existing ones are ignored. See
 > [Model provider keys](#model-provider-keys-are-reserved).
 
 ### When to use repository secrets
@@ -170,8 +173,8 @@ secrets. See [Modal setup](../packages/modal-infra/README.md#prerequisites).
 OpenAI and xAI subscription credentials belong in **Settings > Model Providers**, not generic
 Secrets. Their refresh and cached access tokens are encrypted with
 `PROVIDER_ACCOUNTS_ENCRYPTION_KEY`, remain control-plane-only, and are never returned to the browser
-or injected into sandboxes. A session pins an account ID, an API key ID, or legacy scoped-OAuth mode
-and requests short-lived access through `POST /sessions/:id/provider-auth/:provider/access-token`.
+or injected into sandboxes. A session pins an account ID or an API key ID when chosen explicitly and
+requests short-lived access through `POST /sessions/:id/provider-auth/:provider/access-token`.
 
 Provider-account mode keeps that provider's API key out of the sandbox environment so the runtime
 cannot bypass the selected subscription. API-key mode injects only the chosen key (the provider's
@@ -184,14 +187,17 @@ Provider API keys are global only; a provider may hold several. They are stored 
 `PROVIDER_ACCOUNTS_ENCRYPTION_KEY` (not `REPO_SECRETS_ENCRYPTION_KEY`), only a fingerprint (the last
 four characters) is shown after saving, and managing them needs the `provider_accounts.manage`
 permission. The reserved names are `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`,
-`OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `ZHIPU_API_KEY`, and `KIMI_API_KEY`. Global, team,
-repository, and environment secrets can no longer use them: saves are rejected and pre-existing
-values are ignored.
+`OPENCODE_API_KEY`, `DEEPSEEK_API_KEY`, `ZHIPU_API_KEY`, `KIMI_API_KEY`, `GOOGLE_VERTEX_PROJECT`,
+`GOOGLE_VERTEX_LOCATION`, `GOOGLE_VERTEX_CREDENTIALS_JSON`, `GOOGLE_VERTEX_LABELS_JSON`,
+`AWS_BEARER_TOKEN_BEDROCK`, and `AWS_BEDROCK_REGION`. Generic `AWS_*` names are not reserved.
+Global, team, repository, and environment secrets can no longer use them: saves are rejected and
+pre-existing values are ignored.
 
 To move existing values, an administrator can run the one-time migration from **Settings >
 Migrations** (**Preview** shows the result first). It copies secrets with these names into the
 provider store, preferring the global value, and reports and skips scoped values that conflict with
-it. Originals that migrated are deleted.
+it. Originals that migrated are deleted. `GOOGLE_VERTEX_LABELS_JSON` (billing labels) is never
+migrated; enter labels under **Settings > Model Providers**.
 
 MCP server environment variables and headers (**Settings > MCP Servers**) are encrypted with
 `REPO_SECRETS_ENCRYPTION_KEY` and are not returned after saving. A local server's environment
@@ -205,28 +211,11 @@ control plane reads them (logging `mcp_server.env_decrypt_fallback`) but does no
 saving the same values again leaves them as they are. To store them encrypted, change the credential
 values or recreate the server.
 
-### Legacy managed OAuth coexistence
+### Legacy OAuth secrets
 
-Legacy scoped OpenAI/xAI OAuth remains supported for sessions pinned to it. Provider-account
-defaults affect only sessions created afterward. **Settings > Model Providers** lists legacy key
-locations across global, repository, and environment scopes:
-
-```text
-OPENAI_OAUTH_REFRESH_TOKEN
-OPENAI_OAUTH_ACCESS_TOKEN
-OPENAI_OAUTH_ACCESS_TOKEN_EXPIRES_AT
-OPENAI_OAUTH_ACCOUNT_ID
-XAI_OAUTH_REFRESH_TOKEN
-XAI_OAUTH_ACCESS_TOKEN
-XAI_OAUTH_ACCESS_TOKEN_EXPIRES_AT
-```
-
-Team secrets are **not** a legacy OAuth broker source. The broker reads global and target scopes
-(the primary repository or environment), not the team layer; putting a refresh token in team secrets
-does not configure legacy subscription authentication.
-
-Do not reuse the same rotating refresh token in both systems. Operators may remove legacy keys once
-the legacy-bound sessions that depend on them are no longer needed.
+`OPENAI_OAUTH_*` and `XAI_OAUTH_*` secrets are no longer read or refreshed. Run the admin migration
+in **Settings > Migrations** to move global ones into Model Providers accounts; repository and
+environment scoped ones are not migrated.
 
 ### Secrets and prebuilt images
 
@@ -264,14 +253,14 @@ image as no less sensitive than the scope's secrets.
 
 ## Common Examples
 
-| Key                          | Scope                   | Purpose                                                                        |
-| ---------------------------- | ----------------------- | ------------------------------------------------------------------------------ |
-| `OPENAI_OAUTH_REFRESH_TOKEN` | Global/repo/environment | Legacy OpenAI Codex via ChatGPT subscription ([setup guide](OPENAI_MODELS.md)) |
-| `OPENAI_OAUTH_ACCOUNT_ID`    | Global/repo/environment | Legacy OpenAI Codex via ChatGPT subscription ([setup guide](OPENAI_MODELS.md)) |
-| `XAI_OAUTH_REFRESH_TOKEN`    | Global/repo/environment | Legacy SuperGrok access ([setup guide](GROK_MODELS.md))                        |
-| `DATABASE_URL`               | Repo                    | Database connection string                                                     |
-| `AWS_ACCESS_KEY_ID`          | Repo                    | AWS credentials for a specific project                                         |
-| `STRIPE_SECRET_KEY`          | Repo                    | Stripe API key for a specific project                                          |
+| Key                          | Scope                   | Purpose                                                            |
+| ---------------------------- | ----------------------- | ------------------------------------------------------------------ |
+| `OPENAI_OAUTH_REFRESH_TOKEN` | Global/repo/environment | Unused legacy secret; migrate it ([setup guide](OPENAI_MODELS.md)) |
+| `OPENAI_OAUTH_ACCOUNT_ID`    | Global/repo/environment | Unused legacy secret; migrate it ([setup guide](OPENAI_MODELS.md)) |
+| `XAI_OAUTH_REFRESH_TOKEN`    | Global/repo/environment | Unused legacy secret; migrate it ([setup guide](GROK_MODELS.md))   |
+| `DATABASE_URL`               | Repo                    | Database connection string                                         |
+| `AWS_ACCESS_KEY_ID`          | Repo                    | AWS credentials for a specific project                             |
+| `STRIPE_SECRET_KEY`          | Repo                    | Stripe API key for a specific project                              |
 
 ---
 
