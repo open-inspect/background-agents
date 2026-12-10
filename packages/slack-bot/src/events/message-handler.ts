@@ -212,33 +212,58 @@ async function resolveThreadSessionAdmission(
   return { kind: "followUp", session, threadTs };
 }
 
-/** A reply that is only the word `stop` once the addressed bot's own mention is removed. */
-function isStopKeyword(content: IncomingMessageContent, botUserId: string): boolean {
+const MENTION_PATTERN = /<@[^>]+>/;
+
+/**
+ * Whether a reply is only the word `stop`, once mentions of this bot are
+ * removed. A reply with no mentions needs no bot identity; any other mention,
+ * or a bot identity that cannot be resolved while there is one, is not a stop.
+ */
+async function isStopKeyword(
+  env: Env,
+  content: IncomingMessageContent,
+  traceId: string | undefined
+): Promise<boolean> {
   if (content.inlineFlagError || content.images.length > 0 || content.forwarded.hasBody) {
     return false;
   }
-  const selfMention = new RegExp(`<@${botUserId}(?:\\|[^>]*)?>`, "g");
-  return content.rawText.replace(selfMention, "").trim().toLowerCase() === "stop";
+  // Cheap exit before any identity lookup.
+  if (!/stop/i.test(content.rawText)) return false;
+  let text = content.rawText;
+  if (MENTION_PATTERN.test(text)) {
+    const botUserId = (await getBotIdentity(env, traceId))?.userId;
+    if (!botUserId) return false;
+    text = text.replace(new RegExp(`<@${botUserId}(?:\\|[^>]*)?>`, "g"), "");
+  }
+  return text.trim().toLowerCase() === "stop";
 }
 
 /**
- * Stop the thread's running session for a `stop` reply. Returns false when
- * nothing is running there, so the word is handled as an ordinary prompt.
+ * Ask for the thread's session to be stopped for a `stop` reply. Always handled
+ * here: the word is never sent to the agent as a prompt.
  */
-async function stopFromKeyword(params: IncomingMessageParams, threadTs: string): Promise<boolean> {
+async function stopFromKeyword(
+  params: IncomingMessageParams,
+  threadTs: string,
+  sessionId: string
+): Promise<void> {
   const { env, channel, user, traceId } = params;
-  const outcome = await stopRunningTurn(env, { channel, threadTs, userId: user, traceId });
-  if (outcome.kind === "not_running") return false;
+  const outcome = await stopRunningTurn(env, {
+    channel,
+    threadTs,
+    userId: user,
+    sessionId,
+    traceId,
+  });
   if (outcome.kind === "refused") {
     await postEphemeral(env.SLACK_BOT_TOKEN, channel, user, outcome.message, {
       thread_ts: threadTs,
     });
-  } else {
+  } else if (outcome.kind === "requested") {
     await postMessage(env.SLACK_BOT_TOKEN, channel, formatStopRequestedNotice(user), {
       thread_ts: threadTs,
     });
   }
-  return true;
 }
 
 /**
@@ -262,12 +287,9 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     scheduleBackground,
   } = params;
   const { text: messageText, images, forwarded, inlinePromptOptions, inlineFlagError } = content;
-  if (admission.kind === "followUp" && content.rawText.toLowerCase().includes("stop")) {
-    const botUserId = (await getBotIdentity(env, traceId))?.userId;
-    if (botUserId && isStopKeyword(content, botUserId)) {
-      const stopped = await stopFromKeyword(params, admission.threadTs);
-      if (stopped) return;
-    }
+  if (admission.kind === "followUp" && (await isStopKeyword(env, content, traceId))) {
+    await stopFromKeyword(params, admission.threadTs, admission.session.sessionId);
+    return;
   }
   const hasInlineOverrides = hasInlinePromptOptions(inlinePromptOptions);
   if (inlineFlagError) {

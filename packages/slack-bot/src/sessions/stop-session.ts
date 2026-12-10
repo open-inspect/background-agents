@@ -21,16 +21,18 @@ export const NOT_RUNNING_MESSAGE = "This session isn't running right now.";
 
 export type StopOutcome =
   | { kind: "requested" }
-  /** Nothing is running in the thread (or not the session asked about); no request was made. */
+  /** Only with `requireRunning`: the session is not running; no request was made. */
   | { kind: "not_running" }
   /** The user is told why with `message`. */
   | { kind: "refused"; message: string };
 
 /**
- * Stop the thread's running turn on behalf of a Slack user. The user is
- * enrolled and asserted as the actor on the control plane request, so only
- * people who may manage the session can stop it. `sessionId`, when given, must
- * be the session the thread is running (a button names its own).
+ * Ask the control plane to stop a session on behalf of a Slack user. The user
+ * is enrolled and asserted as the actor on the request, so only people who may
+ * manage the session can stop it. The control plane's stop is idempotent, so it
+ * is sent whether or not the bot's running marker shows a turn; the marker only
+ * decides what the acknowledgement shows. With `requireRunning` (a button for a
+ * possibly stale message) nothing is sent unless the marker holds the session.
  */
 export async function stopRunningTurn(
   env: Env,
@@ -38,12 +40,13 @@ export async function stopRunningTurn(
     channel: string;
     threadTs: string;
     userId: string;
-    sessionId?: string;
+    sessionId: string;
+    requireRunning?: boolean;
     traceId?: string;
   }
 ): Promise<StopOutcome> {
-  const { channel, threadTs, userId, traceId } = options;
-  const turn = await lookupRunningTurn(env, channel, threadTs).catch((error: unknown) => {
+  const { channel, threadTs, userId, sessionId, traceId } = options;
+  const marker = await lookupRunningTurn(env, channel, threadTs).catch((error: unknown) => {
     log.error("stop_session.lookup_failed", {
       trace_id: traceId,
       channel,
@@ -52,27 +55,29 @@ export async function stopRunningTurn(
     });
     return undefined;
   });
-  if (turn === undefined) return { kind: "refused", message: STOP_UNAVAILABLE_MESSAGE };
-  if (!turn || (options.sessionId !== undefined && turn.sessionId !== options.sessionId)) {
-    return { kind: "not_running" };
+  if (options.requireRunning && marker === undefined) {
+    return { kind: "refused", message: STOP_UNAVAILABLE_MESSAGE };
   }
+  const turn = marker?.sessionId === sessionId ? marker : null;
+  if (options.requireRunning && !turn) return { kind: "not_running" };
+  const messageIds = turn?.messageIds ?? [];
 
   const enrollment = await resolveEnrolledSlackActor(env, userId, traceId);
   if (!enrollment.ok) return { kind: "refused", message: enrollment.refusal };
 
   // Noted first: a fast stop's failure completion can beat the response.
-  const noted = await markStopRequested(env, turn.sessionId, turn.messageIds).then(
+  const noted = await markStopRequested(env, sessionId, messageIds).then(
     () => true,
     () => false
   );
   const result = await stopSession(env, {
-    sessionId: turn.sessionId,
+    sessionId,
     channel,
     userId,
     traceId,
   });
   if (!result.ok) {
-    if (noted) await clearStopRequested(env, turn.sessionId).catch(() => null);
+    if (noted) await clearStopRequested(env, sessionId).catch(() => null);
     const message =
       result.reason === "forbidden"
         ? STOP_FORBIDDEN_MESSAGE
@@ -88,9 +93,8 @@ export async function stopRunningTurn(
   // (and its message rewritten); a request notice would be stale.
   const current = await lookupRunningTurn(env, channel, threadTs).catch(() => null);
   const stillRunning =
-    current?.sessionId === turn.sessionId &&
-    current.messageIds.some((id) => turn.messageIds.includes(id));
-  if (turn.ack && stillRunning) {
+    current?.sessionId === sessionId && current.messageIds.some((id) => messageIds.includes(id));
+  if (turn?.ack && stillRunning) {
     const requested = buildStopRequestedWorkingMessage(turn.ack.blocks, userId);
     const update = await updateMessage(env.SLACK_BOT_TOKEN, channel, turn.ack.ts, requested.text, {
       blocks: requested.blocks,
@@ -104,9 +108,7 @@ export async function stopRunningTurn(
       });
     } else if (update) {
       // So settling the turn keeps the notice when it removes the button.
-      await updateRunningAck(env, channel, threadTs, turn.sessionId, requested.blocks).catch(
-        () => null
-      );
+      await updateRunningAck(env, channel, threadTs, sessionId, requested.blocks).catch(() => null);
     }
   }
   return { kind: "requested" };

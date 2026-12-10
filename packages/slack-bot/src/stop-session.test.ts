@@ -336,7 +336,7 @@ describe("stopping a session from Slack", () => {
       slackFetch.mockRestore();
     });
 
-    it("treats `stop` as an ordinary prompt when the session is not running", async () => {
+    it("stops the thread's session even when no running marker exists", async () => {
       const slackFetch = mockSlackFetch();
       const env = makeSessionEnv();
       stubStop(env);
@@ -346,8 +346,106 @@ describe("stopping a session from Slack", () => {
       await app.fetch(reply("<@UBOT> stop"), env, ctx);
       await flush(ctx);
 
+      expect(stopCalls(env).map((call) => call.url.pathname)).toEqual(["/sessions/session-1/stop"]);
+      expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([]);
+      expect(slackApiBodies(slackFetch, "chat.postMessage")).toEqual([
+        expect.objectContaining({ text: "Stop requested by <@U123>." }),
+      ]);
+      slackFetch.mockRestore();
+    });
+
+    it("stops an unmentioned DM `stop` even when the bot identity cannot be resolved", async () => {
+      const slackFetch = mockSlackFetch();
+      const base = slackFetch.getMockImplementation()!;
+      slackFetch.mockImplementation(async (input, init) =>
+        String(input).includes("auth.test")
+          ? Response.json({ ok: false, error: "invalid_auth" })
+          : base(input, init)
+      );
+      const env = makeSessionEnv();
+      stubStop(env);
+      await env.SLACK_KV.put(
+        `thread:D123:${THREAD}`,
+        JSON.stringify({
+          sessionId: "session-1",
+          repoId: "acme/app",
+          repoFullName: "acme/app",
+          model: TEST_MODELS.default,
+          createdAt: Date.now(),
+        })
+      );
+      const ctx = makeCtx();
+
+      await app.fetch(
+        slackEventRequest({
+          type: "message",
+          channel_type: "im",
+          text: "stop",
+          user: "U123",
+          channel: "D123",
+          ts: "333.444",
+          thread_ts: THREAD,
+        }),
+        env,
+        ctx
+      );
+      await flush(ctx);
+
+      expect(stopCalls(env)).toHaveLength(1);
+      expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([]);
+      slackFetch.mockRestore();
+    });
+
+    it("treats a mention it cannot resolve as the bot as a prompt, not a stop", async () => {
+      const slackFetch = mockSlackFetch();
+      const base = slackFetch.getMockImplementation()!;
+      slackFetch.mockImplementation(async (input, init) =>
+        String(input).includes("auth.test")
+          ? Response.json({ ok: false, error: "invalid_auth" })
+          : base(input, init)
+      );
+      const env = makeSessionEnv();
+      stubStop(env);
+      await seedThread(env, { running: false });
+      const ctx = makeCtx();
+
+      await app.fetch(reply("<@UBOT> stop"), env, ctx);
+      await flush(ctx);
+
       expect(stopCalls(env)).toEqual([]);
-      expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toHaveLength(1);
+      slackFetch.mockRestore();
+    });
+
+    it("stops after two follow-ups raced and left the marker unreliable", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv([], { prompt: [{ messageId: "m1" }, { messageId: "m2" }] });
+      stubStop(env);
+      await seedThread(env, { running: false });
+      const followUp = async (text: string, ts: string) => {
+        const ctx = makeCtx();
+        await app.fetch(
+          slackEventRequest({
+            type: "app_mention",
+            text,
+            user: "U123",
+            channel: CHANNEL,
+            ts,
+            thread_ts: THREAD,
+          }),
+          env,
+          ctx
+        );
+        await flush(ctx);
+      };
+
+      await Promise.all([
+        followUp("<@UBOT> first change", "333.444"),
+        followUp("<@UBOT> second change", "333.555"),
+      ]);
+      await followUp("<@UBOT> stop", "333.666");
+
+      expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toHaveLength(2);
+      expect(stopCalls(env)).toHaveLength(1);
       slackFetch.mockRestore();
     });
 

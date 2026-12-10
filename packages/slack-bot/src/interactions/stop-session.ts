@@ -22,7 +22,14 @@ export async function handleStopSessionClick(
   const tell = (text: string) =>
     postEphemeral(env.SLACK_BOT_TOKEN, channel, userId, text, { thread_ts: threadTs });
 
-  const outcome = await stopRunningTurn(env, { channel, threadTs, userId, sessionId, traceId });
+  const outcome = await stopRunningTurn(env, {
+    channel,
+    threadTs,
+    userId,
+    sessionId,
+    requireRunning: true,
+    traceId,
+  });
   if (outcome.kind === "refused") {
     await tell(outcome.message);
     return;
