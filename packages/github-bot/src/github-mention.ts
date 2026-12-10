@@ -13,8 +13,8 @@ export function stripBotMention(body: string, botUsername: string): string {
 }
 
 /** `/oi-review` (Open-Inspect review): the command with no mention, which GitHub does not autocomplete. */
-const SLASH_REVIEW_COMMAND = /^\/oi-review(?![A-Za-z0-9-])/i;
-const MENTION_REVIEW_COMMAND = /^review(?![A-Za-z0-9-])/i;
+const SLASH_REVIEW_COMMAND = /^\/oi-review(?![\w-])/i;
+const MENTION_REVIEW_COMMAND = /^review(?![\w-])/i;
 
 /**
  * Whether a PR comment asks for the review a review request starts: it starts with `/oi-review`,
