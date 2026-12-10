@@ -16,13 +16,22 @@ export function stripBotMention(body: string, botUsername: string): string {
 const SLASH_REVIEW_COMMAND = /^\/oi-review$/i;
 const MENTION_REVIEW_COMMAND = /^review$/i;
 
+/** A Markdown rule line (`---`, `***`, `___`) that opens a signature, such as an agent's footer. */
+const SIGNATURE_RULE = /^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/m;
+
+/** The comment's text before a trailing signature, so a tool's footer cannot hide a command. */
+function withoutSignature(body: string): string {
+  const rule = SIGNATURE_RULE.exec(body);
+  return (rule ? body.slice(0, rule.index) : body).trim();
+}
+
 /**
- * Whether a PR comment asks for the review a review request starts: its whole text is
- * `/oi-review`, or a bot mention plus `review`. GitHub's API cannot request a review from a GitHub
- * App, so automations and agents have no other way to ask for one.
+ * Whether a PR comment asks for the review a review request starts: its text, up to any trailing
+ * signature, is `/oi-review`, or a bot mention plus `review`. GitHub's API cannot request a review
+ * from a GitHub App, so automations and agents have no other way to ask for one.
  */
 export function isReviewCommand(body: string, botUsername: string | undefined): boolean {
-  const text = body.trim();
+  const text = withoutSignature(body);
   if (SLASH_REVIEW_COMMAND.test(text)) return true;
   return (
     !!botUsername &&
