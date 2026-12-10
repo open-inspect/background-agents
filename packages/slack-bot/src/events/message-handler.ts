@@ -102,8 +102,8 @@ interface IncomingMessageContent {
   inlineFlagError?: string;
   /** Images attached to the Slack message, normalized at event ingress. */
   images: SlackImageAttachment[];
-  /** The message with only mentions removed, which is what a `stop` reply is matched against. */
-  mentionFreeText: string;
+  /** The message as sent, which is what a `stop` reply is matched against. */
+  rawText: string;
   /** Quoted bodies, provenance, and files recovered from explicit Slack shares. */
   forwarded: ForwardedMessages;
 }
@@ -121,7 +121,7 @@ function parseMessageEventContent(
   const forwarded = collectForwardedMessages(event.attachments);
   return {
     text: parsedFlags.ok ? parsedFlags.text : "",
-    mentionFreeText: stripMentions(event.text),
+    rawText: event.text,
     images: toImageAttachments([...(event.files ?? []), ...forwarded.files], traceId),
     forwarded,
     inlinePromptOptions: parsedFlags.ok ? parsedFlags.options : EMPTY_INLINE_PROMPT_OPTIONS,
@@ -211,14 +211,13 @@ async function resolveThreadSessionAdmission(
   return { kind: "followUp", session, threadTs };
 }
 
-/** A reply that is only the word `stop`, once the bot mention is removed (flags are not). */
-function isStopKeyword(content: IncomingMessageContent): boolean {
-  return (
-    !content.inlineFlagError &&
-    content.images.length === 0 &&
-    !content.forwarded.hasBody &&
-    content.mentionFreeText.toLowerCase() === "stop"
-  );
+/** A reply that is only the word `stop` once the addressed bot's own mention is removed. */
+function isStopKeyword(content: IncomingMessageContent, botUserId: string): boolean {
+  if (content.inlineFlagError || content.images.length > 0 || content.forwarded.hasBody) {
+    return false;
+  }
+  const selfMention = new RegExp(`<@${botUserId}(?:\\|[^>]*)?>`, "g");
+  return content.rawText.replace(selfMention, "").trim().toLowerCase() === "stop";
 }
 
 /**
@@ -262,9 +261,12 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     scheduleBackground,
   } = params;
   const { text: messageText, images, forwarded, inlinePromptOptions, inlineFlagError } = content;
-  if (admission.kind === "followUp" && isStopKeyword(content)) {
-    const stopped = await stopFromKeyword(params, admission.threadTs);
-    if (stopped) return;
+  if (admission.kind === "followUp" && content.rawText.toLowerCase().includes("stop")) {
+    const botUserId = (await getBotIdentity(env, traceId))?.userId;
+    if (botUserId && isStopKeyword(content, botUserId)) {
+      const stopped = await stopFromKeyword(params, admission.threadTs);
+      if (stopped) return;
+    }
   }
   const hasInlineOverrides = hasInlinePromptOptions(inlinePromptOptions);
   if (inlineFlagError) {
@@ -723,7 +725,7 @@ export async function handleAppMention(
   const images = toImageAttachments([...details.files, ...forwarded.files], traceId);
   const content: IncomingMessageContent = {
     text: messageText,
-    mentionFreeText: stripMentions(event.text),
+    rawText: event.text,
     images,
     forwarded,
     inlinePromptOptions: parsedFlags.ok ? parsedFlags.options : EMPTY_INLINE_PROMPT_OPTIONS,

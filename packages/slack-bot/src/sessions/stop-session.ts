@@ -61,7 +61,7 @@ export async function stopRunningTurn(
   if (!enrollment.ok) return { kind: "refused", message: enrollment.refusal };
 
   // Noted first: a fast stop's failure completion can beat the response.
-  const noted = await markStopRequested(env, turn.sessionId).then(
+  const noted = await markStopRequested(env, turn.sessionId, turn.messageIds).then(
     () => true,
     () => false
   );
@@ -84,7 +84,13 @@ export async function stopRunningTurn(
 
   // The control plane acknowledges a stop even when nothing was processing, so
   // this only records the request; the turn's own completion is the outcome.
-  if (turn.ack) {
+  // A turn that finished while the stop was in flight was already settled
+  // (and its message rewritten); a request notice would be stale.
+  const current = await lookupRunningTurn(env, channel, threadTs).catch(() => null);
+  const stillRunning =
+    current?.sessionId === turn.sessionId &&
+    current.messageIds.some((id) => turn.messageIds.includes(id));
+  if (turn.ack && stillRunning) {
     const requested = buildStopRequestedWorkingMessage(turn.ack.blocks, userId);
     const update = await updateMessage(env.SLACK_BOT_TOKEN, channel, turn.ack.ts, requested.text, {
       blocks: requested.blocks,

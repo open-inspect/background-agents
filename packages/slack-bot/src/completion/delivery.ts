@@ -103,7 +103,7 @@ export async function processSlackCompletion(
     if (
       !job.success &&
       job.error === STOP_FAILURE_ERROR &&
-      (await isStopRequested(env, job.sessionId))
+      (await isStopRequested(env, job.sessionId, job.messageId))
     ) {
       log.info("slack.completion.stopped", { ...base, outcome: "skipped" });
       shouldClearReaction = true;

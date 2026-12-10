@@ -164,7 +164,7 @@ describe("stopping a session from Slack", () => {
       let notedAtStop: boolean | undefined;
       env.CONTROL_PLANE.fetch.mockImplementation(async (input, init) => {
         if (new URL(String(input)).pathname.endsWith("/stop")) {
-          notedAtStop = await isStopRequested(env, "session-1");
+          notedAtStop = await isStopRequested(env, "session-1", "msg-1");
           return Response.json({ status: "stopping" });
         }
         return delegate(input, init);
@@ -198,6 +198,9 @@ describe("stopping a session from Slack", () => {
       await flush(ctx);
 
       await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toBeNull();
+      expect(JSON.stringify(slackApiBodies(slackFetch, "chat.update"))).not.toContain(
+        "Stop requested"
+      );
       slackFetch.mockRestore();
     });
 
@@ -222,7 +225,7 @@ describe("stopping a session from Slack", () => {
       ]);
       expect(slackApiBodies(slackFetch, "chat.update")).toEqual([]);
       // A refused stop leaves no stop request behind.
-      await expect(isStopRequested(env, "session-1")).resolves.toBe(false);
+      await expect(isStopRequested(env, "session-1", "msg-1")).resolves.toBe(false);
       // Nothing was stopped, so the session is still marked running.
       await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.not.toBeNull();
       slackFetch.mockRestore();
@@ -285,7 +288,7 @@ describe("stopping a session from Slack", () => {
         thread_ts: THREAD,
       });
 
-    it.each(["<@B123> stop", "<@B123>   Stop  ", "<@B123> STOP"])(
+    it.each(["<@UBOT> stop", "<@UBOT>   Stop  ", "<@UBOT> STOP"])(
       "stops a running session instead of queueing a prompt for %j",
       async (text) => {
         const slackFetch = mockSlackFetch();
@@ -319,7 +322,7 @@ describe("stopping a session from Slack", () => {
       await seedThread(env, { running: true });
       const ctx = makeCtx();
 
-      await app.fetch(reply("<@B123> stop"), env, ctx);
+      await app.fetch(reply("<@UBOT> stop"), env, ctx);
       await flush(ctx);
 
       expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([]);
@@ -340,7 +343,7 @@ describe("stopping a session from Slack", () => {
       await seedThread(env, { running: false });
       const ctx = makeCtx();
 
-      await app.fetch(reply("<@B123> stop"), env, ctx);
+      await app.fetch(reply("<@UBOT> stop"), env, ctx);
       await flush(ctx);
 
       expect(stopCalls(env)).toEqual([]);
@@ -355,11 +358,26 @@ describe("stopping a session from Slack", () => {
       await seedThread(env, { running: true });
       const ctx = makeCtx();
 
-      await app.fetch(reply("<@B123> !model not-a-real-model stop"), env, ctx);
+      await app.fetch(reply("<@UBOT> !model not-a-real-model stop"), env, ctx);
       await flush(ctx);
 
       expect(stopCalls(env)).toEqual([]);
       expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([]);
+      slackFetch.mockRestore();
+    });
+
+    it("does not treat `stop` with another user mentioned as the keyword", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      stubStop(env);
+      await seedThread(env, { running: true });
+      const ctx = makeCtx();
+
+      await app.fetch(reply("<@UBOT> <@U777> stop"), env, ctx);
+      await flush(ctx);
+
+      expect(stopCalls(env)).toEqual([]);
+      expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toHaveLength(1);
       slackFetch.mockRestore();
     });
 
@@ -370,7 +388,7 @@ describe("stopping a session from Slack", () => {
       await seedThread(env, { running: true });
       const ctx = makeCtx();
 
-      await app.fetch(reply("<@B123> stop touching the config"), env, ctx);
+      await app.fetch(reply("<@UBOT> stop touching the config"), env, ctx);
       await flush(ctx);
 
       expect(stopCalls(env)).toEqual([]);
@@ -388,7 +406,7 @@ describe("stopping a session from Slack", () => {
       await app.fetch(
         slackEventRequest({
           type: "app_mention",
-          text: "<@B123> fix the auth tests",
+          text: "<@UBOT> fix the auth tests",
           user: "U123",
           channel: CHANNEL,
           ts: THREAD,
@@ -449,7 +467,7 @@ describe("stopping a session from Slack", () => {
       await app.fetch(clickStop("U123"), env, ctx);
       await flush(ctx);
 
-      await expect(isStopRequested(env, "session-1")).resolves.toBe(true);
+      await expect(isStopRequested(env, "session-1", "msg-1")).resolves.toBe(true);
       // Both ids stay until their own completions settle them.
       await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toMatchObject({
         messageIds: ["msg-1", "msg-2"],

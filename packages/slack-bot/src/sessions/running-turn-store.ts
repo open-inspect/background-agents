@@ -42,6 +42,8 @@ function getRunningTurnKey(channel: string, threadTs: string): string {
   return `running-turn:${channel}:${threadTs}`;
 }
 
+const stopRequestedSchema = z.array(z.string());
+
 function getStopRequestedKey(sessionId: string): string {
   return `stop-requested:${encodeURIComponent(sessionId)}`;
 }
@@ -132,13 +134,20 @@ export async function finishTurn(
 }
 
 /**
- * Note that a stop is about to be sent, so the control plane's stop failure is
- * recognised even if its completion arrives before the stop call returns.
+ * Note that a stop is about to be sent for the messages the session is running,
+ * so the control plane's stop failure for exactly those is recognised even if
+ * its completion arrives before the stop call returns.
  */
-export async function markStopRequested(env: Env, sessionId: string): Promise<void> {
-  await createKvCacheStore(env.SLACK_KV).put(getStopRequestedKey(sessionId), "1", {
-    ttlMs: STOP_REQUESTED_TTL_MS,
-  });
+export async function markStopRequested(
+  env: Env,
+  sessionId: string,
+  messageIds: string[]
+): Promise<void> {
+  const store = createKvCacheStore(env.SLACK_KV);
+  const key = getStopRequestedKey(sessionId);
+  const earlier = stopRequestedSchema.safeParse(await store.get(key, "json"));
+  const ids = new Set([...(earlier.success ? earlier.data : []), ...messageIds]);
+  await store.put(key, JSON.stringify([...ids]), { ttlMs: STOP_REQUESTED_TTL_MS });
 }
 
 /** The stop did not go through. */
@@ -162,7 +171,13 @@ export async function updateRunningAck(
   await writeRunningTurn(env, channel, threadTs, { ...turn, ack: { ...turn.ack, blocks } });
 }
 
-/** Whether a stop was recently requested for the session. */
-export async function isStopRequested(env: Env, sessionId: string): Promise<boolean> {
-  return (await createKvCacheStore(env.SLACK_KV).get(getStopRequestedKey(sessionId))) === "1";
+/** Whether a stop was recently requested while this message was running. */
+export async function isStopRequested(
+  env: Env,
+  sessionId: string,
+  messageId: string
+): Promise<boolean> {
+  const data = await createKvCacheStore(env.SLACK_KV).get(getStopRequestedKey(sessionId), "json");
+  const ids = stopRequestedSchema.safeParse(data);
+  return ids.success && ids.data.includes(messageId);
 }
