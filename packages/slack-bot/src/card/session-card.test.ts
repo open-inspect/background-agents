@@ -35,7 +35,7 @@ import { clearBotIdentityCache } from "../bot-identity";
 import { clearLocalCache } from "../classifier/repos";
 import { clearEnvironmentsLocalCache } from "../classifier/environments";
 import { STOP_SESSION_ACTION_ID } from "../messages/blocks";
-import { lookupRunningTurn, markTurnRunning } from "../sessions/running-turn-store";
+import { finishTurn, lookupRunningTurn, markTurnRunning } from "../sessions/running-turn-store";
 import { announceLaunchedSession } from "../sessions/session-launcher";
 import { settleRunningTurn } from "../sessions/stop-session";
 import { handlePullRequestState } from "./pr-state";
@@ -232,6 +232,37 @@ describe("session card", () => {
       slackFetch.mockRestore();
     });
 
+    it("settles the card when the completion lands between the marker and the card", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      const namespace = (env as unknown as { SESSION_CARD: object }).SESSION_CARD as unknown as {
+        get: (id: unknown) => { fetch: (url: string, init?: RequestInit) => Promise<Response> };
+      };
+      const realGet = namespace.get.bind(namespace);
+      let settled = false;
+      namespace.get = (id) => {
+        const stub = realGet(id);
+        return {
+          fetch: async (url, init) => {
+            if (!settled && JSON.parse(String(init?.body)).op === "create") {
+              settled = true;
+              await settleFirstTurn(env, { success: false, error: "Sandbox crashed" });
+            }
+            return stub.fetch(url, init);
+          },
+        };
+      };
+
+      await launch(env);
+
+      expect(settled).toBe(true);
+      await expect(getCard(env, "session-1")).resolves.toMatchObject({
+        state: "failed",
+        openTurns: [],
+      });
+      slackFetch.mockRestore();
+    });
+
     it("shows a pull request that was reported before the card existed", async () => {
       const slackFetch = mockSlackFetch();
       const env = makeSessionEnv();
@@ -289,6 +320,34 @@ describe("session card", () => {
       await expect(getCard(env, "session-1")).resolves.toMatchObject({
         state: "queued",
         openTurns: ["msg-2"],
+      });
+      slackFetch.mockRestore();
+    });
+  });
+
+  describe("a follow-up that finishes before it is accepted", () => {
+    it("is not added to the card as an open turn", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv([], { prompt: { messageId: "msg-2" } });
+      await seedCardThread(env);
+      await settleRunningTurn(env, {
+        channel: CHANNEL,
+        threadTs: THREAD,
+        sessionId: "session-1",
+        messageId: "msg-1",
+        success: true,
+        sessionCard: true,
+      });
+      // Its completion arrived first and left a tombstone.
+      await finishTurn(env, CHANNEL, THREAD, "session-1", "msg-2", "done");
+      const ctx = makeCtx();
+
+      await app.fetch(mention("<@B123> also add a test", "333.444", THREAD), env, ctx);
+      await flush(ctx);
+
+      await expect(getCard(env, "session-1")).resolves.toMatchObject({
+        state: "done",
+        openTurns: [],
       });
       slackFetch.mockRestore();
     });

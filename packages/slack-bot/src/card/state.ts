@@ -29,6 +29,8 @@ const cardPullRequestSchema = z.object({
   isDraft: z.boolean(),
   /** When this card first saw the pull request, for a stable row order. */
   seenAt: z.number(),
+  /** The control plane's revision of the last accepted snapshot; an older one is ignored. */
+  revision: z.number().optional(),
 });
 
 export type CardPullRequest = z.infer<typeof cardPullRequestSchema>;
@@ -92,6 +94,11 @@ export type CardEvent =
   | { type: "stop_requested"; by: string }
   | { type: "pull_request"; pullRequest: SlackPullRequestSnapshot };
 
+/** Whether a snapshot's revision is older than the one the card already holds. */
+export function isStaleRevision(stored: number | undefined, incoming: number | undefined): boolean {
+  return stored !== undefined && incoming !== undefined && incoming < stored;
+}
+
 /** Whether any tracked pull request is still open. */
 export function hasOpenPullRequest(card: Pick<CardState, "prs">): boolean {
   return Object.values(card.prs).some((pr) => pr.lifecycle === "open");
@@ -147,8 +154,8 @@ export function newCard(init: {
  * Rules the callers rely on:
  * - done, failed or stopped is set only when no other prompt is still in flight;
  * - a stop request changes nothing but the note of who asked: the turn's completion decides;
- * - a merged pull request never reopens. Snapshots are not ordered here: the control
- *   plane only sends one after its own monotonic guard accepted the change.
+ * - a merged pull request never reopens, and a snapshot with an older revision than the
+ *   row's is ignored (the control plane's callbacks can be delivered out of order).
  */
 export function reduceCard(card: CardState, event: CardEvent, now: number): CardState {
   switch (event.type) {
@@ -192,6 +199,8 @@ export function reduceCard(card: CardState, event: CardEvent, now: number): Card
       const incoming = event.pullRequest;
       const existing = card.prs[incoming.url];
       if (existing?.lifecycle === "merged" && incoming.lifecycle !== "merged") return card;
+      // Snapshots are delivered by independent callbacks, so an older one can arrive last.
+      if (isStaleRevision(existing?.revision, incoming.revision)) return card;
       const row: CardPullRequest = {
         number: incoming.number,
         repo: incoming.repo,
@@ -199,6 +208,9 @@ export function reduceCard(card: CardState, event: CardEvent, now: number): Card
         lifecycle: incoming.lifecycle,
         isDraft: incoming.isDraft,
         seenAt: existing?.seenAt ?? now,
+        ...(incoming.revision !== undefined || existing?.revision !== undefined
+          ? { revision: incoming.revision ?? existing?.revision }
+          : {}),
       };
       if (existing && JSON.stringify(existing) === JSON.stringify(row)) return card;
       const prs = { ...card.prs, [incoming.url]: row };

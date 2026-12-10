@@ -251,6 +251,7 @@ describe("artifactToSlackPullRequest", () => {
       repo: "octo/repo",
       lifecycle: "merged",
       isDraft: false,
+      revision: 300,
     });
   });
 

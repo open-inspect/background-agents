@@ -6,6 +6,7 @@ import {
   STEP_RENDER_INTERVAL_MS,
   type CardCreateInit,
 } from "./core";
+import { closeThreadSession, lookupThreadSession } from "../sessions/thread-session-store";
 import { createFakeCardStorage } from "./test-support";
 import { CARD_OPEN_PR_TTL_MS, CARD_TTL_MS, type CardState } from "./state";
 import type { Env } from "../types";
@@ -443,6 +444,68 @@ describe("session card core", () => {
       advance(CARD_TTL_MS);
       await core.alarm();
       expect(fake.values.size).toBe(0);
+    });
+  });
+
+  describe("ordering and closure", () => {
+    it("ignores a pull request snapshot with an older revision than the row's", async () => {
+      slackStub();
+      const { core, card } = setup();
+      await core.create(INIT);
+      await core.pullRequest({ ...PULL_REQUEST, lifecycle: "closed", revision: 20 });
+
+      const stale = await core.pullRequest({ ...PULL_REQUEST, lifecycle: "open", revision: 10 });
+
+      expect(stale.changed).toBe(false);
+      expect(card()?.prs[PULL_REQUEST.url]).toMatchObject({ lifecycle: "closed", revision: 20 });
+    });
+
+    it("keeps the newer of two pending snapshots for a card that does not exist yet", async () => {
+      slackStub();
+      const { core, card } = setup();
+      await core.pullRequest({ ...PULL_REQUEST, lifecycle: "closed", revision: 20 });
+      await core.pullRequest({ ...PULL_REQUEST, lifecycle: "open", revision: 10 });
+
+      await core.create(INIT);
+
+      expect(card()?.prs[PULL_REQUEST.url].lifecycle).toBe("closed");
+    });
+
+    it("extends the thread mapping for an open pull request queued before the card", async () => {
+      slackStub();
+      const { core, env } = setup();
+      await env.SLACK_KV.put(
+        `thread:${INIT.channel}:${INIT.threadTs}`,
+        JSON.stringify({
+          sessionId: INIT.sessionId,
+          repoId: "acme/app",
+          repoFullName: "acme/app",
+          model: "m",
+          createdAt: T0,
+        })
+      );
+      await core.pullRequest(PULL_REQUEST);
+
+      await core.create(INIT);
+
+      const mapping = await lookupThreadSession(env, INIT.channel, INIT.threadTs);
+      expect(mapping?.extendedTtl).toBeGreaterThan(0);
+    });
+
+    it("drops a deferred edit when the thread was closed before the alarm", async () => {
+      const slack = slackStub({
+        "chat.update": [{ status: 429, headers: { "retry-after": "5" } }, { ok: true }],
+      });
+      const { core, env, advance, card } = setup();
+      await core.create(INIT);
+      expect(card()?.dirtyAt).toBe(T0 + 5_000);
+      await closeThreadSession(env, INIT.channel, INIT.threadTs, INIT.sessionId);
+
+      advance(5_000);
+      await core.alarm();
+
+      expect(slack.methods("chat.update")).toHaveLength(1);
+      expect(card()?.dirtyAt).toBeUndefined();
     });
   });
 

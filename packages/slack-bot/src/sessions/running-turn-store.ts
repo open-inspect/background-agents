@@ -128,14 +128,15 @@ export async function finishTurn(
   messageId: string,
   outcome: TurnOutcome = "done"
 ): Promise<{ ack: RunningTurn["ack"] } | null> {
+  // Always leave a tombstone: a marker written late skips the message, and a card created
+  // or a turn accepted after this completion reads the outcome from it.
+  await createKvCacheStore(env.SLACK_KV).put(
+    getCompletedMessageKey(sessionId, messageId),
+    JSON.stringify({ outcome }),
+    { ttlMs: COMPLETED_MESSAGE_TTL_MS }
+  );
   const turn = await lookupRunningTurn(env, channel, threadTs);
   if (!turn || turn.sessionId !== sessionId || !turn.messageIds.includes(messageId)) {
-    // Not recorded (yet): leave a tombstone so a marker written late skips it.
-    await createKvCacheStore(env.SLACK_KV).put(
-      getCompletedMessageKey(sessionId, messageId),
-      JSON.stringify({ outcome }),
-      { ttlMs: COMPLETED_MESSAGE_TTL_MS }
-    );
     return null;
   }
   const remaining = turn.messageIds.filter((id) => id !== messageId);

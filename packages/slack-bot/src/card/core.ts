@@ -29,13 +29,16 @@ import {
   resolveCardEmoji,
   type CardEmoji,
 } from "./emoji";
+import { isThreadSessionClosed, setThreadSessionExtended } from "../sessions/thread-session-store";
 import { swapStateReaction } from "./reactions";
 import { desiredReaction, effectiveState, renderCard } from "./render";
 import {
   CARD_TTL_MS,
   cardExpiresAt,
   cardStateSchema,
+  hasOpenPullRequest,
   isRunning,
+  isStaleRevision,
   newCard,
   reduceCard,
   STEP_FRESH_MS,
@@ -150,6 +153,16 @@ export class SessionCardCore {
         };
         const card = await this.save(fresh, now);
         await this.finish(card, null, true, now);
+        // Pull requests queued before the card existed keep the thread mapping alive too.
+        if (hasOpenPullRequest(card)) {
+          await setThreadSessionExtended(
+            this.env,
+            init.channel,
+            init.threadTs,
+            init.sessionId,
+            true
+          ).catch((error: unknown) => this.failed("card.create.extend", error));
+        }
         return true;
       } catch (error) {
         log.warn("card.create", {
@@ -296,6 +309,12 @@ export class SessionCardCore {
           return;
         }
         if (card.dirtyAt && now >= card.dirtyAt) {
+          // The thread was closed (or its binding revoked) since the edit was deferred.
+          if (await isThreadSessionClosed(this.env, card.channel, card.threadTs, card.sessionId)) {
+            const { dirtyAt: _dropped, ...rest } = card;
+            await this.save(rest, now);
+            return;
+          }
           await this.finish(card, await this.loadStep(now), true, now);
           return;
         }
@@ -311,6 +330,9 @@ export class SessionCardCore {
     now: number
   ): Promise<void> {
     const kept = (await this.storage.get<SlackPullRequestSnapshot[]>(PENDING_PRS_KEY)) ?? [];
+    const held = kept.find((pr) => pr.url === pullRequest.url);
+    // An older snapshot arriving late must not replace the newer one already kept.
+    if (held && isStaleRevision(held.revision, pullRequest.revision)) return;
     const next = [...kept.filter((pr) => pr.url !== pullRequest.url), pullRequest].slice(
       -MAX_PENDING_PRS
     );

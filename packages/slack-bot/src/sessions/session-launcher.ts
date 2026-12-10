@@ -463,13 +463,13 @@ export async function announceLaunchedSession(
     });
     if (created) {
       // A turn that already finished (its completion beat this) must not leave a running card.
-      if (!marked) {
-        // The outcome the tombstone kept, so a failed or stopped first turn is not shown as done.
-        const outcome = await lookupCompletedOutcome(
-          env,
-          session.sessionId,
-          session.messageId
-        ).catch(() => null);
+      // The completion may also have landed after the marker was written but before the card
+      // existed, so the tombstone is read again now that the card can take the event.
+      // The outcome the tombstone kept means a failed or stopped first turn is not shown as done.
+      const outcome = await lookupCompletedOutcome(env, session.sessionId, session.messageId).catch(
+        () => null
+      );
+      if (!marked || outcome !== null) {
         await applyCardEvent(
           env,
           session.sessionId,

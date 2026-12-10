@@ -203,5 +203,6 @@ export function artifactToSlackPullRequest(
     repo: `${repoOwner}/${repoName}`,
     lifecycle: lifecycleState,
     isDraft: isDraft === true,
+    revision: artifact.updatedAt,
   };
 }

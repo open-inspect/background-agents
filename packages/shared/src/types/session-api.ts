@@ -96,6 +96,11 @@ export const slackPullRequestSnapshotSchema = z.object({
   title: z.string().optional(),
   lifecycle: z.enum(["open", "closed", "merged"]),
   isDraft: z.boolean(),
+  /**
+   * Monotonic per pull request (the artifact's update time in ms). Callbacks are scheduled
+   * independently and can arrive out of order; the receiver ignores a lower revision.
+   */
+  revision: z.number().int().nonnegative().optional(),
 });
 
 export type SlackPullRequestSnapshot = z.infer<typeof slackPullRequestSnapshotSchema>;

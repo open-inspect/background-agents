@@ -45,7 +45,7 @@ import {
 } from "../messages/context";
 import { storePendingRequest } from "../pending-requests/pending-request-store";
 import { deliverPrompt } from "../sessions/prompt-delivery";
-import { markTurnRunning } from "../sessions/running-turn-store";
+import { lookupCompletedOutcome, markTurnRunning } from "../sessions/running-turn-store";
 import { stopRunningTurn } from "../sessions/stop-session";
 import { checkPublicationAccess } from "../sessions/control-plane-client";
 import { resolveEnrolledSlackActor } from "../sessions/enrolled-actor";
@@ -410,11 +410,26 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       traceId,
     });
     if (promptResult.ok) {
+      // A fast follow-up can finish before it is accepted here; its completion already
+      // left a tombstone, and adding the finished message to the card would strand it.
+      const finished = existingSession.sessionCard
+        ? await lookupCompletedOutcome(
+            env,
+            existingSession.sessionId,
+            promptResult.data.messageId
+          ).catch(() => null)
+        : null;
+      const messageId = promptResult.data.messageId;
       const card = existingSession.sessionCard
-        ? await applyCardEvent(env, existingSession.sessionId, {
-            type: "turn_accepted",
-            messageId: promptResult.data.messageId,
-          })
+        ? await applyCardEvent(
+            env,
+            existingSession.sessionId,
+            finished === null
+              ? { type: "turn_accepted", messageId }
+              : finished === "stopped"
+                ? { type: "turn_stopped", messageId }
+                : { type: "turn_completed", messageId, success: finished !== "failed" }
+          )
         : null;
       await markTurnRunning(env, channel, threadTs, {
         sessionId: existingSession.sessionId,
