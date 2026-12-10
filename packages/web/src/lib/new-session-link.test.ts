@@ -65,6 +65,17 @@ describe("web intents", () => {
     expect(link?.prompt).toHaveLength(MAX_WEB_PROMPT_CHARS);
   });
 
+  it("does not leave half of a surrogate pair at the cap", () => {
+    const prompt = "x".repeat(MAX_WEB_PROMPT_CHARS - 1) + "😀";
+    const link = parseNewSessionLinkQuery(`?prompt=${encodeURIComponent(prompt)}`);
+    expect(link?.prompt).toBe("x".repeat(MAX_WEB_PROMPT_CHARS - 1));
+  });
+
+  it("ignores intent parameters in the fragment", () => {
+    expect(newSessionLinkHref("/?foo=bar#&prompt=Fix")).toBeNull();
+    expect(newSessionLinkHref("/?prompt=Fix#details")).toBe("/?prompt=Fix#details");
+  });
+
   it("accepts only home-path links that carry form values", () => {
     expect(newSessionLinkHref("/?repository=acme%2Fweb&prompt=hi")).toBe(
       "/?repository=acme%2Fweb&prompt=hi"

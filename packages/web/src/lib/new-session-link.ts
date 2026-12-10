@@ -68,6 +68,14 @@ function nonEmpty(value: string | null): string | null {
   return trimmed ? trimmed : null;
 }
 
+/** The prompt cut to the composer's limit, without leaving half of a surrogate pair. */
+function capPrompt(prompt: string): string {
+  if (prompt.length <= MAX_WEB_PROMPT_CHARS) return prompt;
+  const capped = prompt.slice(0, MAX_WEB_PROMPT_CHARS);
+  const last = capped.charCodeAt(capped.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? capped.slice(0, -1) : capped;
+}
+
 function distinctRepositories(values: string[]): string[] {
   const seen = new Set<string>();
   const repositories: string[] = [];
@@ -97,7 +105,7 @@ export function parseNewSessionLinkQuery(search: string): NewSessionLink | null 
   if (rawModel && !model) unknown.push(MODEL_PARAM);
 
   return {
-    prompt: rawPrompt ? rawPrompt.slice(0, MAX_WEB_PROMPT_CHARS) : null,
+    prompt: rawPrompt ? capPrompt(rawPrompt) : null,
     repositories,
     harness,
     model,
@@ -112,7 +120,12 @@ export function parseNewSessionLinkQuery(search: string): NewSessionLink | null 
  */
 export function newSessionLinkHref(href: string | undefined): string | null {
   if (!href || !href.startsWith(`${NEW_SESSION_LINK_PATH}?`)) return null;
-  const search = href.slice(NEW_SESSION_LINK_PATH.length);
+  // Only the query counts: the hook reads `location.search`, which excludes the fragment.
+  const fragmentStart = href.indexOf("#");
+  const search = href.slice(
+    NEW_SESSION_LINK_PATH.length,
+    fragmentStart === -1 ? undefined : fragmentStart
+  );
   return parseNewSessionLinkQuery(search) ? href : null;
 }
 

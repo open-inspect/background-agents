@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
 import type { ModelCategory, ValidModel } from "@open-inspect/shared/models";
+import { MAX_TARGET_REPOSITORIES } from "@open-inspect/shared/types/repositories";
 import type { Repo } from "@/hooks/use-repos";
 import { useNewSessionLink } from "./use-new-session-link";
 
@@ -202,16 +203,85 @@ describe("useNewSessionLink", () => {
     expect(props.selectHarness).toHaveBeenCalledExactlyOnceWith("claude");
   });
 
-  it("reports a harness without credentials and a model the agent cannot run", () => {
-    window.history.replaceState(null, "", "/?harness=codex&model=anthropic%2Fclaude-opus-5-5");
+  it("skips a model chosen for a harness the person cannot use", () => {
+    window.history.replaceState(null, "", "/?harness=codex&model=anthropic%2Fclaude-sonnet-5-5");
 
     const { props } = renderLink();
 
     expect(props.selectHarness).not.toHaveBeenCalled();
     expect(props.selectModel).not.toHaveBeenCalled();
-    expect(toastError).toHaveBeenCalledWith("The codex agent has no connected credential here.");
-    expect(toastError).toHaveBeenCalledWith(
+    expect(toastError).toHaveBeenCalledExactlyOnceWith(
+      "The codex agent has no connected credential here."
+    );
+  });
+
+  it("reports a model the current agent cannot run", () => {
+    window.history.replaceState(null, "", "/?model=anthropic%2Fclaude-opus-5-5");
+
+    const { props } = renderLink();
+
+    expect(props.selectModel).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith(
       "The model anthropic/claude-opus-5-5 is not available for this agent."
+    );
+  });
+
+  it("waits for credentials before checking a model-only link", () => {
+    window.history.replaceState(null, "", "/?model=anthropic%2Fclaude-opus-5-5");
+
+    const { props, rerender } = renderLink({ availableHarnesses: undefined });
+    expect(props.selectModel).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
+
+    rerender({
+      ...props,
+      availableHarnesses: ["opencode"],
+      modelOptions: [modelGroup("anthropic/claude-opus-5-5")],
+    });
+    expect(props.selectModel).toHaveBeenCalledExactlyOnceWith("anthropic/claude-opus-5-5");
+  });
+
+  it("selects one repository when two spellings name it", () => {
+    window.history.replaceState(null, "", "/?repository=web&repository=acme%2Fweb");
+
+    const { props } = renderLink();
+
+    expect(props.selectRepository).toHaveBeenCalledExactlyOnceWith("acme/web");
+    expect(props.selectRepositories).not.toHaveBeenCalled();
+  });
+
+  it("selects several repositories by their picker keys", () => {
+    window.history.replaceState(null, "", "/?repository=Acme%2FWeb&repository=acme%2Fapi");
+
+    const { props } = renderLink({ repos: [repo("Acme/Web"), repo("acme/api")] });
+
+    expect(props.selectRepositories).toHaveBeenCalledExactlyOnceWith(["acme/web", "acme/api"]);
+  });
+
+  it("refuses repositories that share a checkout name", () => {
+    window.history.replaceState(null, "", "/?repository=acme%2Fapi&repository=other%2Fapi");
+
+    const { props } = renderLink({ repos: [repo("acme/api"), repo("other/api")] });
+
+    expect(props.selectRepositories).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith(
+      "This link names repositories with the same name, which one session cannot use."
+    );
+  });
+
+  it("refuses more repositories than a session can use", () => {
+    const names = Array.from({ length: MAX_TARGET_REPOSITORIES + 1 }, (_, i) => `acme/r${i}`);
+    window.history.replaceState(
+      null,
+      "",
+      `/?${names.map((name) => `repository=${encodeURIComponent(name)}`).join("&")}`
+    );
+
+    const { props } = renderLink({ repos: names.map(repo) });
+
+    expect(props.selectRepositories).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith(
+      `This link names ${names.length} repositories; a session can use up to ${MAX_TARGET_REPOSITORIES}.`
     );
   });
 
