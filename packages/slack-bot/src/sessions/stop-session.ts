@@ -1,10 +1,16 @@
 import { updateMessage } from "@open-inspect/shared/slack";
 import { createLogger } from "../logger";
-import { buildSettledWorkingMessage, buildStoppedWorkingMessage } from "../messages/blocks";
+import { buildSettledWorkingMessage, buildStopRequestedWorkingMessage } from "../messages/blocks";
 import type { Env } from "../types";
 import { stopSession } from "./control-plane-client";
 import { resolveEnrolledSlackActor } from "./enrolled-actor";
-import { finishTurn, lookupRunningTurn, recordStopRequested } from "./running-turn-store";
+import {
+  clearStopRequested,
+  finishTurn,
+  lookupRunningTurn,
+  markStopRequested,
+  updateRunningAck,
+} from "./running-turn-store";
 
 const log = createLogger("handler");
 
@@ -14,7 +20,7 @@ const STOP_STALE_MESSAGE = "This session is no longer available from this channe
 export const NOT_RUNNING_MESSAGE = "This session isn't running right now.";
 
 export type StopOutcome =
-  | { kind: "stopped" }
+  | { kind: "requested" }
   /** Nothing is running in the thread (or not the session asked about); no request was made. */
   | { kind: "not_running" }
   /** The user is told why with `message`. */
@@ -54,6 +60,11 @@ export async function stopRunningTurn(
   const enrollment = await resolveEnrolledSlackActor(env, userId, traceId);
   if (!enrollment.ok) return { kind: "refused", message: enrollment.refusal };
 
+  // Noted first: a fast stop's failure completion can beat the response.
+  const noted = await markStopRequested(env, turn.sessionId).then(
+    () => true,
+    () => false
+  );
   const result = await stopSession(env, {
     sessionId: turn.sessionId,
     channel,
@@ -61,6 +72,7 @@ export async function stopRunningTurn(
     traceId,
   });
   if (!result.ok) {
+    if (noted) await clearStopRequested(env, turn.sessionId).catch(() => null);
     const message =
       result.reason === "forbidden"
         ? STOP_FORBIDDEN_MESSAGE
@@ -70,18 +82,12 @@ export async function stopRunningTurn(
     return { kind: "refused", message };
   }
 
-  await recordStopRequested(env, channel, threadTs, turn).catch((error: unknown) =>
-    log.warn("stop_session.record_failed", {
-      trace_id: traceId,
-      channel,
-      thread_ts: threadTs,
-      error: error instanceof Error ? error : new Error(String(error)),
-    })
-  );
+  // The control plane acknowledges a stop even when nothing was processing, so
+  // this only records the request; the turn's own completion is the outcome.
   if (turn.ack) {
-    const stopped = buildStoppedWorkingMessage(turn.ack.blocks, userId);
-    const update = await updateMessage(env.SLACK_BOT_TOKEN, channel, turn.ack.ts, stopped.text, {
-      blocks: stopped.blocks,
+    const requested = buildStopRequestedWorkingMessage(turn.ack.blocks, userId);
+    const update = await updateMessage(env.SLACK_BOT_TOKEN, channel, turn.ack.ts, requested.text, {
+      blocks: requested.blocks,
     }).catch(() => null);
     if (update && !update.ok) {
       log.warn("stop_session.ack_update_failed", {
@@ -90,9 +96,14 @@ export async function stopRunningTurn(
         message_ts: turn.ack.ts,
         slack_error: update.error,
       });
+    } else if (update) {
+      // So settling the turn keeps the notice when it removes the button.
+      await updateRunningAck(env, channel, threadTs, turn.sessionId, requested.blocks).catch(
+        () => null
+      );
     }
   }
-  return { kind: "stopped" };
+  return { kind: "requested" };
 }
 
 /**

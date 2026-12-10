@@ -132,23 +132,34 @@ export async function finishTurn(
 }
 
 /**
- * A stop succeeded. Which message it stopped is the control plane's to know, so
- * the marker is left for each completion to settle as usual; only the
- * acknowledgement is dropped, since the caller has just rewritten it. The
- * stop's failure completion is remembered so Slack does not post it.
+ * Note that a stop is about to be sent, so the control plane's stop failure is
+ * recognised even if its completion arrives before the stop call returns.
  */
-export async function recordStopRequested(
+export async function markStopRequested(env: Env, sessionId: string): Promise<void> {
+  await createKvCacheStore(env.SLACK_KV).put(getStopRequestedKey(sessionId), "1", {
+    ttlMs: STOP_REQUESTED_TTL_MS,
+  });
+}
+
+/** The stop did not go through. */
+export async function clearStopRequested(env: Env, sessionId: string): Promise<void> {
+  await createKvCacheStore(env.SLACK_KV).delete(getStopRequestedKey(sessionId));
+}
+
+/**
+ * Replace the acknowledgement's blocks while the session is still running. Does
+ * nothing once the marker is gone, so a settled turn is never brought back.
+ */
+export async function updateRunningAck(
   env: Env,
   channel: string,
   threadTs: string,
-  turn: RunningTurn
+  sessionId: string,
+  blocks: Array<Record<string, unknown>>
 ): Promise<void> {
-  const store = createKvCacheStore(env.SLACK_KV);
-  await store.put(getStopRequestedKey(turn.sessionId), "1", { ttlMs: STOP_REQUESTED_TTL_MS });
-  await writeRunningTurn(env, channel, threadTs, {
-    sessionId: turn.sessionId,
-    messageIds: turn.messageIds,
-  });
+  const turn = await lookupRunningTurn(env, channel, threadTs);
+  if (!turn?.ack || turn.sessionId !== sessionId) return;
+  await writeRunningTurn(env, channel, threadTs, { ...turn, ack: { ...turn.ack, blocks } });
 }
 
 /** Whether a stop was recently requested for the session. */

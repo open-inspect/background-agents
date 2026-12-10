@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   STOP_SESSION_ACTION_ID,
   buildSettledWorkingMessage,
-  buildStoppedWorkingMessage,
+  buildStopRequestedWorkingMessage,
   buildWorkingMessage,
   withoutStopButton,
 } from "./blocks";
@@ -47,11 +47,14 @@ describe("working message after the turn", () => {
     expect(buttons(settled).map((b) => b.action_id)).toEqual(["view_session"]);
   });
 
-  it("shows who stopped it and no Stop button", () => {
-    const stopped = buildStoppedWorkingMessage(running.blocks, "U123");
-    expect(JSON.stringify(stopped.blocks)).not.toContain(STOP_SESSION_ACTION_ID);
-    expect(JSON.stringify(stopped.blocks)).toContain("Stopped by <@U123>");
-    expect(stopped.text).toContain("Stopped by <@U123>");
+  it("shows who asked to stop and keeps the Stop button until the turn settles", () => {
+    const stopped = buildStopRequestedWorkingMessage(running.blocks, "U123");
+    expect(JSON.stringify(stopped.blocks)).toContain(STOP_SESSION_ACTION_ID);
+    expect(JSON.stringify(stopped.blocks)).toContain("Stop requested by <@U123>");
+    expect(stopped.text).toContain("Stop requested by <@U123>");
+    const settled = buildSettledWorkingMessage(stopped.blocks);
+    expect(JSON.stringify(settled.blocks)).not.toContain(STOP_SESSION_ACTION_ID);
+    expect(JSON.stringify(settled.blocks)).toContain("Stop requested by <@U123>");
   });
 
   it("removes an actions block that only held Stop", () => {

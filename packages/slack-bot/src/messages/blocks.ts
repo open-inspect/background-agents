@@ -179,22 +179,23 @@ export function buildSettledWorkingMessage(blocks: Array<Record<string, unknown>
   return { text: WORKING_MESSAGE_TEXT, blocks: withoutStopButton(blocks) };
 }
 
-/** The working message after someone stopped the session. */
-export function buildStoppedWorkingMessage(
+/**
+ * The working message once someone asked to stop. The control plane answers a
+ * stop before it knows whether anything was running, so this only says it was
+ * requested; the Stop button stays until the turn settles.
+ */
+export function buildStopRequestedWorkingMessage(
   blocks: Array<Record<string, unknown>>,
-  stoppedByUserId: string
+  requestedByUserId: string
 ): WorkingMessage {
-  const notice = `:octagonal_sign: Stopped by <@${stoppedByUserId}>`;
+  const notice = `:octagonal_sign: Stop requested by <@${requestedByUserId}>`;
   return {
     text: `${WORKING_MESSAGE_TEXT}\n${notice}`,
-    blocks: [
-      ...withoutStopButton(blocks),
-      { type: "context", elements: [{ type: "mrkdwn", text: notice }] },
-    ],
+    blocks: [...blocks, { type: "context", elements: [{ type: "mrkdwn", text: notice }] }],
   };
 }
 
-/** Thread reply confirming a stop. */
-export function formatStoppedNotice(stoppedByUserId: string): string {
-  return `Stopped by <@${stoppedByUserId}>.`;
+/** Thread reply acknowledging a stop request. */
+export function formatStopRequestedNotice(requestedByUserId: string): string {
+  return `Stop requested by <@${requestedByUserId}>.`;
 }

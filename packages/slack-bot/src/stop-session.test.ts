@@ -125,7 +125,7 @@ describe("stopping a session from Slack", () => {
   });
 
   describe("Stop button", () => {
-    it("stops the session as the clicking user and marks the message stopped", async () => {
+    it("stops the session as the clicking user and records the request on the message", async () => {
       const slackFetch = mockSlackFetch();
       const env = makeSessionEnv();
       stubStop(env);
@@ -144,14 +144,60 @@ describe("stopping a session from Slack", () => {
 
       const [update] = slackApiBodies(slackFetch, "chat.update");
       expect(update).toMatchObject({ channel: CHANNEL, ts: ACK_TS });
-      expect(JSON.stringify(update.blocks)).toContain("Stopped by <@U123>");
-      expect(JSON.stringify(update.blocks)).not.toContain(STOP_SESSION_ACTION_ID);
+      expect(JSON.stringify(update.blocks)).toContain("Stop requested by <@U123>");
+      // Only the turn settling takes the button off; a stop may have found nothing to stop.
+      expect(JSON.stringify(update.blocks)).toContain(STOP_SESSION_ACTION_ID);
       expect(slackApiBodies(slackFetch, "chat.postEphemeral")).toEqual([]);
-      // The turn's own completion settles the marker; its button is already gone.
-      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toEqual({
+      // The turn's own completion settles the marker, and the notice is kept in its blocks.
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toMatchObject({
         sessionId: "session-1",
         messageIds: ["msg-1"],
+        ack: { ts: ACK_TS },
       });
+      slackFetch.mockRestore();
+    });
+
+    it("notes the stop request before calling the control plane", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      const delegate = env.CONTROL_PLANE.fetch.getMockImplementation()!;
+      let notedAtStop: boolean | undefined;
+      env.CONTROL_PLANE.fetch.mockImplementation(async (input, init) => {
+        if (new URL(String(input)).pathname.endsWith("/stop")) {
+          notedAtStop = await isStopRequested(env, "session-1");
+          return Response.json({ status: "stopping" });
+        }
+        return delegate(input, init);
+      });
+      await seedThread(env, { running: true });
+      const ctx = makeCtx();
+
+      await app.fetch(clickStop("U123"), env, ctx);
+      await flush(ctx);
+
+      expect(notedAtStop).toBe(true);
+      slackFetch.mockRestore();
+    });
+
+    it("does not bring back a marker for a turn that settled during the stop", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      const delegate = env.CONTROL_PLANE.fetch.getMockImplementation()!;
+      env.CONTROL_PLANE.fetch.mockImplementation(async (input, init) => {
+        if (new URL(String(input)).pathname.endsWith("/stop")) {
+          // The turn completes while the stop request is in flight.
+          await settleRunningTurn(env, completion("msg-1"));
+          return Response.json({ status: "stopping" });
+        }
+        return delegate(input, init);
+      });
+      await seedThread(env, { running: true });
+      const ctx = makeCtx();
+
+      await app.fetch(clickStop("U123"), env, ctx);
+      await flush(ctx);
+
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toBeNull();
       slackFetch.mockRestore();
     });
 
@@ -175,6 +221,8 @@ describe("stopping a session from Slack", () => {
         }),
       ]);
       expect(slackApiBodies(slackFetch, "chat.update")).toEqual([]);
+      // A refused stop leaves no stop request behind.
+      await expect(isStopRequested(env, "session-1")).resolves.toBe(false);
       // Nothing was stopped, so the session is still marked running.
       await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.not.toBeNull();
       slackFetch.mockRestore();
@@ -257,7 +305,7 @@ describe("stopping a session from Slack", () => {
           expect.objectContaining({
             channel: CHANNEL,
             thread_ts: THREAD,
-            text: "Stopped by <@U123>.",
+            text: "Stop requested by <@U123>.",
           }),
         ]);
         slackFetch.mockRestore();
@@ -297,6 +345,21 @@ describe("stopping a session from Slack", () => {
 
       expect(stopCalls(env)).toEqual([]);
       expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toHaveLength(1);
+      slackFetch.mockRestore();
+    });
+
+    it("does not treat a message with inline flags as `stop`", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      stubStop(env);
+      await seedThread(env, { running: true });
+      const ctx = makeCtx();
+
+      await app.fetch(reply("<@B123> !model not-a-real-model stop"), env, ctx);
+      await flush(ctx);
+
+      expect(stopCalls(env)).toEqual([]);
+      expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([]);
       slackFetch.mockRestore();
     });
 
@@ -388,14 +451,16 @@ describe("stopping a session from Slack", () => {
 
       await expect(isStopRequested(env, "session-1")).resolves.toBe(true);
       // Both ids stay until their own completions settle them.
-      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toEqual({
-        sessionId: "session-1",
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toMatchObject({
         messageIds: ["msg-1", "msg-2"],
       });
-      // Settling the stopped turn must not overwrite the "Stopped by" message.
+      // Settling the last turn keeps the request notice and drops the button.
       await settleRunningTurn(env, completion("msg-1"));
       await settleRunningTurn(env, completion("msg-2"));
-      expect(slackApiBodies(slackFetch, "chat.update")).toHaveLength(1);
+      const updates = slackApiBodies(slackFetch, "chat.update");
+      expect(updates).toHaveLength(2);
+      expect(JSON.stringify(updates[1].blocks)).toContain("Stop requested by <@U123>");
+      expect(JSON.stringify(updates[1].blocks)).not.toContain(STOP_SESSION_ACTION_ID);
       await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toBeNull();
       slackFetch.mockRestore();
     });
