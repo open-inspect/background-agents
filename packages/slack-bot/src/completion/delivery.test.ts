@@ -123,10 +123,10 @@ describe("processSlackCompletion", () => {
     vi.mocked(deliverMediaArtifacts).mockReset();
   });
 
-  it("posts nothing for the failure of a message stopped from Slack, but clears the reaction", async () => {
+  it("posts nothing for the stop failure after a stop from Slack, but clears the reaction", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ok: true }));
     const env = makeEnv();
-    await env.SLACK_KV.put("stopped-message:session-1:message-1", "1");
+    await env.SLACK_KV.put("stop-requested:session-1", "1");
 
     await expect(
       processSlackCompletion(job({ success: false, error: "Execution was stopped" }), env)
@@ -136,6 +136,28 @@ describe("processSlackCompletion", () => {
     const urls = fetchMock.mock.calls.map(([input]) => String(input));
     expect(urls.some((url) => url.includes("chat.postMessage"))).toBe(false);
     expect(urls.some((url) => url.includes("reactions.remove"))).toBe(true);
+  });
+
+  it("still reports a different failure after a stop request", async () => {
+    vi.mocked(extractAgentResponse).mockResolvedValue({
+      textContent: "",
+      toolCalls: [],
+      artifacts: [],
+      mediaArtifacts: [],
+      success: false,
+      error: "Sandbox crashed",
+    });
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(Response.json({ ok: true, channel: "C123", ts: "333.444" }));
+    const env = makeEnv();
+    await env.SLACK_KV.put("stop-requested:session-1", "1");
+
+    await processSlackCompletion(job({ success: false, error: "Sandbox crashed" }), env);
+
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("chat.postMessage"))).toBe(
+      true
+    );
   });
 
   it("posts text, delivers media, reports failures, and clears the reaction", async () => {

@@ -30,11 +30,8 @@ import { clearBotIdentityCache } from "./bot-identity";
 import { clearLocalCache } from "./classifier/repos";
 import { clearEnvironmentsLocalCache } from "./classifier/environments";
 import { buildWorkingMessage, STOP_SESSION_ACTION_ID } from "./messages/blocks";
-import {
-  isStoppedMessage,
-  lookupRunningTurn,
-  markTurnRunning,
-} from "./sessions/running-turn-store";
+import { isStopRequested, lookupRunningTurn, markTurnRunning } from "./sessions/running-turn-store";
+import { announceLaunchedSession } from "./sessions/session-launcher";
 import { settleRunningTurn } from "./sessions/stop-session";
 
 const CHANNEL = "C123";
@@ -150,7 +147,11 @@ describe("stopping a session from Slack", () => {
       expect(JSON.stringify(update.blocks)).toContain("Stopped by <@U123>");
       expect(JSON.stringify(update.blocks)).not.toContain(STOP_SESSION_ACTION_ID);
       expect(slackApiBodies(slackFetch, "chat.postEphemeral")).toEqual([]);
-      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toBeNull();
+      // The turn's own completion settles the marker; its button is already gone.
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toEqual({
+        sessionId: "session-1",
+        messageIds: ["msg-1"],
+      });
       slackFetch.mockRestore();
     });
 
@@ -374,7 +375,7 @@ describe("stopping a session from Slack", () => {
       slackFetch.mockRestore();
     });
 
-    it("stops the processing message only and ignores its late completion", async () => {
+    it("records a stop request without guessing which message it stopped", async () => {
       const slackFetch = mockSlackFetch();
       const env = makeSessionEnv();
       stubStop(env);
@@ -385,17 +386,60 @@ describe("stopping a session from Slack", () => {
       await app.fetch(clickStop("U123"), env, ctx);
       await flush(ctx);
 
-      await expect(isStoppedMessage(env, "session-1", "msg-1")).resolves.toBe(true);
-      await expect(isStoppedMessage(env, "session-1", "msg-2")).resolves.toBe(false);
-      // The queued prompt still runs, so the session stays stoppable.
-      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toMatchObject({
-        messageIds: ["msg-2"],
+      await expect(isStopRequested(env, "session-1")).resolves.toBe(true);
+      // Both ids stay until their own completions settle them.
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toEqual({
+        sessionId: "session-1",
+        messageIds: ["msg-1", "msg-2"],
       });
-      // The stopped message's late failure must not delete the newer marker.
+      // Settling the stopped turn must not overwrite the "Stopped by" message.
       await settleRunningTurn(env, completion("msg-1"));
-      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toMatchObject({
-        messageIds: ["msg-2"],
-      });
+      await settleRunningTurn(env, completion("msg-2"));
+      expect(slackApiBodies(slackFetch, "chat.update")).toHaveLength(1);
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toBeNull();
+      slackFetch.mockRestore();
+    });
+
+    it("skips a marker written after its completion was already settled", async () => {
+      const env = makeSessionEnv();
+      await settleRunningTurn(env, completion("msg-1"));
+
+      await expect(
+        markTurnRunning(env, CHANNEL, THREAD, { sessionId: "session-1", messageId: "msg-1" })
+      ).resolves.toBe(false);
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toBeNull();
+      await expect(
+        markTurnRunning(env, CHANNEL, THREAD, { sessionId: "session-1", messageId: "msg-2" })
+      ).resolves.toBe(true);
+    });
+
+    it("offers no Stop button on a launch whose turn already finished", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      await settleRunningTurn(env, completion("msg-1"));
+
+      await announceLaunchedSession(
+        env,
+        {
+          channel: CHANNEL,
+          threadTs: THREAD,
+          ackTs: ACK_TS,
+          ownerUserId: "U123",
+          session: {
+            sessionId: "session-1",
+            messageId: "msg-1",
+            sessionDefaults: { model: TEST_MODELS.default },
+            differsFromUserDefaults: false,
+          },
+        },
+        vi.fn(),
+        "trace-1"
+      );
+
+      const [update] = slackApiBodies(slackFetch, "chat.update");
+      expect(JSON.stringify(update.blocks)).toContain("view_session");
+      expect(JSON.stringify(update.blocks)).not.toContain(STOP_SESSION_ACTION_ID);
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toBeNull();
       slackFetch.mockRestore();
     });
   });

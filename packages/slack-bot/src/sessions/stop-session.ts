@@ -4,7 +4,7 @@ import { buildSettledWorkingMessage, buildStoppedWorkingMessage } from "../messa
 import type { Env } from "../types";
 import { stopSession } from "./control-plane-client";
 import { resolveEnrolledSlackActor } from "./enrolled-actor";
-import { finishTurn, lookupRunningTurn, recordStoppedTurn } from "./running-turn-store";
+import { finishTurn, lookupRunningTurn, recordStopRequested } from "./running-turn-store";
 
 const log = createLogger("handler");
 
@@ -70,7 +70,7 @@ export async function stopRunningTurn(
     return { kind: "refused", message };
   }
 
-  await recordStoppedTurn(env, channel, threadTs, turn).catch((error: unknown) =>
+  await recordStopRequested(env, channel, threadTs, turn).catch((error: unknown) =>
     log.warn("stop_session.record_failed", {
       trace_id: traceId,
       channel,

@@ -21,6 +21,7 @@ import {
 } from "../attachments";
 import { getUserRepoBranchPreference } from "../branch-preferences";
 import {
+  buildSettledWorkingMessage,
   buildWorkingMessage,
   formatDisabledModelLaunchRefusal,
   formatHarnessLaunchRefusal,
@@ -415,21 +416,24 @@ export async function announceLaunchedSession(
     running: true,
   });
   // Marked before the message offers Stop, so a click always finds the turn.
-  await markTurnRunning(env, channel, threadTs, {
+  // A turn that already finished (its completion beat this) offers no Stop.
+  const marked = await markTurnRunning(env, channel, threadTs, {
     sessionId: session.sessionId,
     messageId: session.messageId,
     ack: { ts: ackTs, blocks: launched.blocks },
-  }).catch((error: unknown) =>
+  }).catch((error: unknown) => {
     log.warn("running_turn.mark_failed", {
       trace_id: traceId,
       channel,
       thread_ts: threadTs,
       session_id: session.sessionId,
       error: error instanceof Error ? error : new Error(String(error)),
-    })
-  );
-  await updateMessage(env.SLACK_BOT_TOKEN, channel, ackTs, launched.text, {
-    blocks: launched.blocks,
+    });
+    return true;
+  });
+  const shown = marked ? launched : buildSettledWorkingMessage(launched.blocks);
+  await updateMessage(env.SLACK_BOT_TOKEN, channel, ackTs, shown.text, {
+    blocks: shown.blocks,
   });
   scheduleStartingStatus(scheduleBackground, env, channel, threadTs, traceId);
 }

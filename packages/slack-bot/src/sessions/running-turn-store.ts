@@ -4,8 +4,7 @@
  * bot's service identity cannot read a session's status, so the bot keeps this
  * marker itself: a prompt's message id is added when the prompt is accepted and
  * removed when that message's completion is processed or the message is
- * stopped. The session is running while any message id remains. Messages run
- * in the order they were accepted, so the first is the one being processed.
+ * stopped. The session is running while any message id remains.
  *
  * It lives under its own key rather than inside the thread→session record,
  * which is rewritten read-modify-write on every prompt.
@@ -17,8 +16,13 @@ import type { Env } from "../types";
 
 /** Safety net for a marker whose completion never arrives; stopping stays harmless past it. */
 const RUNNING_TURN_TTL_MS = 6 * 60 * 60 * 1000;
-/** How long a stopped message's late failure completion is recognised and not posted. */
-const STOPPED_MESSAGE_TTL_MS = 60 * 60 * 1000;
+/** How long a stop request lets the control plane's stop failure go unposted. */
+const STOP_REQUESTED_TTL_MS = 5 * 60 * 1000;
+/** How long a completion remembers its message, for a marker written just after it. */
+const COMPLETED_MESSAGE_TTL_MS = 10 * 60 * 1000;
+
+/** The control plane's failure reason for an execution stopped on request. */
+export const STOP_FAILURE_ERROR = "Execution was stopped";
 
 const runningTurnSchema = z.object({
   sessionId: z.string().min(1),
@@ -38,8 +42,12 @@ function getRunningTurnKey(channel: string, threadTs: string): string {
   return `running-turn:${channel}:${threadTs}`;
 }
 
-function getStoppedMessageKey(sessionId: string, messageId: string): string {
-  return `stopped-message:${encodeURIComponent(sessionId)}:${encodeURIComponent(messageId)}`;
+function getStopRequestedKey(sessionId: string): string {
+  return `stop-requested:${encodeURIComponent(sessionId)}`;
+}
+
+function getCompletedMessageKey(sessionId: string, messageId: string): string {
+  return `completed-message:${encodeURIComponent(sessionId)}:${encodeURIComponent(messageId)}`;
 }
 
 /** The thread's running turn, or null. KV errors propagate so callers can tell "unknown" apart. */
@@ -71,14 +79,20 @@ async function writeRunningTurn(
 
 /**
  * Record an accepted prompt. A later prompt for the same session joins the
- * ones already running and keeps their acknowledgement.
+ * ones already running and keeps their acknowledgement. Returns false, writing
+ * nothing, when the prompt's completion was already processed: a fast turn can
+ * finish before its acceptance is recorded.
  */
 export async function markTurnRunning(
   env: Env,
   channel: string,
   threadTs: string,
   turn: { sessionId: string; messageId: string; ack?: RunningTurn["ack"] }
-): Promise<void> {
+): Promise<boolean> {
+  const store = createKvCacheStore(env.SLACK_KV);
+  if ((await store.get(getCompletedMessageKey(turn.sessionId, turn.messageId))) === "1") {
+    return false;
+  }
   const previous = await lookupRunningTurn(env, channel, threadTs).catch(() => null);
   const same = previous?.sessionId === turn.sessionId ? previous : undefined;
   await writeRunningTurn(env, channel, threadTs, {
@@ -86,12 +100,12 @@ export async function markTurnRunning(
     messageIds: [...(same?.messageIds ?? []), turn.messageId],
     ack: turn.ack ?? same?.ack,
   });
+  return true;
 }
 
 /**
  * A message's turn ended on its own. Returns the acknowledgement to settle when
- * that was the session's last running message, and null otherwise (including
- * for a message the marker no longer holds, such as a stopped one).
+ * that was the session's last running message, and null otherwise.
  */
 export async function finishTurn(
   env: Env,
@@ -101,7 +115,13 @@ export async function finishTurn(
   messageId: string
 ): Promise<{ ack: RunningTurn["ack"] } | null> {
   const turn = await lookupRunningTurn(env, channel, threadTs);
-  if (!turn || turn.sessionId !== sessionId || !turn.messageIds.includes(messageId)) return null;
+  if (!turn || turn.sessionId !== sessionId || !turn.messageIds.includes(messageId)) {
+    // Not recorded (yet): leave a tombstone so a marker written late skips it.
+    await createKvCacheStore(env.SLACK_KV).put(getCompletedMessageKey(sessionId, messageId), "1", {
+      ttlMs: COMPLETED_MESSAGE_TTL_MS,
+    });
+    return null;
+  }
   const remaining = turn.messageIds.filter((id) => id !== messageId);
   if (remaining.length > 0) {
     await writeRunningTurn(env, channel, threadTs, { ...turn, messageIds: remaining });
@@ -112,40 +132,26 @@ export async function finishTurn(
 }
 
 /**
- * The control plane stopped the message being processed, which is the first
- * one. Its failure completion is remembered so Slack does not post it, and the
- * message's Stop button goes with it; prompts queued behind it keep running.
+ * A stop succeeded. Which message it stopped is the control plane's to know, so
+ * the marker is left for each completion to settle as usual; only the
+ * acknowledgement is dropped, since the caller has just rewritten it. The
+ * stop's failure completion is remembered so Slack does not post it.
  */
-export async function recordStoppedTurn(
+export async function recordStopRequested(
   env: Env,
   channel: string,
   threadTs: string,
   turn: RunningTurn
 ): Promise<void> {
-  const [stoppedId, ...remaining] = turn.messageIds;
   const store = createKvCacheStore(env.SLACK_KV);
-  if (stoppedId) {
-    await store.put(getStoppedMessageKey(turn.sessionId, stoppedId), "1", {
-      ttlMs: STOPPED_MESSAGE_TTL_MS,
-    });
-  }
-  if (remaining.length > 0) {
-    await writeRunningTurn(env, channel, threadTs, {
-      sessionId: turn.sessionId,
-      messageIds: remaining,
-    });
-  } else {
-    await store.delete(getRunningTurnKey(channel, threadTs));
-  }
+  await store.put(getStopRequestedKey(turn.sessionId), "1", { ttlMs: STOP_REQUESTED_TTL_MS });
+  await writeRunningTurn(env, channel, threadTs, {
+    sessionId: turn.sessionId,
+    messageIds: turn.messageIds,
+  });
 }
 
-/** Whether a message was stopped from Slack, so its failure completion is expected noise. */
-export async function isStoppedMessage(
-  env: Env,
-  sessionId: string,
-  messageId: string
-): Promise<boolean> {
-  return (
-    (await createKvCacheStore(env.SLACK_KV).get(getStoppedMessageKey(sessionId, messageId))) === "1"
-  );
+/** Whether a stop was recently requested for the session. */
+export async function isStopRequested(env: Env, sessionId: string): Promise<boolean> {
+  return (await createKvCacheStore(env.SLACK_KV).get(getStopRequestedKey(sessionId))) === "1";
 }

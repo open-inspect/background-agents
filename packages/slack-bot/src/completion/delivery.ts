@@ -4,7 +4,7 @@ import { ProtectedReadError } from "@open-inspect/shared/completion/extractor";
 import type { Env } from "../types";
 import { createLogger } from "../logger";
 import { requirePublicationAccess } from "../sessions/control-plane-client";
-import { isStoppedMessage } from "../sessions/running-turn-store";
+import { isStopRequested, STOP_FAILURE_ERROR } from "../sessions/running-turn-store";
 import { settleRunningTurn } from "../sessions/stop-session";
 import { isThreadSessionClosed } from "../sessions/thread-session-store";
 import { buildCompletionBlocks, truncateError } from "./blocks";
@@ -98,9 +98,13 @@ export async function processSlackCompletion(
 
   try {
     if (await ackPostedDuplicate()) return { kind: "ack" };
-    // Someone stopped this message from Slack and the thread already says so;
-    // the control plane's failure for it is not news.
-    if (!job.success && (await isStoppedMessage(env, job.sessionId, job.messageId))) {
+    // Someone stopped the session from Slack and the thread already says so;
+    // the control plane's stop failure is not news.
+    if (
+      !job.success &&
+      job.error === STOP_FAILURE_ERROR &&
+      (await isStopRequested(env, job.sessionId))
+    ) {
       log.info("slack.completion.stopped", { ...base, outcome: "skipped" });
       shouldClearReaction = true;
       return { kind: "ack" };
