@@ -191,7 +191,7 @@ export function readSettings(env) {
     enableSlackBot: bool("ENABLE_SLACK_BOT"),
     slackBotToken: str("SLACK_BOT_TOKEN"),
     slackSigningSecret: str("SLACK_SIGNING_SECRET"),
-    // Fleet escalation buttons (all optional; the feature is inert unless FLEET_LINEAR_API_KEY, _CLIENT_ID and _CLIENT_SECRET are set).
+    // Fleet escalation buttons (all optional; the feature is inert unless FLEET_LINEAR_CLIENT_ID and _CLIENT_SECRET are set; FLEET_LINEAR_API_KEY optionally overrides the app token for reads).
     // The OPS_* pair is for when the Slack app that posts the escalations is not the bot's own app.
     opsSlackSigningSecret: str("OPS_SLACK_SIGNING_SECRET"),
     opsSlackBotToken: str("OPS_SLACK_BOT_TOKEN"),

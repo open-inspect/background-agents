@@ -16,6 +16,7 @@ interface Comment {
 }
 
 interface World {
+  readAuths: string[];
   slackEmail: string | null;
   linearUsers: Record<string, { id: string; name: string }>;
   labels: string[];
@@ -34,6 +35,7 @@ let world: World;
 
 function freshWorld(): World {
   return {
+    readAuths: [],
     slackEmail: "pat@example.com",
     linearUsers: { "pat@example.com": { id: "u-pat", name: "Pat Lee" } },
     labels: ["agent-escalated"],
@@ -119,6 +121,8 @@ function fakeFetch(input: string | URL | Request, init?: RequestInit) {
   const query = String(body.query);
   const vars = body.variables as Record<string, string & Record<string, unknown>>;
   const auth = (init?.headers as Record<string, string>).Authorization;
+  if (query.includes("email: { eq: $email }") || query.includes("issue(id"))
+    world.readAuths.push(auth);
   if (query.includes("email: { eq: $email }")) {
     const user = world.linearUsers[vars.email];
     return json({ data: { users: { nodes: user ? [user] : [] } } });
@@ -252,6 +256,20 @@ describe("escalation buttons", () => {
     env = { ...env, FLEET_LINEAR_CLIENT_SECRET: undefined } as Env;
     expect(await click("esc:approve")).toBeNull();
     expect(world.calls).toEqual([]);
+  });
+
+  it("reads with the optional read-only key when it is set", async () => {
+    await click("esc:approve");
+    expect(world.readAuths.length).toBeGreaterThan(0);
+    expect(new Set(world.readAuths)).toEqual(new Set(["lin_api_read"]));
+  });
+
+  it("reads with the app's own token when no read-only key is set", async () => {
+    env = { ...env, FLEET_LINEAR_API_KEY: undefined } as Env;
+    await click("esc:approve");
+    expect(world.readAuths.length).toBeGreaterThan(0);
+    expect(new Set(world.readAuths)).toEqual(new Set(["Bearer minted-token"]));
+    expect(writes()).toHaveLength(2);
   });
 
   it("ignores other action ids", async () => {

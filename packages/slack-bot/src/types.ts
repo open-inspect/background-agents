@@ -48,7 +48,7 @@ export interface Env {
   // messages is not this bot's own app.
   OPS_SLACK_SIGNING_SECRET?: string;
   OPS_SLACK_BOT_TOKEN?: string;
-  FLEET_LINEAR_API_KEY?: string; // read-only: clicker lookup and issue re-read
+  FLEET_LINEAR_API_KEY?: string; // optional read-only key; without it reads use the app token
   // The one Slack-decisions Linear app: its client credentials are exchanged at runtime for the write token.
   FLEET_LINEAR_CLIENT_ID?: string;
   FLEET_LINEAR_CLIENT_SECRET?: string;

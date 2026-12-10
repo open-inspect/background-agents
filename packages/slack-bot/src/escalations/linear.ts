@@ -97,9 +97,10 @@ async function appToken(env: Env): Promise<string> {
   return json.access_token;
 }
 
-// The read-only key (a personal API key goes bare); the app token writes (an OAuth token is a Bearer).
-const read = <T>(env: Env, query: string, variables: object) =>
-  gql<T>(env.FLEET_LINEAR_API_KEY ?? "", query, variables);
+// Reads use the optional read-only key when one is set (a personal API key goes bare), and otherwise
+// the Slack-decisions app's own token, so no person's key is needed; writes always use the app token.
+const read = async <T>(env: Env, query: string, variables: object) =>
+  gql<T>(env.FLEET_LINEAR_API_KEY || `Bearer ${await appToken(env)}`, query, variables);
 const write = async <T>(env: Env, query: string, variables: object) =>
   gql<T>(`Bearer ${await appToken(env)}`, query, variables);
 

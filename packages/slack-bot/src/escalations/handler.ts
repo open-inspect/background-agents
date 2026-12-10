@@ -29,10 +29,7 @@ const VERBS: Record<EscalationAction, string> = {
 /** The buttons are inert until the fleet's Linear credentials are set. */
 export function escalationsEnabled(env: Env): boolean {
   return Boolean(
-    env.FLEET_LINEAR_API_KEY &&
-    env.FLEET_LINEAR_CLIENT_ID &&
-    env.FLEET_LINEAR_CLIENT_SECRET &&
-    env.ESCALATION_LOCK
+    env.FLEET_LINEAR_CLIENT_ID && env.FLEET_LINEAR_CLIENT_SECRET && env.ESCALATION_LOCK
   );
 }
 
