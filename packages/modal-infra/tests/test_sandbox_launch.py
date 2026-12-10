@@ -111,6 +111,7 @@ async def test_launch_matrix_preserves_common_and_source_specific_behavior(
             "IMAGE_BUILD_MODE": "true",
             "TERMINAL_ENABLED": "false",
             "AGENT_SLACK_NOTIFY_ENABLED": "false",
+            "AGENT_ASK_USER_ENABLED": "false",
             "SESSION_CONFIG": "malicious",
             VNC_PASSWORD_ENV_VAR: "user-vnc-password",
             NOVNC_PORT_ENV_VAR: "9999",
@@ -118,6 +119,7 @@ async def test_launch_matrix_preserves_common_and_source_specific_behavior(
         "code_server_enabled": True,
         "vnc_enabled": True,
         "agent_slack_notify_enabled": True,
+        "agent_ask_user_enabled": True,
         "settings": settings,
     }
 

@@ -370,6 +370,10 @@ export function buildSandboxEnvVars(
     envVars.AGENT_SLACK_NOTIFY_ENABLED = "true";
   }
 
+  if (config.agentAskUserEnabled) {
+    envVars.AGENT_ASK_USER_ENABLED = "true";
+  }
+
   applyScmCloneEnv(envVars, options.scmIdentity);
 
   // Note: this builder never sets VCS_CLONE_TOKEN / GITHUB_TOKEN /

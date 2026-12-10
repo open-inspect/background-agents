@@ -40,6 +40,7 @@ def _config(args: argparse.Namespace, environ: dict[str, str]) -> ToolServerConf
         repo_manifest_path=Path(args.repo_manifest),
         has_repository=args.has_repository,
         slack_notify_enabled=environ.get("AGENT_SLACK_NOTIFY_ENABLED", "").lower() == "true",
+        ask_user_enabled=environ.get("AGENT_ASK_USER_ENABLED", "").lower() == "true",
     )
 
 

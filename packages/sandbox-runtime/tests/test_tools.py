@@ -44,6 +44,7 @@ def _tools(tmp_path: Path, handler, **config_overrides):
         repo_manifest_path=manifest,
         has_repository=config_overrides.get("has_repository", True),
         slack_notify_enabled=config_overrides.get("slack_notify_enabled", False),
+        ask_user_enabled=config_overrides.get("ask_user_enabled", False),
     )
     client = ControlPlaneToolClient(
         config, MagicMock(), httpx.AsyncClient(transport=httpx.MockTransport(transport_handler))
@@ -270,6 +271,54 @@ async def test_slack_notify_maps_status_to_reason(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_ask_user_posts_only_the_question_and_tells_the_agent_to_end_its_turn(
+    tmp_path: Path,
+) -> None:
+    tools, seen = _tools(tmp_path, lambda _r: httpx.Response(200, json={"ok": True}))
+    result = await tools.ask_user(
+        {
+            "question": "Migrate both?",
+            "options": ["Both", "Column only"],
+            "allow_free_text": False,
+            "channel": "C999",
+        }
+    )
+
+    assert seen[0].url.path == "/sessions/s1/ask-user"
+    assert json.loads(seen[0].content) == {
+        "question": "Migrate both?",
+        "options": ["Both", "Column only"],
+        "allowFreeText": False,
+    }
+    assert not result.is_error
+    assert (
+        _text(result) == "Question posted; end your turn — the answer arrives as the next message."
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status,body,reason",
+    [
+        (403, {"error": "not_slack_session"}, "not_slack_session"),
+        (403, {"error": "feature_disabled"}, "feature_disabled"),
+        (502, {"error": "delivery_failed"}, "delivery_failed"),
+        (500, {"unexpected": True}, "delivery_failed"),
+    ],
+)
+async def test_ask_user_failures_tell_the_agent_to_continue(
+    tmp_path: Path, status: int, body: dict, reason: str
+) -> None:
+    tools, _ = _tools(tmp_path, lambda _r: httpx.Response(status, json=body))
+    result = await tools.ask_user({"question": "Which?"})
+
+    assert result.is_error
+    envelope = json.loads(_text(result))
+    assert envelope["reason"] == reason
+    assert "continue" in envelope["agentMessage"].lower()
+
+
+@pytest.mark.asyncio
 async def test_upload_media_posts_multipart(tmp_path: Path) -> None:
     shot = tmp_path / "shot.png"
     shot.write_bytes(b"\x89PNG")
@@ -366,6 +415,20 @@ def test_build_tools_registers_the_gated_tools(tmp_path: Path) -> None:
     minimal = names(has_repository=False, slack_notify_enabled=False)
     assert "create-pull-request" not in minimal
     assert "slack-notify" not in minimal
+    assert "ask-user" not in minimal
+    assert "ask-user" not in everything
+    assert "ask-user" in names(ask_user_enabled=True)
+
+
+def test_ask_user_schema_caps_the_question_and_options(tmp_path: Path) -> None:
+    tools, _ = _tools(tmp_path, lambda _r: httpx.Response(200), ask_user_enabled=True)
+    tool = next(tool for tool in build_tools(tools.client) if tool.name == "ask-user")
+    properties = tool.input_schema["properties"]
+
+    assert tool.input_schema["required"] == ["question"]
+    assert properties["options"]["minItems"] == 2
+    assert properties["options"]["maxItems"] == 5
+    assert "channel" not in properties
 
 
 @pytest.mark.parametrize(

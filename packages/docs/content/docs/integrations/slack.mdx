@@ -102,6 +102,7 @@ sequenceDiagram
 | Follow the result              | Read the completion reply or open the full session with **View Session**  |
 | Review generated media         | Charts, screenshots, and small recordings can be attached to the thread   |
 | Ask the agent to post to Slack | Enable agent notifications, then explicitly ask the agent to post         |
+| Answer an agent question       | Click an answer button, or reply in the thread (needs agent questions)    |
 | Auto-trigger from a channel    | Watch a channel so matching messages start an automation                  |
 
 There are no slash commands. In channels, interactive requests need an `@mention`. Ordinary channel messages can only start work through a [Slack message automation](/automations/slack-messages).
@@ -352,6 +353,24 @@ The **Mentions policy** setting is workspace-wide and controls direct user menti
 | Strip  | Mentions are removed                                                                |
 
 Broadcast tokens (`@channel`, `@here`, `@everyone`, and subteam mentions) are always stripped from agent notifications.
+
+### Agent questions
+
+With **Agent questions in threads** on (global, off by default), an agent in a session started from Slack can ask the requester a question in that thread. The question mentions the requester and shows one button per option; replying in the thread answers too.
+
+```text
+@mention  I need your input: Migrate the legacy users table too?
+          [Migrate both]  [Column only]   or reply in this thread
+```
+
+- The agent ends its turn after asking. The answer arrives as the next prompt, `Answer to your question '<question>': <answer>`.
+- A reply in the thread needs no `@mention` while a question is open.
+- The first answer wins. The message then shows who answered and the buttons are removed.
+- Anyone who may prompt the session can answer; others get a private refusal.
+- One question is open at a time, and a new question replaces the previous one.
+- The tool is installed when a sandbox starts, so start a new session after turning the setting on.
+
+The destination is always the originating thread; the agent cannot pick a channel or user.
 
 ## Channel message triggers
 

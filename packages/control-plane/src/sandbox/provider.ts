@@ -146,6 +146,8 @@ export interface CreateSandboxConfig {
    * control-plane endpoint.
    */
   agentSlackNotifyEnabled?: boolean;
+  /** Whether to install the agent-initiated ask-user tool (Slack-originated sessions only). */
+  agentAskUserEnabled?: boolean;
   /** MCP servers to inject into the agent session */
   mcpServers?: RuntimeMcpServerConfig[];
   /** Sandbox settings (tunnel ports, etc.) resolved from integration settings */
@@ -251,6 +253,7 @@ export interface RestoreConfig {
   vncEnabled?: boolean;
   /** Resolved fresh on each restore — see CreateSandboxConfig. */
   agentSlackNotifyEnabled?: boolean;
+  agentAskUserEnabled?: boolean;
   /** Sandbox settings (tunnel ports, etc.) resolved from integration settings */
   sandboxSettings?: SandboxSettings;
   /** Previous logical allocation identity, used by providers supporting ambiguous-create recovery. */

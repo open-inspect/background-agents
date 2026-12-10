@@ -1956,4 +1956,87 @@ describe("CallbackNotificationService", () => {
       expect(slackFetch).not.toHaveBeenCalled();
     });
   });
+
+  describe("notifyAsk", () => {
+    const ASK = {
+      questionId: "q1",
+      question: "Which table?",
+      options: ["a", "b"],
+      allowFreeText: true,
+    };
+
+    function slackMessage(h: ReturnType<typeof createTestHarness>, context: object = {}) {
+      h.repository.getMessageCallbackContext.mockReturnValue({
+        source: "slack",
+        callback_context: JSON.stringify({
+          source: "slack",
+          ...SLACK_CALLBACK_CONTEXT,
+          requesterSlackId: "U1",
+          ...context,
+        }),
+      });
+    }
+
+    it("posts to the thread in the stored callback context, signed, never to a caller-chosen one", async () => {
+      const h = createTestHarness();
+      slackMessage(h);
+      h.slackBot.fetch.mockResolvedValue(Response.json({ ok: true, messageTs: "1.2" }));
+
+      await expect(h.service.notifyAsk("msg-1", ASK)).resolves.toEqual({ ok: true });
+
+      const [url, init] = h.slackBot.fetch.mock.calls[0];
+      expect(url).toBe("https://internal/callbacks/ask");
+      const body = JSON.parse(String(init?.body));
+      expect(body).toMatchObject({
+        kind: "slack.ask",
+        sessionId: "session-123",
+        questionId: "q1",
+        question: "Which table?",
+        options: ["a", "b"],
+        requesterSlackId: "U1",
+        context: { channel: "C123", threadTs: "1234.5678" },
+      });
+      // The body never carries the repository or model from the callback context.
+      expect(JSON.stringify(body)).not.toContain("secret/repository");
+      expect(await verifyCallbackSignature(body, "test-secret")).toBe(true);
+    });
+
+    it("refuses a message that did not come from Slack", async () => {
+      const h = createTestHarness();
+      h.repository.getMessageCallbackContext.mockReturnValue({
+        source: "web",
+        callback_context: null,
+      });
+
+      await expect(h.service.notifyAsk("msg-1", ASK)).resolves.toEqual({
+        ok: false,
+        reason: "not_slack_session",
+      });
+      expect(h.slackBot.fetch).not.toHaveBeenCalled();
+    });
+
+    it("refuses when the session may no longer post to the channel", async () => {
+      const h = createTestHarness();
+      slackMessage(h);
+      h.slackPostScope.getChannelBinding.mockResolvedValue({ teamId: "team-b" });
+
+      await expect(h.service.notifyAsk("msg-1", ASK)).resolves.toEqual({
+        ok: false,
+        reason: "session_scope_denied",
+      });
+      expect(h.slackBot.fetch).not.toHaveBeenCalled();
+    });
+
+    it("reports delivery failure without retrying a post that may have landed", async () => {
+      const h = createTestHarness();
+      slackMessage(h);
+      h.slackBot.fetch.mockResolvedValue(new Response("nope", { status: 502 }));
+
+      await expect(h.service.notifyAsk("msg-1", ASK)).resolves.toEqual({
+        ok: false,
+        reason: "delivery_failed",
+      });
+      expect(h.slackBot.fetch).toHaveBeenCalledTimes(1);
+    });
+  });
 });

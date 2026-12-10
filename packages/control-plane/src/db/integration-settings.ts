@@ -862,6 +862,7 @@ export class IntegrationSettingsStore {
             "mentionsPolicy",
             "unboundChannels",
             "requireLinkedGitHub",
+            "askUserTool",
             "routingRules",
             "sessionInstructions",
             "classificationModel",
@@ -886,6 +887,10 @@ export class IntegrationSettingsStore {
       typeof settings.requireLinkedGitHub !== "boolean"
     ) {
       throw new IntegrationSettingsValidationError("requireLinkedGitHub must be a boolean");
+    }
+
+    if (settings.askUserTool !== undefined && typeof settings.askUserTool !== "boolean") {
+      throw new IntegrationSettingsValidationError("askUserTool must be a boolean");
     }
 
     this.validateAgentSelection(settings, level);
@@ -1009,9 +1014,11 @@ export interface ResolvedIntegrationConfig<TRepo extends object = Record<string,
 export function resolveSlackSettings(raw: Partial<SlackGlobalSettings> | undefined): {
   agentNotificationsEnabled: boolean;
   mentionsPolicy: SlackMentionsPolicy;
+  askUserTool: boolean;
 } {
   return {
     agentNotificationsEnabled: raw?.agentNotificationsEnabled === true,
     mentionsPolicy: raw?.mentionsPolicy ?? DEFAULT_MENTIONS_POLICY,
+    askUserTool: raw?.askUserTool === true,
   };
 }
