@@ -48,7 +48,7 @@ import { isDirectMessageChannel } from "../dm-utils";
 import { createSession } from "./control-plane-client";
 import { getAuthoritativeSlackSettings, type SlackSettings } from "../slack-settings";
 import { deliverPrompt } from "./prompt-delivery";
-import { markTurnRunning } from "./running-turn-store";
+import { lookupCompletedOutcome, markTurnRunning } from "./running-turn-store";
 import { buildThreadSession, storeThreadSession } from "./thread-session-store";
 import {
   normalizeModelSelection,
@@ -464,11 +464,23 @@ export async function announceLaunchedSession(
     if (created) {
       // A turn that already finished (its completion beat this) must not leave a running card.
       if (!marked) {
-        await applyCardEvent(env, session.sessionId, {
-          type: "turn_completed",
-          messageId: session.messageId,
-          success: true,
-        });
+        // The outcome the tombstone kept, so a failed or stopped first turn is not shown as done.
+        const outcome = await lookupCompletedOutcome(
+          env,
+          session.sessionId,
+          session.messageId
+        ).catch(() => null);
+        await applyCardEvent(
+          env,
+          session.sessionId,
+          outcome === "stopped"
+            ? { type: "turn_stopped", messageId: session.messageId }
+            : {
+                type: "turn_completed",
+                messageId: session.messageId,
+                success: outcome !== "failed",
+              }
+        );
       } else {
         scheduleStartingStatus(scheduleBackground, env, channel, threadTs, traceId);
       }

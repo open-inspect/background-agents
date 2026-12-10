@@ -36,7 +36,9 @@ import { clearLocalCache } from "../classifier/repos";
 import { clearEnvironmentsLocalCache } from "../classifier/environments";
 import { STOP_SESSION_ACTION_ID } from "../messages/blocks";
 import { lookupRunningTurn, markTurnRunning } from "../sessions/running-turn-store";
+import { announceLaunchedSession } from "../sessions/session-launcher";
 import { settleRunningTurn } from "../sessions/stop-session";
+import { handlePullRequestState } from "./pr-state";
 import { applyCardEvent, createSessionCard, loadCard as getCard } from "./update";
 
 const CHANNEL = "C123";
@@ -168,6 +170,91 @@ describe("session card", () => {
       await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toMatchObject({
         ack: { ts: ACK_TS },
       });
+      slackFetch.mockRestore();
+    });
+  });
+
+  describe("a card created after the first turn already settled", () => {
+    const launch = (env: Parameters<typeof announceLaunchedSession>[0]) =>
+      announceLaunchedSession(
+        env,
+        {
+          channel: CHANNEL,
+          threadTs: THREAD,
+          ackTs: ACK_TS,
+          ownerUserId: "U123",
+          originTs: THREAD,
+          session: {
+            sessionId: "session-1",
+            messageId: "msg-1",
+            sessionDefaults: { model: TEST_MODELS.default },
+            differsFromUserDefaults: false,
+            repoFullName: "acme/app",
+            sessionCard: true,
+          },
+        },
+        vi.fn(),
+        "trace-1"
+      );
+    const settleFirstTurn = (
+      env: Parameters<typeof settleRunningTurn>[0],
+      result: { success: boolean; error?: string }
+    ) =>
+      settleRunningTurn(env, {
+        channel: CHANNEL,
+        threadTs: THREAD,
+        sessionId: "session-1",
+        messageId: "msg-1",
+        sessionCard: true,
+        ...result,
+      });
+
+    it.each([
+      ["a failed turn", { success: false, error: "Sandbox crashed" }, "failed", "*Failed*"],
+      [
+        "a stopped turn",
+        { success: false, error: "Execution was stopped" },
+        "stopped",
+        "*Stopped*",
+      ],
+      ["a finished turn", { success: true }, "done", "*Done*"],
+    ] as const)("keeps the outcome of %s", async (_name, result, state, label) => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      await settleFirstTurn(env, result);
+
+      await launch(env);
+
+      await expect(getCard(env, "session-1")).resolves.toMatchObject({ state, openTurns: [] });
+      expect(JSON.stringify(slackApiBodies(slackFetch, "chat.update").at(-1)?.blocks)).toContain(
+        label
+      );
+      slackFetch.mockRestore();
+    });
+
+    it("shows a pull request that was reported before the card existed", async () => {
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv();
+      await handlePullRequestState(env, {
+        sessionId: "session-1",
+        channel: CHANNEL,
+        threadTs: THREAD,
+        pullRequest: {
+          number: 42,
+          url: "https://github.com/acme/app/pull/42",
+          repo: "acme/app",
+          title: "Fix it",
+          lifecycle: "open",
+          isDraft: false,
+        },
+      });
+      expect(slackApiBodies(slackFetch, "chat.update")).toEqual([]);
+
+      await launch(env);
+
+      expect(JSON.stringify(slackApiBodies(slackFetch, "chat.update").at(-1)?.blocks)).toContain(
+        "#42 Fix it"
+      );
       slackFetch.mockRestore();
     });
   });

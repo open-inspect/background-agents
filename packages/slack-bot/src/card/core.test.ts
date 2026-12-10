@@ -404,6 +404,48 @@ describe("session card core", () => {
     });
   });
 
+  describe("a pull request that outruns the card", () => {
+    it("is kept without rendering and shows when the card is created", async () => {
+      const slack = slackStub();
+      const { core, card } = setup();
+
+      await expect(core.pullRequest(PULL_REQUEST)).resolves.toMatchObject({
+        card: null,
+        changed: false,
+        claimedMerge: false,
+      });
+      expect(slack.calls).toEqual([]);
+
+      await core.create(INIT);
+      expect(Object.keys(card()?.prs ?? {})).toEqual([PULL_REQUEST.url]);
+      expect(JSON.stringify(slack.methods("chat.update")[0].blocks)).toContain("#42 Fix it");
+    });
+
+    it("keeps the latest state per pull request, and does not announce a merge that came first", async () => {
+      slackStub();
+      const { core, card } = setup();
+      await core.pullRequest(PULL_REQUEST);
+      await core.pullRequest({ ...PULL_REQUEST, lifecycle: "merged" });
+
+      await core.create(INIT);
+
+      expect(card()?.prs[PULL_REQUEST.url].lifecycle).toBe("merged");
+      expect((await core.pullRequest({ ...PULL_REQUEST, lifecycle: "merged" })).claimedMerge).toBe(
+        false
+      );
+    });
+
+    it("is dropped by the alarm when the card never comes", async () => {
+      slackStub();
+      const { core, fake, advance } = setup();
+      await core.pullRequest(PULL_REQUEST);
+      expect(fake.alarm()).toBe(T0 + CARD_TTL_MS);
+      advance(CARD_TTL_MS);
+      await core.alarm();
+      expect(fake.values.size).toBe(0);
+    });
+  });
+
   describe("merge announcements", () => {
     const merged = { ...PULL_REQUEST, lifecycle: "merged" as const };
 

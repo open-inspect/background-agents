@@ -32,6 +32,7 @@ import {
 import { swapStateReaction } from "./reactions";
 import { desiredReaction, effectiveState, renderCard } from "./render";
 import {
+  CARD_TTL_MS,
   cardExpiresAt,
   cardStateSchema,
   isRunning,
@@ -63,6 +64,9 @@ const CHANNEL_GONE_ERRORS = new Set(["channel_not_found", "is_archived", "not_in
 
 const CARD_KEY = "card";
 const STEP_KEY = "step";
+/** Pull requests reported before the card exists, applied when it is created. */
+const PENDING_PRS_KEY = "pending-prs";
+const MAX_PENDING_PRS = 20;
 
 /** The part of Durable Object storage the card uses, so tests can supply their own. */
 export interface CardStorage {
@@ -132,7 +136,19 @@ export class SessionCardCore {
     return this.serial(async () => {
       const now = this.clock();
       try {
-        const card = await this.save(newCard({ ...init, now }), now);
+        const pending = await this.takePendingPullRequests();
+        let fresh = newCard({ ...init, now });
+        for (const pullRequest of pending) {
+          fresh = reduceCard(fresh, { type: "pull_request", pullRequest }, now);
+        }
+        // A merge that happened before the card existed is not announced late.
+        fresh = {
+          ...fresh,
+          mergedNoticed: Object.entries(fresh.prs)
+            .filter(([, pr]) => pr.lifecycle === "merged")
+            .map(([url]) => url),
+        };
+        const card = await this.save(fresh, now);
         await this.finish(card, null, true, now);
         return true;
       } catch (error) {
@@ -171,7 +187,11 @@ export class SessionCardCore {
       const now = this.clock();
       try {
         const card = await this.loadCard();
-        if (!card) return { card: null, changed: false, claimedMerge: false };
+        if (!card) {
+          // The pull request outran the card: keep it, without rendering, for `create`.
+          await this.keepPendingPullRequest(pullRequest, now);
+          return { card: null, changed: false, claimedMerge: false };
+        }
         const reduced = reduceCard(card, { type: "pull_request", pullRequest }, now);
         const row = reduced.prs[pullRequest.url];
         const claimedMerge =
@@ -266,7 +286,11 @@ export class SessionCardCore {
       const now = this.clock();
       try {
         const card = await this.loadCard();
-        if (!card) return;
+        if (!card) {
+          // Only pull requests kept for a card that never came: drop them.
+          await this.storage.deleteAll();
+          return;
+        }
         if (now >= cardExpiresAt(card)) {
           await this.storage.deleteAll();
           return;
@@ -280,6 +304,25 @@ export class SessionCardCore {
         this.failed("card.alarm", error);
       }
     });
+  }
+
+  private async keepPendingPullRequest(
+    pullRequest: SlackPullRequestSnapshot,
+    now: number
+  ): Promise<void> {
+    const kept = (await this.storage.get<SlackPullRequestSnapshot[]>(PENDING_PRS_KEY)) ?? [];
+    const next = [...kept.filter((pr) => pr.url !== pullRequest.url), pullRequest].slice(
+      -MAX_PENDING_PRS
+    );
+    await this.storage.put(PENDING_PRS_KEY, next);
+    // Nothing else would ever clear them if the card is never created.
+    await this.storage.setAlarm(now + CARD_TTL_MS);
+  }
+
+  private async takePendingPullRequests(): Promise<SlackPullRequestSnapshot[]> {
+    const kept = (await this.storage.get<SlackPullRequestSnapshot[]>(PENDING_PRS_KEY)) ?? [];
+    if (kept.length > 0) await this.storage.put(PENDING_PRS_KEY, []);
+    return kept;
   }
 
   private failed(event: string, error: unknown, detail?: string): null {

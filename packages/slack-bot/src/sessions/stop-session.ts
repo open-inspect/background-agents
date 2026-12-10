@@ -144,11 +144,19 @@ export async function settleRunningTurn(
 ): Promise<void> {
   const { channel, threadTs, sessionId, messageId, success, traceId } = job;
   try {
-    const finished = await finishTurn(env, channel, threadTs, sessionId, messageId);
+    const stopped = isExecutionStoppedFailure(job);
+    const finished = await finishTurn(
+      env,
+      channel,
+      threadTs,
+      sessionId,
+      messageId,
+      stopped ? "stopped" : success ? "done" : "failed"
+    );
     // With a card, it alone shows the turn's end: a stop failure settles it as stopped, and
     // anything else as done or failed. Without one, the acknowledgement does.
     if (job.sessionCard) {
-      const event: CardEvent = isExecutionStoppedFailure(job)
+      const event: CardEvent = stopped
         ? { type: "turn_stopped", messageId }
         : { type: "turn_completed", messageId, success };
       if (await applyCardEvent(env, sessionId, event)) return;
