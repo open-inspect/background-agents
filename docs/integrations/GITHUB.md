@@ -36,19 +36,22 @@ App or deploying the bot worker, start with
 | Customize behavior        | Set repository scope, trigger users, models, and custom instructions       |
 
 To start a review, use auto-review, request a review from the bot, or post a review command as a PR
-conversation comment: `/oi-review`, or a mention of the bot followed by `review` (for example
-`@my-app[bot] review`). On a PR the bot has already reviewed, GitHub's re-request button on that
-reviewer also starts a fresh review; with a [separate reviewer App](#optional-separate-reviewer-app)
-the button names the reviewer App, and both logins are accepted.
+conversation comment that starts with `/oi-review`, or that mentions the bot and, with the mentions
+removed, starts with the word `review` in any case (for example `@my-app[bot] review`). On a PR the
+bot has already reviewed, GitHub's re-request button on that reviewer also starts a fresh review;
+with a [separate reviewer App](#optional-separate-reviewer-app) the button names the reviewer App,
+and both logins are accepted.
 
 A review command starts the same review a review request does, under the same trigger-user and team
 checks, and replaces an in-flight review of the PR. It exists because GitHub's API cannot request a
 review from a GitHub App, so an automation or agent that pushes a fix has no other way to ask for a
 fresh review. `/oi-review` needs no mention, which GitHub does not autocomplete for an App's bot
-login. The command must be the whole comment, and it only triggers the review: its text is not
-passed to the agent. A comment with anything else in it is not a command: with a mention, it is an
-ordinary `@mention` request, including `review` followed by more words; without one, the bot ignores
-it.
+login. Text after the command, such as an agent's attribution footer, still leaves it a command, and
+the command only triggers the review: none of the comment's text is passed to the agent. A comment
+whose text starts with anything else is not a command: with a mention, it is an ordinary `@mention`
+request; without one, the bot ignores it. The webhook App's own review command is honoured, so an
+automation that pushes a fix as the App can ask for the fresh review its push needs; the App's login
+must still pass the trigger-user gate, as for auto-review of its own PRs.
 
 ---
 
@@ -121,10 +124,10 @@ PR. An optional separate reviewer App lets the review approve those PRs instead.
 authored by the reviewer App itself still only comment. Allowing the login only passes the bot's
 trigger gate: the request still acts as the App's bot account, which cannot sign in on the web, so
 Open-Inspect admits it only if that account is already known to the workspace or unsafe allow-all is
-in effect (see [Bot enrollment](../AUTH.md#bot-enrollment)). Pull requests that an automation run's
-own prompt opens are authored by the App (see [Commit Signing](#commit-signing)), so auto-review
-skips them by default, and without a reviewer App any review the bot submits on them can only
-comment.
+in effect (see [Bot enrollment](../AUTH.md#bot-enrollment)). Comments from the webhook App itself
+are still ignored, except its review command. Pull requests that an automation run's own prompt
+opens are authored by the App (see [Commit Signing](#commit-signing)), so auto-review skips them by
+default, and without a reviewer App any review the bot submits on them can only comment.
 
 ### Optional Separate Reviewer App
 
@@ -238,7 +241,8 @@ existing session the way Slack thread replies do. The agent still reads the curr
 when it needs context.
 
 Comment-triggered actions only run on pull requests. Mentions on ordinary GitHub issues are ignored.
-Comments from the bot itself are also ignored so the bot does not respond to its own output.
+Comments from the bot itself are also ignored so the bot does not respond to its own output; its own
+review command is the one exception, since a review answers with a PR review, not a comment.
 
 ### Team Routing for Mentions
 

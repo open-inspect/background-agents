@@ -2,6 +2,14 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## December 10, 2026
+
+**Review commands that carry more text, and from the bot itself.** A PR comment that mentions the
+bot and starts with `review` in any case, or starts with `/oi-review`, now starts a review even with
+text after it, such as an agent's attribution footer. The bot's own review command is no longer
+ignored, so an automation that pushes a fix as the App can ask for the fresh review a stale-review
+rule needs before the PR can merge.
+
 ## December 9, 2026
 
 **GitHub mentions on PRs from workspace-owned sessions.** When the workspace requires a team for new
