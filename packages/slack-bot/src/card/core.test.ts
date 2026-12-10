@@ -460,6 +460,19 @@ describe("session card core", () => {
       expect(card()?.prs[PULL_REQUEST.url]).toMatchObject({ lifecycle: "closed", revision: 20 });
     });
 
+    it("ignores a turn_accepted that arrives after its own completion", async () => {
+      slackStub();
+      const { core, card } = setup();
+      await core.create(INIT);
+      await core.event(completed());
+      expect(card()).toMatchObject({ state: "done", openTurns: [] });
+
+      await core.event(completed("msg-2"));
+      await core.event({ type: "turn_accepted", messageId: "msg-2" });
+
+      expect(card()).toMatchObject({ state: "done", openTurns: [] });
+    });
+
     it("keeps the newer of two pending snapshots for a card that does not exist yet", async () => {
       slackStub();
       const { core, card } = setup();

@@ -878,6 +878,9 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
               title: input.title,
               lifecycle: result.state === "draft" ? "open" : result.state,
               isDraft: result.state === "draft",
+              // The artifact's own update time, as lifecycle snapshots carry, so a later
+              // snapshot (or a stale one) is ordered against this one.
+              revision: result.updatedAt,
             }),
           {
             name: "callback.notify_pull_request_state",

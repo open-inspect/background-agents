@@ -76,14 +76,14 @@ describe("reduceCard: turns", () => {
     const working = card({ state: "working" });
     expect(
       reduceCard(working, { type: "turn_completed", messageId: "other", success: true }, NOW)
-    ).toEqual(working);
+    ).toEqual({ ...working, completedEarly: ["other"] });
   });
 
   it("never changes a finished card for a duplicate completion", () => {
     const failed = card({ state: "failed", openTurns: [] });
     expect(
       reduceCard(failed, { type: "turn_completed", messageId: "msg-1", success: true }, NOW)
-    ).toEqual(failed);
+    ).toEqual({ ...failed, completedEarly: ["msg-1"] });
   });
 
   it("settles a stale running card with nothing open on a completion it never saw", () => {
@@ -142,10 +142,13 @@ describe("reduceCard: stop", () => {
 
   it("ignores a duplicate completion once settled", () => {
     const stopped = reduceCard(card(), { type: "turn_stopped", messageId: "msg-1" }, NOW);
-    expect(reduceCard(stopped, { type: "turn_stopped", messageId: "msg-1" }, NOW)).toBe(stopped);
+    expect(reduceCard(stopped, { type: "turn_stopped", messageId: "msg-1" }, NOW)).toMatchObject({
+      state: "stopped",
+      openTurns: [],
+    });
     expect(
       reduceCard(stopped, { type: "turn_completed", messageId: "msg-1", success: false }, NOW)
-    ).toBe(stopped);
+    ).toMatchObject({ state: "stopped", openTurns: [] });
   });
 });
 

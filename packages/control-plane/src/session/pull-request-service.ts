@@ -79,6 +79,8 @@ export type CreatePullRequestResult =
        * reused: the branch was force-pushed and no new PR was created.
        */
       updated: boolean;
+      /** The artifact's update time (ms): the revision Slack orders this pull request's snapshots by. */
+      updatedAt: number;
     }
   | { kind: "error"; status: number; error: string };
 
@@ -366,6 +368,7 @@ export class SessionPullRequestService {
           headBranch: sanitizedHeadBranch,
           baseBranch: existingOpenPr.baseBranch,
           updated: true,
+          updatedAt: Date.now(),
         };
       }
 
@@ -443,6 +446,7 @@ export class SessionPullRequestService {
         headBranch: sanitizedHeadBranch,
         baseBranch,
         updated: false,
+        updatedAt: now,
       };
     } catch (error) {
       this.deps.log.error("PR creation failed", {

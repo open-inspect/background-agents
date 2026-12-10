@@ -13,6 +13,9 @@ import { z } from "zod";
 export const CARD_STATES = ["queued", "working", "done", "failed", "stopped"] as const;
 export type CardStateName = (typeof CARD_STATES)[number];
 
+/** The most early completions a card remembers. */
+const MAX_COMPLETED_EARLY = 20;
+
 /** The most pull requests one card tracks; older ones fall off. */
 const MAX_TRACKED_PULL_REQUESTS = 20;
 /** The step line is only worth showing while it is fresh. */
@@ -56,6 +59,11 @@ export const cardStateSchema = z.object({
   stopRequestedBy: z.string().optional(),
   /** Control-plane message ids with a prompt in flight. */
   openTurns: z.array(z.string()),
+  /**
+   * Recent message ids whose completion arrived before the card knew the turn. A late
+   * `turn_accepted` for one of them is ignored, so a finished turn is never reopened.
+   */
+  completedEarly: z.array(z.string()).optional(),
   /** The state emoji currently on `originTs`, so a swap removes exactly that one. */
   reaction: z.string().nullable(),
   prs: z.record(z.string(), cardPullRequestSchema),
@@ -160,6 +168,7 @@ export function newCard(init: {
 export function reduceCard(card: CardState, event: CardEvent, now: number): CardState {
   switch (event.type) {
     case "turn_accepted": {
+      if (card.completedEarly?.includes(event.messageId)) return card;
       const openTurns = card.openTurns.includes(event.messageId)
         ? card.openTurns
         : [...card.openTurns, event.messageId];
@@ -178,11 +187,20 @@ export function reduceCard(card: CardState, event: CardEvent, now: number): Card
     case "turn_stopped": {
       const wasOpen = card.openTurns.includes(event.messageId);
       const openTurns = card.openTurns.filter((id) => id !== event.messageId);
+      // A completion for a turn the card has not been told about yet is remembered, so its
+      // acceptance arriving afterwards does not reopen it.
+      const completedEarly =
+        wasOpen || card.completedEarly?.includes(event.messageId)
+          ? card.completedEarly
+          : [...(card.completedEarly ?? []), event.messageId].slice(-MAX_COMPLETED_EARLY);
       // A completion the card never opened (a duplicate, or one that predates it) can only
       // settle a card that has nothing else running and is still claiming to run.
-      if (!wasOpen && !(openTurns.length === 0 && isRunning(card.state))) return card;
+      if (!wasOpen && !(openTurns.length === 0 && isRunning(card.state))) {
+        return completedEarly === card.completedEarly ? card : { ...card, completedEarly };
+      }
       // The request is spent once a turn ends: it was what stopped it, or it came too late.
-      const { stopRequestedBy, ...rest } = card;
+      const { stopRequestedBy, ...base } = card;
+      const rest = completedEarly ? { ...base, completedEarly } : base;
       if (openTurns.length > 0) return { ...rest, openTurns };
       if (event.type === "turn_stopped") {
         return {
