@@ -79,6 +79,13 @@ const RETIRED_CLASSIFIER_SECRETS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "BEDR
 
 // Durable Object migrations, oldest first. Fresh deployments start at v1 and
 // never created SchedulerDO; deployments that did (v2) retire it with v3.
+// The slack-bot Worker's own migration list (a separate script from the control plane's). The tag is
+// deliberately not "v1"/"v2": another change adds a v1 for its own class to this Worker.
+// Wrangler applies only the migrations the Worker has not seen, so entries are only ever appended.
+const SLACK_BOT_MIGRATIONS = [
+  { tag: "v2-escalation-lock", new_sqlite_classes: ["EscalationLockDO"] },
+];
+
 const MIGRATIONS_V1 = [{ tag: "v1", new_sqlite_classes: ["SessionDO"] }];
 const MIGRATIONS_WITH_SCHEDULER_RETIREMENT = [
   ...MIGRATIONS_V1,
@@ -184,6 +191,13 @@ export function readSettings(env) {
     enableSlackBot: bool("ENABLE_SLACK_BOT"),
     slackBotToken: str("SLACK_BOT_TOKEN"),
     slackSigningSecret: str("SLACK_SIGNING_SECRET"),
+    // Fleet escalation buttons (all optional; the feature is inert unless FLEET_LINEAR_API_KEY, _CLIENT_ID and _CLIENT_SECRET are set).
+    // The OPS_* pair is for when the Slack app that posts the escalations is not the bot's own app.
+    opsSlackSigningSecret: str("OPS_SLACK_SIGNING_SECRET"),
+    opsSlackBotToken: str("OPS_SLACK_BOT_TOKEN"),
+    fleetLinearApiKey: str("FLEET_LINEAR_API_KEY"),
+    fleetLinearClientId: str("FLEET_LINEAR_CLIENT_ID"),
+    fleetLinearClientSecret: str("FLEET_LINEAR_CLIENT_SECRET"),
     slackBotDefaultModel: str("SLACK_BOT_DEFAULT_MODEL"),
 
     enableGithubBot: bool("ENABLE_GITHUB_BOT"),
@@ -806,6 +820,10 @@ export function planWorkers(s, resources) {
         name: n.slackBot,
         ...WORKER_BASE,
         kv_namespaces: [kvBinding("SLACK_KV", n.kv.slack, kvIds)],
+        durable_objects: {
+          bindings: [{ name: "ESCALATION_LOCK", class_name: "EscalationLockDO" }],
+        },
+        migrations: SLACK_BOT_MIGRATIONS,
         services: serviceBinding(s, "CONTROL_PLANE", n.controlPlane),
         queues: {
           producers: [{ binding: "SLACK_COMPLETION_QUEUE", queue: n.queues.slackCompletion }],
@@ -832,6 +850,11 @@ export function planWorkers(s, resources) {
       secrets: {
         SLACK_BOT_TOKEN: secret(s.slackBotToken),
         SLACK_SIGNING_SECRET: secret(s.slackSigningSecret),
+        OPS_SLACK_SIGNING_SECRET: secret(s.opsSlackSigningSecret),
+        OPS_SLACK_BOT_TOKEN: secret(s.opsSlackBotToken),
+        FLEET_LINEAR_API_KEY: secret(s.fleetLinearApiKey),
+        FLEET_LINEAR_CLIENT_ID: secret(s.fleetLinearClientId),
+        FLEET_LINEAR_CLIENT_SECRET: secret(s.fleetLinearClientSecret),
         SERVICE_AUTH_SECRET: secret(s.serviceAuthSecretSlackBot, "preserve"),
       },
       retiredSecrets: RETIRED_CLASSIFIER_SECRETS,
