@@ -36,22 +36,23 @@ App or deploying the bot worker, start with
 | Customize behavior        | Set repository scope, trigger users, models, and custom instructions       |
 
 To start a review, use auto-review, request a review from the bot, or post a review command as a PR
-conversation comment that starts with `/oi-review`, or that mentions the bot and, with the mentions
-removed, starts with the word `review` in any case (for example `@my-app[bot] review`). On a PR the
-bot has already reviewed, GitHub's re-request button on that reviewer also starts a fresh review;
-with a [separate reviewer App](#optional-separate-reviewer-app) the button names the reviewer App,
-and both logins are accepted.
+conversation comment whose text is `/oi-review`, or a bot mention plus the word `review`, in any
+case (for example `@my-app[bot] review`). On a PR the bot has already reviewed, GitHub's re-request
+button on that reviewer also starts a fresh review; with a
+[separate reviewer App](#optional-separate-reviewer-app) the button names the reviewer App, and both
+logins are accepted.
 
 A review command starts the same review a review request does, under the same trigger-user and team
 checks, and replaces an in-flight review of the PR. It exists because GitHub's API cannot request a
 review from a GitHub App, so an automation or agent that pushes a fix has no other way to ask for a
 fresh review. `/oi-review` needs no mention, which GitHub does not autocomplete for an App's bot
-login. Text after the command, such as an agent's attribution footer, still leaves it a command, and
-the command only triggers the review: none of the comment's text is passed to the agent. A comment
-whose text starts with anything else is not a command: with a mention, it is an ordinary `@mention`
-request; without one, the bot ignores it. The webhook App's own review command is honoured, so an
-automation that pushes a fix as the App can ask for the fresh review its push needs; the App's login
-must still pass the trigger-user gate, as for auto-review of its own PRs.
+login. A trailing signature, meaning a Markdown rule line (`---`, `***` or `___`) and anything after
+it, such as an agent's attribution footer, is ignored. The command only triggers the review: none of
+the comment's text is passed to the agent. A comment with any other text is not a command: with a
+mention, it is an ordinary `@mention` request; without one, the bot ignores it. The webhook App's
+own review command is honoured, so an automation that pushes a fix as the App can ask for the fresh
+review its push needs; the App's login must still pass the trigger-user gate, as for auto-review of
+its own PRs.
 
 ---
 

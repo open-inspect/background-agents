@@ -1776,6 +1776,16 @@ describe("review command", () => {
     expect(promptSendBody(getControlPlaneFetch(env)).content).not.toContain("Claude Code");
   });
 
+  it("leaves a review request with instructions to the comment flow", async () => {
+    const env = createMockEnv();
+    const body = "@test-bot[bot] review this please, focusing on the cache";
+    const payload = { ...reviewCommandPayload, comment: { ...reviewCommandPayload.comment, body } };
+
+    const result = await handleIssueComment(env, createMockLogger(), payload, "trace-cmd");
+
+    expect(result).not.toMatchObject({ handler_action: "review" });
+  });
+
   it("leaves a mention that does not start with review to the comment flow", async () => {
     const env = createMockEnv();
     const body = "@test-bot[bot] please review";
