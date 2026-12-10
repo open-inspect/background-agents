@@ -437,3 +437,27 @@ export async function announceLaunchedSession(
   });
   scheduleStartingStatus(scheduleBackground, env, channel, threadTs, traceId);
 }
+
+/**
+ * A launch whose acknowledgement could not be posted still has a running
+ * turn: record it without a Stop button so a `stop` reply can stop it.
+ */
+export async function markLaunchedSessionRunning(
+  env: Env,
+  launch: { channel: string; threadTs: string; session: StartSessionResult },
+  traceId?: string
+): Promise<void> {
+  const { channel, threadTs, session } = launch;
+  await markTurnRunning(env, channel, threadTs, {
+    sessionId: session.sessionId,
+    messageId: session.messageId,
+  }).catch((error: unknown) =>
+    log.warn("running_turn.mark_failed", {
+      trace_id: traceId,
+      channel,
+      thread_ts: threadTs,
+      session_id: session.sessionId,
+      error: error instanceof Error ? error : new Error(String(error)),
+    })
+  );
+}

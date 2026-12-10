@@ -364,15 +364,16 @@ posted.
 
 ### Stopping a running session
 
-While the agent is working, the working reply shows a **Stop** button next to **View Session**.
-Replying `stop` in the thread (mention the bot in a channel thread unless it is a solo thread; the
-message must be only the word, in any case, with no `!model` or other flags) does the same. Stopping
-asks the control plane to stop the session as you, so only people who may manage the session can do
-it; anyone else gets a message only they can see. The working reply then says a stop was requested
-by you, and the stopped run's failure is not posted separately. The control plane accepts a stop
-even if the agent had not started work yet, so the request is not a guarantee: the run's own
-completion is the outcome. Prompts queued behind it still run. The button goes away when the run
-finishes. If nothing is running in the thread, `stop` is sent to the agent like any other follow-up.
+While the agent is working on a request, its first working reply shows a **Stop** button next to
+**View Session**. Follow-up turns have no button; stop them, or any turn, by replying `stop` in the
+thread (mention the bot in a channel thread unless it is a solo thread; the message must be only the
+word, in any case, with no `!model` or other flags). Stopping asks the control plane to stop the
+session as you, so only people who may manage the session can do it; anyone else gets a message only
+they can see. The working reply then says a stop was requested by you, and the stopped run's failure
+is not posted separately. The control plane accepts a stop even if the agent had not started work
+yet, so the request is not a guarantee: the run's own completion is the outcome. Prompts queued
+behind it still run. The button goes away when the run finishes. If nothing is running in the
+thread, `stop` is sent to the agent like any other follow-up.
 
 ---
 

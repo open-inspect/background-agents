@@ -426,6 +426,59 @@ describe("stopping a session from Slack", () => {
       slackFetch.mockRestore();
     });
 
+    it("still makes a launch stoppable when its acknowledgement could not be posted", async () => {
+      const slackFetch = mockSlackFetch();
+      const base = slackFetch.getMockImplementation()!;
+      let failedFirstPost = false;
+      slackFetch.mockImplementation(async (input, init) => {
+        if (String(input).includes("chat.postMessage") && !failedFirstPost) {
+          failedFirstPost = true;
+          return Response.json({ ok: false, error: "channel_not_found" });
+        }
+        return base(input, init);
+      });
+      const env = makeSessionEnv();
+      stubStop(env);
+      const launchCtx = makeCtx();
+
+      await app.fetch(
+        slackEventRequest({
+          type: "app_mention",
+          text: "<@UBOT> fix the auth tests",
+          user: "U123",
+          channel: CHANNEL,
+          ts: THREAD,
+        }),
+        env,
+        launchCtx
+      );
+      await flush(launchCtx);
+
+      await expect(lookupRunningTurn(env, CHANNEL, THREAD)).resolves.toEqual({
+        sessionId: "session-1",
+        messageIds: ["msg-1"],
+      });
+
+      const stopCtx = makeCtx();
+      await app.fetch(
+        slackEventRequest({
+          type: "app_mention",
+          text: "<@UBOT> stop",
+          user: "U123",
+          channel: CHANNEL,
+          ts: "333.444",
+          thread_ts: THREAD,
+        }),
+        env,
+        stopCtx
+      );
+      await flush(stopCtx);
+
+      expect(stopCalls(env)).toHaveLength(1);
+      expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toHaveLength(1);
+      slackFetch.mockRestore();
+    });
+
     it("takes the Stop button off the message when the turn completes", async () => {
       const slackFetch = mockSlackFetch();
       const env = makeSessionEnv();
