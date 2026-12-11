@@ -13,6 +13,7 @@ import { deliverPrompt } from "./prompt-delivery";
 import { buildThreadSession, storeThreadSession } from "./thread-session-store";
 import type * as ThreadSessionStoreModule from "./thread-session-store";
 import { startSessionAndSendPrompt, type SlackLaunchSettings } from "./session-launcher";
+import { ASK_MODE_INSTRUCTION } from "../messages/ask-mode";
 
 vi.mock("@open-inspect/shared/slack", async (importOriginal) => ({
   ...(await importOriginal<typeof SlackModule>()),
@@ -194,7 +195,8 @@ describe("startSessionAndSendPrompt team boundaries", () => {
         TEST_MODELS.reasoning,
         "high",
         undefined,
-        teamId
+        teamId,
+        false
       );
       expect(storeThreadSession).toHaveBeenCalledWith(
         env,
@@ -583,4 +585,46 @@ describe("startSessionAndSendPrompt provider connection", () => {
       expect(deliverPrompt).not.toHaveBeenCalled();
     }
   );
+});
+
+describe("startSessionAndSendPrompt ask mode", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getUserRepoBranchPreference).mockResolvedValue(undefined);
+    vi.mocked(createSession).mockResolvedValue({ sessionId: "session-1", status: "created" });
+    vi.mocked(deliverPrompt).mockResolvedValue({ ok: true, data: { messageId: "message-1" } });
+  });
+
+  it("prefixes the prompt, marks the callback context and the thread mapping", async () => {
+    await startSessionAndSendPrompt(makeEnv(), {
+      ...options,
+      messageText: "[Ann]: where is auth handled?",
+      askMode: true,
+    });
+
+    const delivered = vi.mocked(deliverPrompt).mock.calls[0]?.[1];
+    expect(delivered?.content.startsWith("[Ann]: where is auth handled?")).toBe(true);
+    expect(delivered?.content.endsWith(ASK_MODE_INSTRUCTION)).toBe(true);
+    expect(delivered?.callbackContext).toEqual(expect.objectContaining({ askMode: true }));
+    expect(storeThreadSession).toHaveBeenCalledWith(
+      expect.anything(),
+      "C123",
+      "111.222",
+      expect.objectContaining({ askMode: true })
+    );
+  });
+
+  it("leaves a normal launch untouched", async () => {
+    await startSessionAndSendPrompt(makeEnv(), options);
+
+    const delivered = vi.mocked(deliverPrompt).mock.calls[0]?.[1];
+    expect(delivered?.content).toBe("Fix it");
+    expect(delivered?.callbackContext).not.toHaveProperty("askMode");
+    expect(storeThreadSession).toHaveBeenCalledWith(
+      expect.anything(),
+      "C123",
+      "111.222",
+      expect.not.objectContaining({ askMode: true })
+    );
+  });
 });

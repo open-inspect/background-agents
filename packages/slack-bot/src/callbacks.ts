@@ -51,6 +51,7 @@ const slackCallbackContextSchema = z.looseObject({
   model: z.string(),
   reasoningEffort: z.string().optional(),
   reactionMessageTs: z.string().optional(),
+  askMode: z.boolean().optional(),
   /** Present when the control plane owns this thread as an automation. */
   automationId: z.string().optional(),
 });
@@ -348,6 +349,7 @@ callbacksRouter.post("/complete", async (c) => {
         repoFullName: valid.context.repoFullName,
         model: valid.context.model,
         reasoningEffort: valid.context.reasoningEffort,
+        askMode: valid.context.askMode,
       },
       traceId,
     }),
