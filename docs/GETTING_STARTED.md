@@ -1197,6 +1197,14 @@ The GitHub App also needs the GitHub bot permissions listed in Step 3 (Actions, 
 
 After the GitHub bot worker is deployed, configure the GitHub App for webhook delivery.
 
+Besides automations, the bot reports CI and review state for pull requests that sessions opened. The
+control plane stores it on each session pull request (`ciState`: `running`, `passed`, `failed`;
+`reviewState`: `approved`, `changes_requested`) and pushes it to the session like other pull request
+updates. This needs the **Pull request reviews**, **Check suites**, and **Workflow runs** events,
+plus Checks and Actions read access. Without them the state stays unset. `check_suite.requested` is
+only sent to apps with Checks write access, so with read-only Checks the running state comes from
+workflow runs alone and CI that is not GitHub Actions never shows as running.
+
 ### Configure Webhook on GitHub App
 
 1. Go to your [GitHub App settings](https://github.com/settings/apps)
@@ -1214,10 +1222,11 @@ After the GitHub bot worker is deployed, configure the GitHub App for webhook de
    - **Pull requests**
    - **Issues**
    - **Issue comments**
-   - **Pull request reviews**
+   - **Pull request reviews** _(also records approvals and change requests on session pull
+     requests)_
    - **Pull request review comments**
-   - **Check suites**
-   - **Workflow runs** _(required for GitHub workflow-run automations)_
+   - **Check suites** _(also feeds CI state on session pull requests)_
+   - **Workflow runs** _(required for GitHub workflow-run automations; also feeds CI state)_
 5. Click **Save changes**
 
 ### Find Your Bot Username

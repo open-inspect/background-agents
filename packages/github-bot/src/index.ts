@@ -10,7 +10,7 @@ import type { Env } from "./types";
 import type { Logger } from "./logger";
 import { createLogger, parseLogLevel } from "./logger";
 import { verifyWebhookSignature } from "./verify";
-import { normalizeGitHubEvent } from "@open-inspect/shared/triggers";
+import { normalizeGitHubEvent, normalizePullRequestSignal } from "@open-inspect/shared/triggers";
 import { signedControlPlaneFetch } from "./internal-auth";
 import {
   issueCommentPayloadSchema,
@@ -294,8 +294,41 @@ async function handleWebhook(
     }
   }
 
+  // CI and review signals go to their own route; automation matching above is
+  // unaffected. The control plane drops signals for PRs that are not a session's.
+  let signalFailure: { error: unknown } | undefined;
+  const signal = event ? normalizePullRequestSignal(event, payload, Date.now()) : null;
+  if (signal !== null) {
+    try {
+      const response = await signedControlPlaneFetch(env, {
+        method: "POST",
+        url: "https://internal/internal/github-pr-signal",
+        body: JSON.stringify(signal),
+        traceId,
+      });
+      if (!response.ok) {
+        signalFailure = { error: new Error(`PR signal forwarding failed: ${response.status}`) };
+        log.warn("webhook.pr_signal_forward_failed", {
+          trace_id: traceId,
+          delivery_id: deliveryId,
+          event_type: event,
+          status: response.status,
+        });
+      }
+    } catch (err) {
+      signalFailure = { error: err };
+      log.warn("webhook.pr_signal_forward_error", {
+        trace_id: traceId,
+        delivery_id: deliveryId,
+        event_type: event,
+        error: err instanceof Error ? err : new Error(String(err)),
+      });
+    }
+  }
+
   if (dispatchFailure !== undefined) throw dispatchFailure.error;
   if (forwardingFailure !== undefined) throw forwardingFailure.error;
+  if (signalFailure !== undefined) throw signalFailure.error;
 }
 
 function dispatchHandler(

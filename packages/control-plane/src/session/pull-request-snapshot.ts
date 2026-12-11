@@ -40,6 +40,8 @@ export const pullRequestSnapshotSchema = z
     providerUpdatedAt: z.number().optional(),
     mergedAt: z.number().optional(),
     closedAt: z.number().optional(),
+    ciState: z.enum(["running", "passed", "failed"]).nullable().optional(),
+    reviewState: z.enum(["approved", "changes_requested"]).nullable().optional(),
   })
   .refine((snapshot) => snapshot.lifecycleState === "open" || !snapshot.isDraft, {
     message: "isDraft is only valid while the pull request is open",
@@ -109,7 +111,20 @@ export function mergeSnapshotMetadata(
     repoOwner: snapshot.repoOwner,
     repoName: snapshot.repoName,
   };
-  if (snapshot.headSha !== undefined) next.headSha = snapshot.headSha;
+  if (snapshot.headSha !== undefined) {
+    // A new head invalidates CI (D1 clears it in the same situation); reviews stay.
+    if (typeof existing.headSha === "string" && existing.headSha !== snapshot.headSha) {
+      delete next.ciState;
+    }
+    next.headSha = snapshot.headSha;
+  }
+  // Signals ride only on snapshots the signal path builds; lifecycle
+  // snapshots omit them and keep what the mirror holds.
+  // null clears (all suites gone, last review dismissed).
+  if (snapshot.ciState === null) delete next.ciState;
+  else if (snapshot.ciState !== undefined) next.ciState = snapshot.ciState;
+  if (snapshot.reviewState === null) delete next.reviewState;
+  else if (snapshot.reviewState !== undefined) next.reviewState = snapshot.reviewState;
   if (snapshot.repositoryExternalId !== undefined) {
     next.repositoryExternalId = snapshot.repositoryExternalId;
   }

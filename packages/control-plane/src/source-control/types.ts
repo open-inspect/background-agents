@@ -5,7 +5,11 @@
  */
 
 import type { InstallationRepository } from "@open-inspect/shared/types/repository-catalog";
-import type { PullRequestLifecycleState } from "@open-inspect/shared/types/artifacts";
+import type {
+  PullRequestCiState,
+  PullRequestLifecycleState,
+  PullRequestReviewState,
+} from "@open-inspect/shared/types/artifacts";
 import type { CredentialScope } from "./credential-scope";
 import type { BackgroundTasks } from "../platform-ports";
 
@@ -329,6 +333,10 @@ export interface PullRequestSnapshot {
   mergedAt?: number;
   /** Provider's closed_at (epoch ms); only meaningful when not open */
   closedAt?: number;
+  /** CI state of headSha; set only by the CI/review signal path. */
+  ciState?: PullRequestCiState | null;
+  /** Latest approval / change-request aggregate; set only by the signal path. */
+  reviewState?: PullRequestReviewState | null;
 }
 
 /**
