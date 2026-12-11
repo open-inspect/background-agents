@@ -1544,6 +1544,19 @@ describe("IntegrationSettingsStore", () => {
       ).rejects.toThrow(IntegrationSettingsValidationError);
     });
 
+    it("round-trips askUserTool at global level and rejects it per repo", async () => {
+      await store.setGlobal("slack", { defaults: { askUserTool: true } });
+      expect((await store.getGlobal("slack"))?.defaults).toEqual({ askUserTool: true });
+      await expect(
+        store.setGlobal("slack", { defaults: { askUserTool: "yes" as unknown as boolean } })
+      ).rejects.toThrow(IntegrationSettingsValidationError);
+      await expect(
+        store.setRepoSettings("slack", "acme/widgets", {
+          askUserTool: true,
+        } as unknown as { agentNotificationsEnabled?: boolean })
+      ).rejects.toThrow(IntegrationSettingsValidationError);
+    });
+
     it("rejects unknown field at global level", async () => {
       await expect(
         store.setGlobal("slack", {
@@ -1827,6 +1840,7 @@ describe("IntegrationSettingsStore", () => {
       expect(resolveSlackSettings(undefined)).toEqual({
         agentNotificationsEnabled: false,
         mentionsPolicy: "allow",
+        askUserTool: false,
       });
     });
 
@@ -1834,7 +1848,13 @@ describe("IntegrationSettingsStore", () => {
       expect(resolveSlackSettings({})).toEqual({
         agentNotificationsEnabled: false,
         mentionsPolicy: "allow",
+        askUserTool: false,
       });
+    });
+
+    it("enables the ask-user tool only when the flag is exactly true", () => {
+      expect(resolveSlackSettings({ askUserTool: true }).askUserTool).toBe(true);
+      expect(resolveSlackSettings({ askUserTool: false }).askUserTool).toBe(false);
     });
 
     it("returns enabled true only when the flag is exactly true", () => {

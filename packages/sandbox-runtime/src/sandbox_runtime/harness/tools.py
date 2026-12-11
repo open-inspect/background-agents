@@ -101,6 +101,7 @@ class ToolServerConfig:
     repo_manifest_path: Path
     has_repository: bool
     slack_notify_enabled: bool
+    ask_user_enabled: bool = False
 
 
 class ControlPlaneToolClient:
@@ -242,6 +243,24 @@ def _slack_failure(reason: str, message: str | None = None, retry_after: Any = N
     if isinstance(retry_after, int | float) and not isinstance(retry_after, bool):
         envelope["retryAfterSeconds"] = retry_after
     return json.dumps(envelope)
+
+
+_ASK_USER_POSTED: Final = "Question posted; end your turn — the answer arrives as the next message."
+
+_ASK_USER_GUIDANCE: Final = {
+    "feature_disabled": "Asking the user is turned off. Make a reasonable choice and continue.",
+    "not_slack_session": "This turn did not start in a Slack thread, so there is nobody to ask here. Make a reasonable choice and continue.",
+    "session_scope_denied": "The Slack thread is no longer available. Make a reasonable choice and continue.",
+    "no_active_turn": "There is no active turn to attach a question to. Make a reasonable choice and continue.",
+    "invalid_input": "The question was rejected. Give a question under 2000 characters and 2 to 5 short options, or no options.",
+    "delivery_failed": "The question could not be posted. Continue without asking, and say which assumption you made.",
+}
+
+
+def _ask_user_failure(reason: str | None, message: str | None = None) -> str:
+    guidance = _ASK_USER_GUIDANCE.get(reason or "", _ASK_USER_GUIDANCE["delivery_failed"])
+    detail = f"{guidance} ({message})" if message else guidance
+    return json.dumps({"ok": False, "reason": reason or "delivery_failed", "agentMessage": detail})
 
 
 class OpenInspectTools:
@@ -650,6 +669,32 @@ class OpenInspectTools:
         final_reason = reason if reason in _SLACK_REASON_GUIDANCE else fallback
         return error_result(_slack_failure(final_reason, message, retry_after))
 
+    # --- ask user -----------------------------------------------------------
+
+    async def ask_user(self, args: Mapping[str, Any]) -> ToolResult:
+        body: dict[str, Any] = {"question": args.get("question")}
+        if args.get("options"):
+            body["options"] = args["options"]
+        if args.get("allow_free_text") is not None:
+            body["allowFreeText"] = args["allow_free_text"]
+        try:
+            response = await self.client.request("POST", "/ask-user", json_body=body)
+        except httpx.HTTPError as error:
+            return error_result(_ask_user_failure("delivery_failed", str(error)))
+        if response.status_code < 400:
+            return text_result(_ASK_USER_POSTED)
+        reason = message = None
+        try:
+            payload = response.json()
+            if isinstance(payload, dict):
+                reason = payload.get("error") if isinstance(payload.get("error"), str) else None
+                message = (
+                    payload.get("message") if isinstance(payload.get("message"), str) else None
+                )
+        except ValueError:
+            message = response.text or None
+        return error_result(_ask_user_failure(reason, message))
+
     # --- media --------------------------------------------------------------
 
     async def upload_media(self, args: Mapping[str, Any]) -> ToolResult:
@@ -908,6 +953,40 @@ def build_tools(client: ControlPlaneToolClient) -> list[ToolDefinition]:
                     "required": ["channel", "text"],
                 },
                 handlers.slack_notify,
+            )
+        )
+    if config.ask_user_enabled:
+        tools.append(
+            ToolDefinition(
+                "ask-user",
+                "Ask the person who started this session a question in their Slack thread. Use only when "
+                "you cannot make progress without a decision; do not ask permission for routine work. "
+                "Offer 2 to 5 short options when the answer is a choice. After calling this tool, end "
+                "your turn: the answer arrives as your next message.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "question": {
+                            "type": "string",
+                            "maxLength": 2000,
+                            "description": "The question, in plain text.",
+                        },
+                        "options": {
+                            "type": "array",
+                            "minItems": 2,
+                            "maxItems": 5,
+                            "items": {"type": "string", "maxLength": 60},
+                            "description": "Short answer labels shown as buttons.",
+                        },
+                        "allow_free_text": {
+                            "type": "boolean",
+                            "default": True,
+                            "description": "Whether a free-text reply in the thread also answers. Defaults to true.",
+                        },
+                    },
+                    "required": ["question"],
+                },
+                handlers.ask_user,
             )
         )
     tools.append(

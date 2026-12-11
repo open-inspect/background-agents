@@ -84,6 +84,7 @@ export const SessionInternalPaths = {
   snapshot: "/internal/snapshot",
   sandboxAccess: "/internal/sandbox-access",
   prompt: "/internal/prompt",
+  askUser: "/internal/ask-user",
   promptRequest: "/internal/prompt-request",
   autofix: "/internal/autofix",
   stop: "/internal/stop",

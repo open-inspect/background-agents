@@ -1,6 +1,8 @@
 import type { Logger } from "../../../logger";
 import { eventTypeSchema } from "@open-inspect/shared/types/sandbox-events";
 import { messageStatusSchema } from "@open-inspect/shared/types/sessions";
+import { QUESTION_ALREADY_ANSWERED_CODE } from "@open-inspect/shared/types/session-api";
+import type { QuestionRepository } from "../../question-repository";
 import { promptValidationError } from "@open-inspect/shared/types/prompts";
 import {
   enqueuePromptRequestSchema,
@@ -29,10 +31,16 @@ import {
  * requests, delegates to the message service, and maps thrown domain errors
  * to statuses.
  */
+const ANSWER_QUESTION_PREVIEW_CHARS = 200;
+
 export class MessagesHandler {
-  constructor(private readonly messageService: MessageService) {}
+  constructor(
+    private readonly messageService: MessageService,
+    private readonly questions?: QuestionRepository
+  ) {}
 
   async enqueuePrompt(request: Request, log: Logger): Promise<Response> {
+    let answeredQuestionId: string | undefined;
     try {
       const raw = await request.json();
       const result = enqueuePromptRequestSchema.safeParse(raw);
@@ -40,9 +48,17 @@ export class MessagesHandler {
         return Response.json(promptValidationError(result.error, raw), { status: 400 });
       }
 
-      const body: EnqueuePromptRequest = result.data;
+      let body: EnqueuePromptRequest = result.data;
+      if (body.answersQuestionId !== undefined) {
+        const settled = this.settleAnswer(body);
+        if (settled instanceof Response) return settled;
+        body = settled;
+        answeredQuestionId = body.answersQuestionId;
+      }
       return Response.json(await this.messageService.enqueuePrompt(body));
     } catch (error) {
+      // The answer was refused after it won the compare-and-set, so let the person answer again.
+      if (answeredQuestionId !== undefined) this.questions?.reopen(answeredQuestionId);
       if (error instanceof SessionAttachmentError) {
         return Response.json({ error: error.message }, { status: 400 });
       }
@@ -83,6 +99,32 @@ export class MessagesHandler {
       });
       throw error;
     }
+  }
+
+  /**
+   * First answer wins: the compare-and-set runs before the prompt is queued, and the queued
+   * prompt is rewritten from the stored question so the agent sees which one was answered.
+   */
+  private settleAnswer(body: EnqueuePromptRequest): EnqueuePromptRequest | Response {
+    const questionId = body.answersQuestionId;
+    const question = questionId ? this.questions?.get(questionId) : null;
+    if (!questionId || !question) {
+      return Response.json(
+        { error: "Question not found", code: "QUESTION_NOT_FOUND" },
+        { status: 404 }
+      );
+    }
+    if (!this.questions?.answerIfOpen(questionId, body.authorId, body.content, Date.now())) {
+      return Response.json(
+        { error: "Question already answered or replaced", code: QUESTION_ALREADY_ANSWERED_CODE },
+        { status: 409 }
+      );
+    }
+    const preview =
+      question.text.length > ANSWER_QUESTION_PREVIEW_CHARS
+        ? `${question.text.slice(0, ANSWER_QUESTION_PREVIEW_CHARS)}...`
+        : question.text;
+    return { ...body, content: `Answer to your question '${preview}': ${body.content}` };
   }
 
   lookupPromptRequest(url: URL): Response {

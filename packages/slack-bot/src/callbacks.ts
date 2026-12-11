@@ -4,7 +4,11 @@
 
 import { postEphemeral, postMessage } from "@open-inspect/shared/slack";
 import { TOKEN_VALIDITY_MS, verifyCallbackFromControlPlane } from "@open-inspect/shared/auth";
-import { SLACK_ACTIVITY_REFRESH_KIND } from "@open-inspect/shared/types/session-api";
+import {
+  SLACK_ACTIVITY_REFRESH_KIND,
+  SLACK_ASK_KIND,
+} from "@open-inspect/shared/types/session-api";
+import { postAsk } from "./ask/post";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import {
@@ -53,6 +57,7 @@ const slackCallbackContextSchema = z.looseObject({
   reactionMessageTs: z.string().optional(),
   /** Present when the control plane owns this thread as an automation. */
   automationId: z.string().optional(),
+  requesterSlackId: z.string().optional(),
 });
 
 const completionCallbackSchema = z.looseObject({
@@ -92,6 +97,19 @@ const activityCallbackSchema = z.looseObject({
 const threadClosedCallbackSchema = z.looseObject({
   kind: z.literal("slack.thread_closed"),
   sessionId: z.string().min(1),
+  timestamp: z.number().int().nonnegative(),
+  signature: z.string().min(1),
+  context: z.object({ channel: z.string().min(1), threadTs: z.string().min(1) }),
+});
+
+const askCallbackSchema = z.looseObject({
+  kind: z.literal(SLACK_ASK_KIND),
+  sessionId: z.string().min(1),
+  questionId: z.string().min(1),
+  question: z.string().min(1),
+  options: z.array(z.string()),
+  allowFreeText: z.boolean(),
+  requesterSlackId: z.string().optional(),
   timestamp: z.number().int().nonnegative(),
   signature: z.string().min(1),
   context: z.object({ channel: z.string().min(1), threadTs: z.string().min(1) }),
@@ -306,6 +324,66 @@ callbacksRouter.post("/thread_closed", async (c) => {
     return c.json({ error: "closure notice delivery failed" }, 503);
   }
   return c.json({ ok: true });
+});
+
+/**
+ * An agent question for the requester: posted into the session's thread with answer buttons.
+ * Signed with the control plane's key and bound to the thread by the control plane, never the agent.
+ */
+callbacksRouter.post("/ask", async (c) => {
+  const startTime = Date.now();
+  const traceId = c.req.header("x-trace-id") || crypto.randomUUID();
+  let payload: unknown;
+  try {
+    payload = await c.req.json();
+  } catch {
+    return rejectInvalidPayload(c, "/callbacks/ask", traceId, startTime);
+  }
+  const parsed = askCallbackSchema.safeParse(payload);
+  if (!parsed.success || !isSignedCallbackPayload(payload)) {
+    return rejectInvalidPayload(c, "/callbacks/ask", traceId, startTime);
+  }
+  const rejection = await rejectInvalidCallback(c, payload, {
+    path: "/callbacks/ask",
+    traceId,
+    startTime,
+  });
+  if (rejection) return rejection;
+  const valid = parsed.data;
+  if (Math.abs(startTime - valid.timestamp) > TOKEN_VALIDITY_MS) {
+    return c.json({ error: "unauthorized" }, 401);
+  }
+  const { channel, threadTs } = valid.context;
+  if (await isThreadSessionClosed(c.env, channel, threadTs, valid.sessionId)) {
+    return c.json({ error: "thread_closed" }, 409);
+  }
+  const posted = await postAsk(c.env, {
+    questionId: valid.questionId,
+    sessionId: valid.sessionId,
+    channel,
+    threadTs,
+    question: valid.question,
+    options: valid.options,
+    allowFreeText: valid.allowFreeText,
+    requesterSlackId: valid.requesterSlackId,
+  });
+  if (!posted.ok) {
+    log.warn("slack.ask.post", {
+      trace_id: traceId,
+      session_id: valid.sessionId,
+      slack_error: posted.error,
+    });
+    return c.json({ error: "delivery_failed" }, 502);
+  }
+  log.info("http.request", {
+    trace_id: traceId,
+    http_method: "POST",
+    http_path: "/callbacks/ask",
+    http_status: 200,
+    session_id: valid.sessionId,
+    duration_ms: Date.now() - startTime,
+  });
+  return c.json({ ok: true, messageTs: posted.messageTs });
 });
 
 /**

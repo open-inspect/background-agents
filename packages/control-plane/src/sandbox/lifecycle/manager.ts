@@ -513,6 +513,7 @@ export class SandboxLifecycleManager
         model: config.model,
         mcpServerLookup: config.mcpServerLookup,
         slackAgentNotifyLookup: config.slackAgentNotifyLookup,
+        slackAskUserLookup: config.slackAskUserLookup,
       },
       imageBuildLookup,
       getLogger: () => this.log,
@@ -894,6 +895,7 @@ export class SandboxLifecycleManager
       const vncEnabled = session.vnc_enabled === 1;
       const agentSlackNotifyEnabled =
         await this.launchContext.resolveAgentSlackNotifyEnabled(session);
+      const agentAskUserEnabled = await this.launchContext.resolveAgentAskUserEnabled(session);
       const { sandboxSettings, timeoutSeconds } =
         this.launchContext.resolveSandboxSettings(session);
       const createConfig: CreateSandboxConfig = {
@@ -913,6 +915,7 @@ export class SandboxLifecycleManager
         codeServerEnabled,
         vncEnabled,
         agentSlackNotifyEnabled,
+        agentAskUserEnabled,
         mcpServers,
         sandboxSettings,
         ...repositoryFields,
@@ -1247,6 +1250,7 @@ export class SandboxLifecycleManager
       const vncEnabled = session.vnc_enabled === 1;
       const agentSlackNotifyEnabled =
         await this.launchContext.resolveAgentSlackNotifyEnabled(session);
+      const agentAskUserEnabled = await this.launchContext.resolveAgentAskUserEnabled(session);
       const mcpDefinitions = await this.launchContext.loadMcpServers(repositories);
       const mcpServers = this.launchMcpServers(mcpDefinitions, {
         sessionId: session.session_name || session.id,
@@ -1272,6 +1276,7 @@ export class SandboxLifecycleManager
         codeServerEnabled,
         vncEnabled,
         agentSlackNotifyEnabled,
+        agentAskUserEnabled,
         mcpServers,
         sandboxSettings,
         ...repositoryFields,

@@ -55,7 +55,11 @@ import {
 import type { ImageBuildLookup } from "../sandbox/lifecycle/image-selection";
 // The composition root supplies launch integration ports, not consumer-facing launch mechanics.
 // oxlint-disable-next-line no-restricted-imports
-import type { McpServerLookup, SlackAgentNotifyLookup } from "../sandbox/lifecycle/launch-context";
+import type {
+  McpServerLookup,
+  SlackAgentNotifyLookup,
+  SlackAskUserLookup,
+} from "../sandbox/lifecycle/launch-context";
 // The composition root shares the internal access collaborator with shutdown and lifecycle only.
 // oxlint-disable-next-line no-restricted-imports
 import { SandboxAccess } from "../sandbox/lifecycle/sandbox-access";
@@ -108,6 +112,8 @@ import { ScmCredentialsService } from "./scm-credentials-service";
 import { ParticipantService } from "./participant-service";
 import { resolveCurrentGitHubAccessToken } from "./identity";
 import { CallbackNotificationService } from "./callback-notification-service";
+import { QuestionRepository } from "./question-repository";
+import { AskUserHandler } from "./http/handlers/ask-user.handler";
 import { completeGitHubReviewStatus } from "./github-review-status";
 import { UserEnvResolver } from "./user-env-resolver";
 import { resolveSessionRepoId } from "./repo-id-resolution";
@@ -285,6 +291,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     eventRepository
   );
   const participantRepository = new ParticipantRepository(sql);
+  const questionRepository = new QuestionRepository(sql);
   const wsClientMappingRepository = new WsClientMappingRepository(sql);
   const sessionCoreRepository = new SessionCoreRepository(sql, transaction);
   const alarmDeadlines = new PersistedAlarmDeadlineStore(sql);
@@ -529,6 +536,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     recordWarning: (message, eventId) =>
       recordSessionWarning(eventRepository, messenger, message, eventId),
     resumeQueuedWork: () => messageQueue.processMessageQueue(),
+    hasSlackOrigin: () => messageRepository.hasSlackOriginPrompt(),
   });
   const executionStop: ExecutionStopCoordinator = new ExecutionStopCoordinator(
     log,
@@ -742,7 +750,13 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
   };
 
   // Tier 8 — internal HTTP handlers.
-  const messagesHandler = new MessagesHandler(messageService);
+  const messagesHandler = new MessagesHandler(messageService, questionRepository);
+  const askUserHandler = new AskUserHandler(
+    messageRepository,
+    questionRepository,
+    (messageId, ask) => callbackService.notifyAsk(messageId, ask),
+    () => generateId()
+  );
 
   const childSessionsHandler = new ChildSessionsHandler(
     messageRepository,
@@ -949,6 +963,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     snapshot: () => snapshotReader.handleSnapshot(),
     sandboxAccess: () => accessReader.handleSandboxAccess(),
     prompt: (request, _url, requestLog) => messagesHandler.enqueuePrompt(request, requestLog),
+    askUser: (request) => askUserHandler.handle(request),
     promptRequest: (_request, url) => messagesHandler.lookupPromptRequest(url),
     autofix: (request, _url, requestLog) => autofixHandler.handle(request, requestLog),
     stop: () => messagesHandler.stop(),
@@ -1127,6 +1142,8 @@ interface LifecycleManagerDeps {
   lifecycleSockets: LifecycleSocketAdapter;
   alarmScheduler: RehydratableAlarmScheduler;
   backgroundTasks: BackgroundTasks;
+  /** Whether any of the session's prompts came from a Slack thread. */
+  hasSlackOrigin: () => boolean;
 }
 
 /** Create the lifecycle manager with all required adapters. */
@@ -1178,6 +1195,16 @@ function createLifecycleManager(deps: LifecycleManagerDeps): SandboxLifecycleMan
     },
   };
 
+  // Global setting plus origin: only a session whose prompts came from a Slack thread has a place
+  // to ask. Same token short-circuit as the notify gate.
+  const slackAskUserLookup: SlackAskUserLookup = {
+    isEnabledForSession: async () => {
+      if (!tokenPresent || !deps.hasSlackOrigin()) return false;
+      const settings = (await settingsStore.getGlobal("slack"))?.defaults;
+      return resolveSlackSettings(settings).askUserTool;
+    },
+  };
+
   const timeouts = resolveLifecycleTimeouts(
     env,
     createLogger("session-do", {}, parseLogLevel(env.LOG_LEVEL))
@@ -1196,6 +1223,7 @@ function createLifecycleManager(deps: LifecycleManagerDeps): SandboxLifecycleMan
     bootBudget: timeouts.bootBudget,
     mcpServerLookup,
     slackAgentNotifyLookup,
+    slackAskUserLookup,
     recordWarning: deps.recordWarning,
     resumeQueuedWork: deps.resumeQueuedWork,
   };

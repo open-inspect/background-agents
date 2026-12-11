@@ -46,7 +46,7 @@ export type DeliverPromptResult =
    * "harness_model_incompatible": the session's harness cannot run the prompt's model.
    * "provider_not_connected": the prompt's model's provider is not connected.
    */
-  | Exclude<SendPromptResult, { ok: true }>
+  | Exclude<SendPromptResult, { ok: true } | { ok: false; reason: "question_answered" }>
   /**
    * An image-only request lost every image, so no prompt was sent — the user
    * has already been notified.
@@ -103,7 +103,12 @@ export async function deliverPrompt(
     attachments: upload.references,
     traceId,
   });
-  if (!promptResult.ok) return promptResult;
+  // Only an answer to an agent question can be refused as already answered, and this path sends none.
+  if (!promptResult.ok) {
+    return promptResult.reason === "question_answered"
+      ? { ok: false, reason: "transient" }
+      : promptResult;
+  }
   // Notify about dropped images only now that the session proved accessible.
   await notifyDroppedAttachments(env, channel, threadTs, upload, { traceId });
   return promptResult;

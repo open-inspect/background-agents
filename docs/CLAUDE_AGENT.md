@@ -308,8 +308,9 @@ fix instead.
   own per-turn cost accounting are unaffected.
 - **Tools.** Open-Inspect's own tools are served to the Claude harness in-process as the `oi` MCP
   server: child sessions and `upload-media` always, `create-pull-request` when the session has a
-  repository, and `slack-notify` when agent notifications are enabled for the repository. Session
-  MCP servers are passed through, except that routed servers point at the control-plane MCP proxy. A
+  repository, and `slack-notify` when agent notifications are enabled for the repository, and
+  `ask-user` when agent questions are enabled and the session started in a Slack thread. Session MCP
+  servers are passed through, except that routed servers point at the control-plane MCP proxy. A
   turn that may use personal (user OAuth) MCP servers restarts the SDK process with that turn's
   servers.
 - **Sub-agents.** The child runs with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, so an `Agent` tool

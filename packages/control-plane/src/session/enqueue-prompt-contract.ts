@@ -25,6 +25,8 @@ export const enqueuePromptRequestSchema = z
     attachments: sessionAttachmentReferencesSchema.optional(),
     callbackContext: z.record(z.string(), z.unknown()).optional(),
     clientRequestId: clientRequestIdSchema.optional(),
+    /** The open agent question this prompt answers; settled first-answer-wins before the prompt is queued. */
+    answersQuestionId: z.string().min(1).optional(),
     // Authoritative SCM snapshot resolved by the router at prompt time.
     // Explicit null fields clear stored attribution; absence leaves it unchanged.
     scmEnrichment: z

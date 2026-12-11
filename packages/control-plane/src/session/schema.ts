@@ -844,6 +844,22 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       );
     },
   },
+  {
+    id: 62,
+    description: "Record agent questions posted to the requester's Slack thread",
+    run: `CREATE TABLE IF NOT EXISTS session_questions (
+      id TEXT PRIMARY KEY,
+      message_id TEXT NOT NULL,
+      text TEXT NOT NULL,
+      options_json TEXT NOT NULL,
+      allow_free_text INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered', 'expired')),
+      answered_by TEXT,
+      answer TEXT,
+      created_at INTEGER NOT NULL,
+      answered_at INTEGER
+    )`,
+  },
 ];
 
 function removePersistedHookOutputTails(sql: SqlStorage): void {
