@@ -2,6 +2,11 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## December 11, 2026
+
+**GPT-6.3 Astra.** You can now select `openai/gpt-6.3-astra` in OpenCode and Codex. Reasoning effort
+defaults to medium in OpenCode and low in Codex.
+
 ## December 9, 2026
 
 **GitHub mentions on PRs from workspace-owned sessions.** When the workspace requires a team for new

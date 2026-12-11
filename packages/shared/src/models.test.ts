@@ -51,6 +51,7 @@ const OPENAI_MODELS = [
   "openai/gpt-6.1-terra",
   "openai/gpt-6.2-astra",
   "openai/gpt-6.2-sol",
+  "openai/gpt-6.3-astra",
   "openai/gpt-6-luna",
 ] as const;
 
@@ -604,7 +605,7 @@ describe("model utilities", () => {
       efforts: ["none", "low", "medium", "high", "xhigh", "max"],
       default: "medium",
     });
-    for (const model of ["openai/gpt-6.2-astra", "openai/gpt-6.2-sol"]) {
+    for (const model of ["openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "openai/gpt-6.3-astra"]) {
       expect(getReasoningConfig(model)).toEqual({
         efforts: ["low", "medium", "high", "xhigh", "max"],
         default: "medium",
