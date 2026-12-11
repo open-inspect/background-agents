@@ -362,6 +362,20 @@ URL-free metadata, and supported images are forwarded as described above. Open-I
 eyes reaction while the follow-up is being processed, then removes it when the completion reply is
 posted.
 
+### Stopping a running session
+
+While the agent is working on a request, its first working reply shows a **Stop** button next to
+**View Session**. Follow-up turns have no button; stop them, or any turn, by replying `stop` in the
+thread (mention the bot in a channel thread unless it is a solo thread; the message must be only the
+word, in any case, with no `!model` or other flags). Stopping asks the control plane to stop the
+session as you, so only people who may manage the session can do it; anyone else gets a message only
+they can see. The working reply then says a stop was requested by you, and the stopped run's failure
+is not posted separately. The control plane accepts a stop even if the agent had not started work
+yet, so the request is not a guarantee: the run's own completion is the outcome. Prompts queued
+behind it still run. The button goes away when the run finishes. A `stop` reply always asks the
+control plane to stop the thread's session, even if nothing seems to be running (the request then
+does nothing); it is never sent to the agent as a prompt.
+
 ---
 
 ## What Gets Posted Back
