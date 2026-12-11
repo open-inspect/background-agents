@@ -1,6 +1,7 @@
 import { verifySlackSignature } from "@open-inspect/shared/slack";
 import { Hono } from "hono";
 import { handleAppHomeInteractionRoute } from "../app-home";
+import { handleEscalationInteraction } from "../escalations/handler";
 import { handleSlackInteraction } from "../interactions/dispatcher";
 import { slackInteractionPayloadSchema } from "../interaction-payload";
 import { createLogger } from "../logger";
@@ -22,12 +23,20 @@ interactionRoutes.post("/interactions", async (c) => {
   const startTime = Date.now();
   const traceId = crypto.randomUUID();
   const body = await c.req.text();
-  const isValid = await verifySlackSignature(
-    c.req.header("x-slack-signature") ?? null,
-    c.req.header("x-slack-request-timestamp") ?? null,
-    body,
-    c.env.SLACK_SIGNING_SECRET
-  );
+  const signature = c.req.header("x-slack-signature") ?? null;
+  const timestamp = c.req.header("x-slack-request-timestamp") ?? null;
+  let token = c.env.SLACK_BOT_TOKEN;
+  let isValid = await verifySlackSignature(signature, timestamp, body, c.env.SLACK_SIGNING_SECRET);
+  if (!isValid && c.env.OPS_SLACK_SIGNING_SECRET && c.env.OPS_SLACK_BOT_TOKEN) {
+    // The ops app posts the escalation messages, so its token settles them.
+    isValid = await verifySlackSignature(
+      signature,
+      timestamp,
+      body,
+      c.env.OPS_SLACK_SIGNING_SECRET
+    );
+    token = c.env.OPS_SLACK_BOT_TOKEN;
+  }
   if (!isValid) {
     log.warn("http.request", {
       trace_id: traceId,
@@ -52,6 +61,13 @@ interactionRoutes.post("/interactions", async (c) => {
   if (!parsedPayload.success) return c.json({ error: "Invalid payload" }, 400);
   const payload = parsedPayload.data;
   const scheduleBackground = (promise: Promise<void>) => c.executionCtx.waitUntil(promise);
+  const escalationResponse = await handleEscalationInteraction(
+    payload,
+    c.env,
+    token,
+    scheduleBackground
+  );
+  if (escalationResponse) return c.json(escalationResponse);
   const appHomeResponse = await handleAppHomeInteractionRoute(
     payload,
     c.env,
