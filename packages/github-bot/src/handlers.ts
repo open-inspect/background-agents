@@ -217,13 +217,16 @@ export async function handleIssueComment(
     return { outcome: "skipped", skip_reason: "no_mention" };
   }
 
+  // The bot's own review command is honoured: after it pushes to a PR, which dismisses the
+  // approval under a stale-review rule, the command is its only way to ask for a fresh review.
+  // A review submits a pull request review, never a comment, so this cannot loop.
+  if (reviewCommand) {
+    return handleReviewCommand(env, log, payload, traceId);
+  }
+
   if (isBotLogin(sender.login, env.GITHUB_BOT_USERNAME)) {
     log.debug("handler.self_comment_ignored", { trace_id: traceId });
     return { outcome: "skipped", skip_reason: "self_comment" };
-  }
-
-  if (reviewCommand) {
-    return handleReviewCommand(env, log, payload, traceId);
   }
 
   const inlineFlags = parseInlinePromptFlags(
