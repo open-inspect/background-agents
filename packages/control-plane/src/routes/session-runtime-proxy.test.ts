@@ -585,6 +585,59 @@ describe("session runtime proxy routes", () => {
     });
   });
 
+  describe("stop from the slack-bot service", () => {
+    const slackBot = (withActor: boolean): Principal =>
+      withActor
+        ? {
+            kind: "service",
+            service: "slack-bot",
+            actor: {
+              provider: "slack",
+              providerUserId: "U0123",
+              canonicalUserId: "user-1",
+              participantUserId: "slack:U0123",
+            },
+          }
+        : { kind: "service", service: "slack-bot", actor: null };
+    const stop = () =>
+      new Request("https://test.local/sessions/session-1/stop?channel=slack%3AC123", {
+        method: "POST",
+      });
+
+    it("admits the asserted actor when it holds lifecycle permission", async () => {
+      const fetch = vi.fn(async (_request: Request) => Response.json({ status: "stopping" }));
+      authenticateAs(slackBot(true));
+
+      const response = await dispatch(
+        stop(),
+        createEnv(fetch, { permissions: ["sessions.read", "sessions.lifecycle"] })
+      );
+
+      expect(response.status).toBe(200);
+      expect(new URL(fetch.mock.calls[0][0].url).pathname).toBe(SessionInternalPaths.stop);
+    });
+
+    it("refuses an actor without lifecycle permission", async () => {
+      const fetch = vi.fn(async () => Response.json({ status: "stopping" }));
+      authenticateAs(slackBot(true));
+
+      const response = await dispatch(stop(), createEnv(fetch, { permissions: ["sessions.read"] }));
+
+      expect(response.status).toBe(403);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("refuses the service when it asserts no actor", async () => {
+      const fetch = vi.fn(async () => Response.json({ status: "stopping" }));
+      authenticateAs(slackBot(false));
+
+      const response = await dispatch(stop(), createEnv(fetch));
+
+      expect(response.status).not.toBe(200);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+  });
+
   it("does not forward service actor identity on title updates", async () => {
     const requests: Request[] = [];
     const fetch = vi.fn(async (request: Request) => {

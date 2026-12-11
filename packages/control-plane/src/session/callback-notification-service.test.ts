@@ -49,6 +49,7 @@ function createMockLogger(): Logger {
 function createMockRepository() {
   return {
     getMessageCallbackContext: vi.fn<MessageRepository["getMessageCallbackContext"]>(() => null),
+    getLatestCallbackContext: vi.fn<MessageRepository["getLatestCallbackContext"]>(() => null),
     getProcessingMessageWithStartedAt: vi.fn<
       MessageRepository["getProcessingMessageWithStartedAt"]
     >(() => null),
@@ -1327,6 +1328,99 @@ describe("CallbackNotificationService", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe("notifyPullRequestState", () => {
+    const PR = {
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+      repo: "acme/app",
+      title: "Fix it",
+      lifecycle: "open" as const,
+      isDraft: false,
+    };
+
+    function slackContext() {
+      harness.repository.getLatestCallbackContext.mockReturnValue(
+        JSON.stringify({ ...SLACK_CALLBACK_CONTEXT, sessionCard: true })
+      );
+    }
+
+    it("posts a signed pr_state callback to the Slack bot using the latest Slack context", async () => {
+      slackContext();
+      harness.slackBot.fetch.mockResolvedValue(new Response("ok", { status: 200 }));
+
+      await harness.service.notifyPullRequestState(PR);
+
+      expect(harness.repository.getLatestCallbackContext).toHaveBeenCalledWith("slack");
+      expect(harness.slackBot.fetch).toHaveBeenCalledOnce();
+      const [url, init] = harness.slackBot.fetch.mock.calls[0];
+      expect(url).toBe("https://internal/callbacks/pr_state");
+      const body = JSON.parse(String(init?.body));
+      expect(body).toMatchObject({
+        kind: "slack.pr_state",
+        sessionId: "session-123",
+        pullRequest: PR,
+        context: { ...SLACK_CALLBACK_CONTEXT, sessionCard: true },
+      });
+      expect(await verifyCallbackSignature(body, "test-secret")).toBe(true);
+    });
+
+    it("sends every state change, not just the first for a pull request", async () => {
+      slackContext();
+      harness.slackBot.fetch.mockResolvedValue(new Response("ok", { status: 200 }));
+
+      await harness.service.notifyPullRequestState(PR);
+      await harness.service.notifyPullRequestState({ ...PR, lifecycle: "merged" });
+
+      expect(harness.slackBot.fetch).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(String(harness.slackBot.fetch.mock.calls[1][1]?.body))).toMatchObject({
+        pullRequest: { lifecycle: "merged" },
+      });
+    });
+
+    it("does nothing when the session has no Slack-sourced message", async () => {
+      await harness.service.notifyPullRequestState(PR);
+      expect(harness.slackBot.fetch).not.toHaveBeenCalled();
+      expect(harness.slackPostScope.getSession).not.toHaveBeenCalled();
+    });
+
+    it("does nothing, and reads nothing from D1, when the card was off as the session started", async () => {
+      harness.repository.getLatestCallbackContext.mockReturnValue(
+        JSON.stringify(SLACK_CALLBACK_CONTEXT)
+      );
+      await harness.service.notifyPullRequestState(PR);
+      expect(harness.slackBot.fetch).not.toHaveBeenCalled();
+      expect(harness.slackPostScope.getSession).not.toHaveBeenCalled();
+      expect(harness.slackPostScope.getChannelBinding).not.toHaveBeenCalled();
+    });
+
+    it("swallows a delivery failure and logs a non-ok response", async () => {
+      slackContext();
+      harness.slackBot.fetch.mockRejectedValueOnce(new Error("network down"));
+      await expect(harness.service.notifyPullRequestState(PR)).resolves.toBeUndefined();
+      expect(harness.log.warn).toHaveBeenCalledWith(
+        "callback.pr_state",
+        expect.objectContaining({ outcome: "error" })
+      );
+
+      harness.slackBot.fetch.mockResolvedValue(new Response("nope", { status: 503 }));
+      await harness.service.notifyPullRequestState(PR);
+      expect(harness.log.warn).toHaveBeenCalledWith(
+        "callback.pr_state",
+        expect.objectContaining({ outcome: "error", http_status: 503 })
+      );
+    });
+
+    it("skips when the session may not post to the channel", async () => {
+      slackContext();
+      harness.slackPostScope.getSession.mockResolvedValue({
+        ownerTeamId: "team-a",
+        visibility: "private",
+      });
+      await harness.service.notifyPullRequestState(PR);
+      expect(harness.slackBot.fetch).not.toHaveBeenCalled();
     });
   });
 

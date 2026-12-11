@@ -55,6 +55,7 @@ vi.mock("../pending-requests/pending-request-store", () => ({
 
 vi.mock("../sessions/session-launcher", () => ({
   announceLaunchedSession: vi.fn(async () => {}),
+  markLaunchedSessionRunning: vi.fn(async () => {}),
   loadAuthoritativeSlackLaunchSettings: vi.fn(),
   startSessionAndSendPrompt: vi.fn(async () => ({
     sessionId: "session-1",
@@ -427,6 +428,19 @@ describe("handleTargetSelection", () => {
         ownerUserId: "U123",
         session: expect.objectContaining({ sessionId: "session-1" }),
       },
+      expect.any(Function),
+      "trace-1"
+    );
+  });
+
+  it("carries the user's original message to the card, never the picker's", async () => {
+    vi.mocked(getPendingRequest).mockResolvedValue(pendingRequest({ messageTs: "111.000001" }));
+
+    await handleTargetSelection(selectionRequest(), makeEnv(), "trace-1", vi.fn());
+
+    expect(announceLaunchedSession).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ originTs: "111.000001" }),
       expect.any(Function),
       "trace-1"
     );

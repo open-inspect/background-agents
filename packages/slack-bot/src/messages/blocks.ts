@@ -7,6 +7,9 @@ import type { BackgroundTaskScheduler, Env } from "../types";
 
 const WORKING_MESSAGE_TEXT = "Starting work...";
 
+/** Action id of the Stop button; its `value` is the session id. */
+export const STOP_SESSION_ACTION_ID = "stop_session";
+
 const SOLO_THREAD_HINT =
   "You can reply without mentioning me while you are the only person in this thread.";
 
@@ -89,6 +92,17 @@ export function formatSoloThreadEndedNotice(botUserId: string): string {
   return `This thread now has multiple people. From now on, mention <@${botUserId}> to send an instruction to this session.`;
 }
 
+/** The context lines a launch acknowledgement carries beyond its status. */
+export function launchContextLines(options: {
+  sessionDefaultsNotice?: string;
+  soloThreadHint?: boolean;
+}): string[] {
+  return [
+    options.sessionDefaultsNotice,
+    options.soloThreadHint ? SOLO_THREAD_HINT : undefined,
+  ].filter((line) => line !== undefined);
+}
+
 export interface WorkingMessage {
   /** Also the notification preview and the screen-reader fallback. */
   text: string;
@@ -107,12 +121,11 @@ export function buildWorkingMessage(
     sessionDefaultsNotice?: string;
     /** The thread is armed as a solo thread, so its owner may reply without a mention. */
     soloThreadHint?: boolean;
+    /** The session is running, so the message offers Stop next to View Session. */
+    running?: boolean;
   } = {}
 ): WorkingMessage {
-  const contextLines = [
-    options.sessionDefaultsNotice,
-    options.soloThreadHint ? SOLO_THREAD_HINT : undefined,
-  ].filter((line) => line !== undefined);
+  const contextLines = launchContextLines(options);
   const blocks: Array<Record<string, unknown>> = [
     {
       type: "section",
@@ -128,17 +141,69 @@ export function buildWorkingMessage(
     blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: line }] });
   }
   if (options.sessionId && options.webAppUrl) {
-    blocks.push({
-      type: "actions",
-      elements: [
-        {
-          type: "button",
-          text: { type: "plain_text", text: "View Session" },
-          url: `${options.webAppUrl}/session/${options.sessionId}`,
-          action_id: "view_session",
-        },
-      ],
-    });
+    const elements: Array<Record<string, unknown>> = [
+      {
+        type: "button",
+        text: { type: "plain_text", text: "View Session" },
+        url: `${options.webAppUrl}/session/${options.sessionId}`,
+        action_id: "view_session",
+      },
+    ];
+    if (options.running) {
+      elements.push({
+        type: "button",
+        text: { type: "plain_text", text: "Stop" },
+        style: "danger",
+        value: options.sessionId,
+        action_id: STOP_SESSION_ACTION_ID,
+      });
+    }
+    blocks.push({ type: "actions", elements });
   }
   return { text: [WORKING_MESSAGE_TEXT, ...contextLines].join("\n"), blocks };
+}
+
+function isStopButton(element: unknown): boolean {
+  return (
+    typeof element === "object" &&
+    element !== null &&
+    (element as { action_id?: unknown }).action_id === STOP_SESSION_ACTION_ID
+  );
+}
+
+/** The same blocks without the Stop button, dropping an actions block it leaves empty. */
+export function withoutStopButton(
+  blocks: Array<Record<string, unknown>>
+): Array<Record<string, unknown>> {
+  return blocks.flatMap((block) => {
+    if (block.type !== "actions" || !Array.isArray(block.elements)) return [block];
+    const elements = block.elements.filter((element) => !isStopButton(element));
+    return elements.length > 0 ? [{ ...block, elements }] : [];
+  });
+}
+
+/** The working message after its turn ended without a stop: the same content, no Stop button. */
+export function buildSettledWorkingMessage(blocks: Array<Record<string, unknown>>): WorkingMessage {
+  return { text: WORKING_MESSAGE_TEXT, blocks: withoutStopButton(blocks) };
+}
+
+/**
+ * The working message once someone asked to stop. The control plane answers a
+ * stop before it knows whether anything was running, so this only says it was
+ * requested; the Stop button stays until the turn settles.
+ */
+export function buildStopRequestedWorkingMessage(
+  blocks: Array<Record<string, unknown>>,
+  requestedByUserId: string
+): WorkingMessage {
+  const notice = `:octagonal_sign: Stop requested by <@${requestedByUserId}>`;
+  return {
+    text: `${WORKING_MESSAGE_TEXT}\n${notice}`,
+    blocks: [...blocks, { type: "context", elements: [{ type: "mrkdwn", text: notice }] }],
+  };
+}
+
+/** Thread reply acknowledging a stop request. */
+export function formatStopRequestedNotice(requestedByUserId: string): string {
+  return `Stop requested by <@${requestedByUserId}>.`;
 }

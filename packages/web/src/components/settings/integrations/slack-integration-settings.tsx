@@ -17,6 +17,10 @@ import {
   DEFAULT_SLACK_UNBOUND_CHANNELS,
   MAX_SESSION_INSTRUCTIONS_LENGTH,
   MAX_SLACK_ROUTING_RULES,
+  SESSION_CARD_EMOJI_DEFAULTS,
+  SLACK_EMOJI_NAME_PATTERN,
+  type SessionCardEmoji,
+  type SessionCardEmojiRole,
   type SlackGlobalConfig,
   type SlackGlobalSettings,
   type SlackMentionsPolicy,
@@ -52,6 +56,7 @@ import { SettingsCardSection } from "../settings-card-section";
 import { Button } from "@/components/ui/button";
 import { APP_NAME } from "@/lib/site-config";
 import { RadioCard } from "@/components/ui/form-controls";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -156,6 +161,38 @@ function mergedGlobalDefaults(
   return defaults;
 }
 
+const SESSION_CARD_EMOJI_FIELDS: Array<{ role: SessionCardEmojiRole; label: string }> = [
+  { role: "prOpen", label: "Pull request open" },
+  { role: "prDraft", label: "Pull request draft" },
+  { role: "prMerged", label: "Pull request merged" },
+  { role: "prClosed", label: "Pull request closed" },
+  { role: "working", label: "Working" },
+  { role: "failed", label: "Failed" },
+  { role: "done", label: "Done" },
+];
+
+type SessionCardEmojiInputs = Partial<Record<SessionCardEmojiRole, string>>;
+
+/** What a person typed, as a Slack emoji name: trimmed, without surrounding colons. */
+function normalizeEmojiInput(value: string): string {
+  return value.trim().replace(/^:+|:+$/g, "");
+}
+
+function isValidEmojiInput(value: string | undefined): boolean {
+  const name = normalizeEmojiInput(value ?? "");
+  return name === "" || SLACK_EMOJI_NAME_PATTERN.test(name);
+}
+
+/** The names to save: only those that differ from the default. Undefined when none do. */
+function sessionCardEmojiToSave(inputs: SessionCardEmojiInputs): SessionCardEmoji | undefined {
+  const saved: SessionCardEmoji = {};
+  for (const { role } of SESSION_CARD_EMOJI_FIELDS) {
+    const name = normalizeEmojiInput(inputs[role] ?? "");
+    if (name && name !== SESSION_CARD_EMOJI_DEFAULTS[role]) saved[role] = name;
+  }
+  return Object.keys(saved).length > 0 ? saved : undefined;
+}
+
 /**
  * Displays Slack integration settings with global and repository edits gated by their respective permissions.
  */
@@ -249,6 +286,10 @@ function GlobalSettingsSection({
   const [requireLinkedGitHub, setRequireLinkedGitHub] = useState(
     settings?.defaults?.requireLinkedGitHub ?? false
   );
+  const [sessionCard, setSessionCard] = useState(settings?.defaults?.sessionCard ?? false);
+  const [sessionCardEmoji, setSessionCardEmoji] = useState<SessionCardEmojiInputs>(
+    settings?.defaults?.sessionCardEmoji ?? {}
+  );
   const [harness, setHarness] = useState<HarnessId>(
     getValidHarnessOrDefault(settings?.defaults?.harness)
   );
@@ -281,6 +322,8 @@ function GlobalSettingsSection({
     setClassificationModel(settings?.defaults?.classificationModel ?? "");
     setAgentNotificationsEnabled(settings?.defaults?.agentNotificationsEnabled ?? false);
     setRequireLinkedGitHub(settings?.defaults?.requireLinkedGitHub ?? false);
+    setSessionCard(settings?.defaults?.sessionCard ?? false);
+    setSessionCardEmoji(settings?.defaults?.sessionCardEmoji ?? {});
     setHarness(getValidHarnessOrDefault(settings?.defaults?.harness));
     setModel(settings?.defaults?.model ?? "");
     setProviderSelections(settings?.defaults?.providerSelections ?? {});
@@ -345,6 +388,8 @@ function GlobalSettingsSection({
         mutate(GLOBAL_SETTINGS_KEY, seedSavedSettings<GlobalResponse>(resetBody));
         setAgentNotificationsEnabled(false);
         setRequireLinkedGitHub(false);
+        setSessionCard(false);
+        setSessionCardEmoji({});
         setHarness(DEFAULT_HARNESS);
         setModel("");
         setProviderSelections({});
@@ -376,6 +421,8 @@ function GlobalSettingsSection({
         classificationModel,
         agentNotificationsEnabled,
         requireLinkedGitHub: requireLinkedGitHub || undefined,
+        sessionCard: sessionCard || undefined,
+        sessionCardEmoji: sessionCardEmojiToSave(sessionCardEmoji),
         harness: harness === DEFAULT_HARNESS ? undefined : harness,
         model: model || undefined,
         providerSelections: savedProviderSelections(
@@ -464,6 +511,72 @@ function GlobalSettingsSection({
             }}
           />
         </label>
+
+        <label
+          htmlFor="slack-session-card"
+          className="flex items-center justify-between px-4 py-3 border border-border hover:bg-muted/50 transition cursor-pointer mb-4 rounded-sm"
+        >
+          <div>
+            <span className="text-sm font-medium text-foreground">Session status card</span>
+            <span className="text-sm text-muted-foreground ml-2">
+              Keep one live status message per session thread, with pull request status and a state
+              reaction on the original message, instead of separate replies. Off by default.
+            </span>
+          </div>
+          <Switch
+            id="slack-session-card"
+            checked={sessionCard}
+            onCheckedChange={(checked) => {
+              setSessionCard(checked);
+              setDirty(true);
+            }}
+          />
+        </label>
+
+        <div className="px-4 py-3 border border-border mb-4 rounded-sm">
+          <span className="text-sm font-medium text-foreground">Session card emoji</span>
+          <p className="text-sm text-muted-foreground mt-1 mb-3">
+            Emoji names for the card and the reaction on the original message, without colons. Leave
+            a field empty for its default. A custom emoji that does not exist in your workspace
+            falls back to a standard one (green, white, purple and black circles for the pull
+            request states).
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {SESSION_CARD_EMOJI_FIELDS.map(({ role, label }) => {
+              const value = sessionCardEmoji[role] ?? "";
+              const valid = isValidEmojiInput(value);
+              return (
+                <div key={role}>
+                  <label
+                    htmlFor={`slack-card-emoji-${role}`}
+                    className="block text-sm text-foreground mb-1"
+                  >
+                    {label}
+                  </label>
+                  <Input
+                    id={`slack-card-emoji-${role}`}
+                    value={value}
+                    placeholder={SESSION_CARD_EMOJI_DEFAULTS[role]}
+                    disabled={!canManageGlobal || saving}
+                    aria-invalid={!valid}
+                    onChange={(event) => {
+                      setSessionCardEmoji((current) => ({
+                        ...current,
+                        [role]: event.target.value,
+                      }));
+                      setDirty(true);
+                    }}
+                  />
+                  {!valid && (
+                    <p className="text-xs text-destructive mt-1">
+                      Lowercase letters, digits, _ - + only.
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
 
         <ClassificationModelField
           id="slack-classification-model"
@@ -690,7 +803,15 @@ function GlobalSettingsSection({
       <div className="flex items-center gap-2">
         <Button
           onClick={handleSave}
-          disabled={saving || !dirty || !classificationModel || (harnessNeedsModel && !model)}
+          disabled={
+            saving ||
+            !dirty ||
+            !classificationModel ||
+            (harnessNeedsModel && !model) ||
+            !SESSION_CARD_EMOJI_FIELDS.every(({ role }) =>
+              isValidEmojiInput(sessionCardEmoji[role])
+            )
+          }
         >
           {saving ? "Saving..." : "Save"}
         </Button>
@@ -708,11 +829,11 @@ function GlobalSettingsSection({
             <AlertDialogTitle>Reset to defaults</AlertDialogTitle>
             <AlertDialogDescription>
               Reset Slack defaults? New sessions will run on {DEFAULT_HARNESS_LABEL}, the master
-              switch and linked GitHub requirement will turn off, the default model will use the
-              system default, mentions policy will return to <strong>allow</strong>, and session
-              instructions will be cleared. Unbound channels will create workspace-level sessions.
-              Per-repository overrides, routing rules and the saved classification model are not
-              affected.
+              switch, linked GitHub requirement and session status card will turn off, card emoji
+              names will return to their defaults, the default model will use the system default,
+              mentions policy will return to <strong>allow</strong>, and session instructions will
+              be cleared. Unbound channels will create workspace-level sessions. Per-repository
+              overrides, routing rules and the saved classification model are not affected.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -348,3 +348,64 @@ export async function sendPrompt(
     return { ok: false, reason: "transient" };
   }
 }
+
+type StopSessionResult =
+  | { ok: true }
+  /** "forbidden": this actor may not manage the session. "stale": the session is gone. */
+  | { ok: false; reason: "forbidden" | "stale" | "transient" };
+
+/**
+ * Ask the control plane to stop the session's running turn. The request
+ * carries the clicking or replying Slack user as its actor, so the control
+ * plane applies its own lifecycle authorization for that user.
+ */
+export async function stopSession(
+  env: ControlPlaneEnv,
+  options: { sessionId: string; channel: string; userId: string; traceId?: string }
+): Promise<StopSessionResult> {
+  const { sessionId, channel, userId, traceId } = options;
+  const startTime = Date.now();
+  const base = { trace_id: traceId, session_id: sessionId, source: "slack" };
+  try {
+    const url = new URL(`https://internal/sessions/${encodeURIComponent(sessionId)}/stop`);
+    url.searchParams.set("channel", `slack:${channel}`);
+    const response = await signedControlPlaneFetch(
+      env,
+      {
+        method: "POST",
+        url: url.toString(),
+        actor: `slack:${userId}`,
+        traceId,
+      },
+      { signal: AbortSignal.timeout(OUTBOUND_REQUEST_TIMEOUT_MS) }
+    );
+    if (!response.ok) {
+      log.error("control_plane.stop_session", {
+        ...base,
+        outcome: "error",
+        http_status: response.status,
+        duration_ms: Date.now() - startTime,
+      });
+      return {
+        ok: false,
+        reason:
+          response.status === 404 ? "stale" : response.status === 403 ? "forbidden" : "transient",
+      };
+    }
+    log.info("control_plane.stop_session", {
+      ...base,
+      outcome: "success",
+      http_status: response.status,
+      duration_ms: Date.now() - startTime,
+    });
+    return { ok: true };
+  } catch (e) {
+    log.error("control_plane.stop_session", {
+      ...base,
+      outcome: "error",
+      error: e instanceof Error ? e : new Error(String(e)),
+      duration_ms: Date.now() - startTime,
+    });
+    return { ok: false, reason: "transient" };
+  }
+}

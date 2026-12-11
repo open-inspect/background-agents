@@ -15,6 +15,8 @@ import {
   linearCompletionCallbackPayloadSchema,
   linearToolCallCallbackPayloadSchema,
   SLACK_ACTIVITY_REFRESH_KIND,
+  SLACK_PR_STATE_KIND,
+  type SlackPullRequestSnapshot,
 } from "@open-inspect/shared/types/session-api";
 import { callbackSigningSecret, type CallbackDestination } from "../auth/service/callback-signing";
 import { slackPostGate, type SlackPostScope } from "../authorization/slack-post-gate";
@@ -123,6 +125,9 @@ export const SLACK_ACTIVITY_REFRESH_INTERVAL_MS = 60_000;
  * heartbeat is the better retry.
  */
 const ACTIVITY_REFRESH_TIMEOUT_MS = 10_000;
+
+/** A pull request state callback is a courtesy update: bound it so a slow bot cannot hold the session. */
+const PR_STATE_TIMEOUT_MS = 10_000;
 
 interface CallbackDeliveryResult {
   delivered: boolean;
@@ -724,6 +729,75 @@ export class CallbackNotificationService {
         outcome: "error",
         error: error instanceof Error ? error : new Error(String(error)),
         duration_ms: Date.now() - now,
+      });
+    }
+  }
+
+  /**
+   * Tell the session's Slack thread about a pull request: the agent opened it,
+   * or its lifecycle changed (merged, closed, reopened, draft toggled). The thread
+   * is the one of the session's newest Slack-sourced message, because a merge
+   * arrives long after its turn ended. Only sessions that started with the card on
+   * are told (the bot stamps that on the callback context). Best-effort, single
+   * attempt, never throws.
+   */
+  async notifyPullRequestState(pullRequest: SlackPullRequestSnapshot): Promise<void> {
+    const startedAt = Date.now();
+    try {
+      // Cheapest checks first: a session with no Slack message, or one the card was not on
+      // for when it started, costs one local query and no D1 read, no signing, no fetch.
+      const rawContextJson = this.messageRepository.getLatestCallbackContext("slack");
+      if (!rawContextJson) return;
+      const rawContext: unknown = JSON.parse(rawContextJson);
+      if (!isRecord(rawContext) || rawContext.sessionCard !== true) return;
+
+      const { binding, secret } = this.resolveCallbackRoute("slack");
+      if (!secret || !binding) {
+        this.log.debug("callback.pr_state", {
+          outcome: "skipped",
+          skip_reason: !secret ? "no_secret" : "no_binding",
+        });
+        return;
+      }
+
+      const sessionId = this.getSessionId();
+      const denial = await this.slackPostDenial(sessionId, rawContext);
+      if (denial) {
+        this.log.info("callback.pr_state", {
+          session_id: sessionId,
+          outcome: "rejected",
+          reject_reason: denial,
+        });
+        return;
+      }
+
+      const data = {
+        kind: SLACK_PR_STATE_KIND,
+        sessionId,
+        pullRequest,
+        timestamp: startedAt,
+        context: rawContext,
+      };
+      const signature = await this.signPayload(data, secret);
+      const response = await binding.fetch("https://internal/callbacks/pr_state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...data, signature }),
+        signal: AbortSignal.timeout(PR_STATE_TIMEOUT_MS),
+      });
+      this.log[response.ok ? "info" : "warn"]("callback.pr_state", {
+        session_id: sessionId,
+        pr_number: pullRequest.number,
+        outcome: response.ok ? "success" : "error",
+        http_status: response.status,
+        duration_ms: Date.now() - startedAt,
+      });
+    } catch (error) {
+      this.log.warn("callback.pr_state", {
+        pr_number: pullRequest.number,
+        outcome: "error",
+        error: error instanceof Error ? error : new Error(String(error)),
+        duration_ms: Date.now() - startedAt,
       });
     }
   }

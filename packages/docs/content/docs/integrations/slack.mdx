@@ -206,6 +206,19 @@ A failure on an existing mapping does not create a replacement session. A missin
 
 Each follow-up includes up to ten recent thread messages posted after the previous prompt and before the new one, encoded as untrusted records with speaker and timestamp. The bot adds an eyes reaction while it works on a follow-up and removes it when the completion reply is posted.
 
+### Stopping a running session
+
+While the agent is working on a request, its first working reply shows a **Stop** button next to
+**View Session**. Follow-up turns have no button; stop them, or any turn, by replying `stop` in the thread
+(mention the bot in a channel thread unless it is a solo thread; the message must be only the word,
+in any case, with no `!model` or other flags). Stopping
+asks the control plane to stop the session as you, so only people who may manage the session can do
+it; anyone else gets a message only they can see. The working reply then says a stop was requested
+by you, and the stopped run's failure is not posted separately. The control plane accepts a stop
+even if the agent had not started work yet, so the request is not a guarantee: the run's own
+completion is the outcome. Prompts queued behind it still run. The button goes away when the run
+finishes. A `stop` reply always asks the control plane to stop the thread's session, even if nothing seems to be running (the request then does nothing); it is never sent to the agent as a prompt.
+
 ## What gets posted back
 
 When a request is accepted, OpenInspect posts a working reply in the thread and adds a **View Session** button once the web session exists. When the agent finishes, the completion reply contains:
@@ -221,6 +234,40 @@ When a request is accepted, OpenInspect posts a working reply in the thread and 
 If the agent created a branch but no pull request, Slack may also show a **Create PR** button. Detailed event logs stay in the web session.
 
 Generated PNG, JPEG, WebP, or MP4 session artifacts are attached to the completion: at most five files, 10 MiB per file, 25 MiB total. Anything beyond that stays available through **View Session**. Files merely written into the repository are not uploaded. Media delivery needs the Slack app's `files:write` scope and a one-time reinstall.
+
+### Session status card
+
+The workspace setting **Session status card** (off by default) keeps one message per session thread and edits it in place. With it off, none of this happens.
+
+- The working reply becomes a card with the state (starting, working, done, failed, stopped), the repository, who started it, and a throttled line for what the agent is doing. Buttons: **View session**, **Open PR** once a pull request exists, and **Stop** while it runs.
+- Pull requests the session opens show as rows with an open, draft, merged or closed emoji (see Card emoji below). The completion reply no longer repeats them under "Created".
+- One state emoji sits on the message that started the session: eyes while working, the pull request emoji once it is done (open, draft, merged, closed), an X for a failed run, a stop sign for stopped, and a check mark when the run finished without a pull request. Follow-up messages no longer get their own eyes reaction.
+- Follow-ups update the card instead of posting a reply, and a stop request shows on it as "Stop requested by" you. The run's own completion then settles the card as Stopped, or Done if it finished first. A stop made from the web UI shows as Stopped, not Failed. The agent's final answer still posts as a reply.
+- When a pull request is merged after the run ended, the card and emoji update and the bot posts one `Merged #42` reply. A pull request closed unmerged only changes the card and emoji.
+- While any pull request of the session is open, the thread keeps its session mapping for 30 days instead of 7, so a later reply still reaches the session.
+
+#### Card emoji
+
+The pull request rows and the state reaction use emoji names from the **Session card emoji** fields
+under the toggle (setting `sessionCardEmoji`). Defaults: `:pr-open:`, `:pr-draft:`, `:pr-merged:`,
+`:pr-closed:` for pull requests, and `:eyes:` (working), `:x:` (failed),
+`:white_check_mark:` (done). Names are lowercase letters, digits, `_`, `-` and `+`, without colons.
+The stop sign for a stopped session is fixed.
+
+The four pull request emoji are custom emoji your workspace has to upload. GitHub's Octicons are MIT
+licensed and fit: export `git-pull-request` (open), `git-pull-request-draft` (draft), `git-merge`
+(merged) and `git-pull-request-closed` (closed) as square PNGs, colour them green, gray, purple and
+red, then add them in Slack under **Customize workspace > Emoji** named `pr-open`, `pr-draft`,
+`pr-merged` and `pr-closed`.
+
+If a configured name does not exist, Slack rejects the reaction as `invalid_name`. The bot then uses
+the standard emoji instead (`:large_green_circle:`, `:white_circle:`, `:large_purple_circle:`,
+`:black_circle:`) for both the reaction and the rows, and remembers the miss for a day so it does not
+retry on every update. Slack gives the bot no way to list emoji, so the miss is only noticed when a
+reaction is attempted: until then a row may show the literal `:pr-open:`. Upload the emoji before
+turning the card on.
+
+Slack rate limits card edits per workspace, so the step line updates at most once every ten seconds per card and pauses while Slack is rate limiting. A state change Slack rate limits is retried automatically once the limit ends, so the card can lag. The setting is read when a session starts, and a session keeps the behavior it started with.
 
 ## App Home preferences
 

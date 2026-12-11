@@ -3,7 +3,11 @@ import type { AgentResponse } from "@open-inspect/shared/types/artifacts";
 import { ProtectedReadError } from "@open-inspect/shared/completion/extractor";
 import type { Env } from "../types";
 import { createLogger } from "../logger";
+import { isExecutionStoppedFailure } from "../card/stopped";
+import { loadCard } from "../card/update";
 import { requirePublicationAccess } from "../sessions/control-plane-client";
+import { isStopRequested, STOP_FAILURE_ERROR } from "../sessions/running-turn-store";
+import { settleRunningTurn } from "../sessions/stop-session";
 import { isThreadSessionClosed } from "../sessions/thread-session-store";
 import { buildCompletionBlocks, truncateError } from "./blocks";
 import { isCompletionPosted, markCompletionPosted } from "./delivery-ledger";
@@ -91,8 +95,30 @@ export async function processSlackCompletion(
     return true;
   };
 
+  // The turn is over, whatever is posted below: Stop no longer applies.
+  await settleRunningTurn(env, job);
+  // A card stands in for the eyes reaction and the "Created:" pull request list.
+  const card = job.sessionCard ? await loadCard(env, job.sessionId) : null;
+
   try {
     if (await ackPostedDuplicate()) return { kind: "ack" };
+    // Someone stopped the session from Slack and the thread already says so;
+    // the control plane's stop failure is not news.
+    if (
+      !job.success &&
+      job.error === STOP_FAILURE_ERROR &&
+      (await isStopRequested(env, job.sessionId, job.messageId))
+    ) {
+      log.info("slack.completion.stopped", { ...base, outcome: "skipped" });
+      shouldClearReaction = true;
+      return { kind: "ack" };
+    }
+    // With a card, a stop made elsewhere (web UI, MCP) shows as Stopped on the card and is not
+    // reported as an agent failure.
+    if (card && isExecutionStoppedFailure(job)) {
+      log.info("slack.completion.stopped", { ...base, outcome: "skipped" });
+      return { kind: "ack" };
+    }
     if (await isThreadSessionClosed(env, job.channel, job.threadTs, job.sessionId))
       return { kind: "ack" };
     const agentResponse = await extractAgentResponse(
@@ -191,7 +217,8 @@ export async function processSlackCompletion(
         reactionMessageTs: job.reactionMessageTs,
         ...job.context,
       },
-      env.WEB_APP_URL
+      env.WEB_APP_URL,
+      { cardPullRequestUrls: new Set(Object.keys(card?.prs ?? {})) }
     );
     // Without top-level text, Slack derives screen-reader text from the blocks.
     // Recheck after the control-plane round trip. Two jobs can both pass an
@@ -251,7 +278,7 @@ export async function processSlackCompletion(
           : "retry",
     };
   } finally {
-    if (shouldClearReaction && job.reactionMessageTs) {
+    if (shouldClearReaction && job.reactionMessageTs && !card) {
       await clearThinkingReaction(env, job.channel, job.reactionMessageTs, job.traceId);
     }
   }

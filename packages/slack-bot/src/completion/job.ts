@@ -25,6 +25,8 @@ export const slackCompletionJobSchema = z.object({
   channel: z.string().min(1),
   threadTs: z.string().min(1),
   reactionMessageTs: z.string().optional(),
+  /** The session has a status card, which shows the turn's end and lists its pull requests. */
+  sessionCard: z.literal(true).optional(),
   context: slackCompletionContextSchema,
   traceId: z.string().optional(),
 });
