@@ -7,6 +7,11 @@ New features, integrations, and notable improvements to Open-Inspect — newest 
 **GPT-6.3 Astra.** You can now select `openai/gpt-6.3-astra` in OpenCode and Codex. Reasoning effort
 defaults to medium in OpenCode and low in Codex.
 
+**Upgrading existing sandboxes.** Codex reports $0 for GPT-6.3 Astra turns if the sandbox's cached
+price list predates the model. Rebuild affected base snapshots and repository or environment images
+before using it, then start a new sandbox. This catalog change alone does not trigger a Boat
+snapshot rebuild.
+
 ## December 9, 2026
 
 **GitHub mentions on PRs from workspace-owned sessions.** When the workspace requires a team for new
