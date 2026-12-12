@@ -35,9 +35,10 @@ import {
   type ModelProviderId,
   type ProviderConnection,
 } from "./model-providers";
+import { isPersonalProvider } from "./types/provider-accounts";
 import type { ModelProviderSelections, ProviderAuthMode } from "./types/provider-accounts";
 
-export const HARNESS_IDS = ["opencode", "claude", "codex"] as const;
+export const HARNESS_IDS = ["opencode", "claude", "codex", "antigravity"] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
 export const DEFAULT_HARNESS: HarnessId = "opencode";
 export const harnessIdSchema = z.enum(HARNESS_IDS);
@@ -91,6 +92,16 @@ export const HARNESS_CATALOG = {
     providerAuth: { openai: ["api_key", "provider_account"] },
     resume: "session_id",
     // MCP servers bind once per thread, so a personal grant could outlive its turn.
+    personalMcp: false,
+  },
+  antigravity: {
+    label: "Antigravity",
+    selectionPolicy: "strict",
+    modelFamilies: ["google"],
+    // Only the user's own Google AI subscription; the first session signs in (harness_sign_in).
+    providerAuth: { google: ["provider_account"] },
+    resume: "session_id",
+    // MCP servers bind once at ACP session/new, so a personal grant could outlive its turn.
     personalMcp: false,
   },
 } as const satisfies Record<HarnessId, HarnessCapabilities>;
@@ -148,14 +159,29 @@ export function selectHarnessProviderSelections(
   );
 }
 
+export const OWNER_SUBSCRIPTION_PROMPT_MESSAGE =
+  "Antigravity sessions run on the owner's Google AI subscription, so only the session owner can send prompts.";
+
+/**
+ * Whether the harness runs on its owner's personal subscription, so only the
+ * session owner may prompt it: a collaborator's prompt would spend another
+ * person's individual entitlement.
+ */
+export function harnessRunsOnOwnerSubscription(harness: HarnessId): boolean {
+  return Object.keys(getHarnessCapabilities(harness).providerAuth).some(isPersonalProvider);
+}
+
 /** Whether the harness can run a model (by its catalog provider prefix). */
 export function harnessSupportsModel(harness: HarnessId, model: string): boolean {
   if (harness === "codex") return getCodexReasoningConfig(model) !== undefined;
   // The noop test provider runs on every harness (codex via the noop/codex marker above).
   if (getModelProviderId(model) === "noop") return true;
+  const { provider } = extractProviderAndModel(model);
+  // Google models are served only through the Antigravity harness, never as a raw model
+  // endpoint, so harnesses that accept any model family still cannot run them.
+  if (provider === "google") return harness === "antigravity";
   const families = getHarnessCapabilities(harness).modelFamilies;
   if (families === "any") return true;
-  const { provider } = extractProviderAndModel(model);
   return families.includes(provider);
 }
 

@@ -20,10 +20,11 @@ launch uses the API key.
 A session runs on one agent harness, fixed at create. Which models and which Anthropic
 authentication a session can use depends on it:
 
-| Harness      | Models            | Anthropic authentication                   |
-| ------------ | ----------------- | ------------------------------------------ |
-| OpenCode     | every model below | `ANTHROPIC_API_KEY`                        |
-| Claude Agent | Anthropic models  | `ANTHROPIC_API_KEY` or a connected account |
+| Harness      | Models                                        | Anthropic authentication                   |
+| ------------ | --------------------------------------------- | ------------------------------------------ |
+| OpenCode     | every model below except Google (Antigravity) | `ANTHROPIC_API_KEY`                        |
+| Claude Agent | Anthropic models                              | `ANTHROPIC_API_KEY` or a connected account |
+| Antigravity  | Google (Antigravity) models                   | Not used                                   |
 
 See [Using the Claude Agent Harness](CLAUDE_AGENT.md).
 
@@ -217,6 +218,17 @@ DeepSeek models require `DEEPSEEK_API_KEY` as a global or repository secret.
 | -------------------------- | ------------------- | ------------ | ----------------- | -------------- |
 | `deepseek/deepseek-flash`  | DeepSeek V4.1 Flash | Fast model   | Not supported     | N/A            |
 | `deepseek/deepseek-v4-pro` | DeepSeek V4 Pro     | Most capable | Not supported     | N/A            |
+
+## Google (Antigravity)
+
+Google models run only on the Antigravity harness, on the session owner's own Google AI
+subscription. The first Antigravity session signs in; there is no API-key mode.
+
+| Model ID                   | Display name      | Description | Reasoning efforts        | Default effort |
+| -------------------------- | ----------------- | ----------- | ------------------------ | -------------- |
+| `google/gemini-4-neon`     | Gemini 4 Neon     | Google      | low, medium, high, xhigh | high           |
+| `google/gemini-4-carbon`   | Gemini 4 Carbon   | Google      | low, medium, high, xhigh | high           |
+| `google/gemini-4-hydrogen` | Gemini 4 Hydrogen | Google      | low, medium, high, xhigh | high           |
 
 ## Google Vertex AI
 

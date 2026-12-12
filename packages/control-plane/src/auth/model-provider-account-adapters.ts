@@ -82,6 +82,11 @@ export interface ErasedProviderAuthorizationCodeCapability {
 export type ProviderRuntimeCredentialKind =
   "brokered_access_token" | "stored_provider_secret" | "none";
 
+export interface StoredRuntimeSecret {
+  secret: string;
+  expiresAt: number | null;
+}
+
 interface ErasedProviderDeviceAuthorizationCapability {
   readonly stateSchemaVersion: number;
   start(): Promise<ProviderDeviceAuthorizationStart<unknown>>;
@@ -115,6 +120,11 @@ export interface ModelProviderAccountAdapter<TCredential, TConnectInput> {
   readonly supportsVerification?: boolean;
   /** Absent means brokered_access_token. */
   readonly runtimeCredentialKind?: ProviderRuntimeCredentialKind;
+  /**
+   * The secret a `stored_provider_secret` provider hands the sandbox, and when
+   * it expires (null when the control plane does not track an expiry).
+   */
+  storedRuntimeSecret?(credential: TCredential): StoredRuntimeSecret;
   parseConnectInput(input: unknown): TConnectInput;
   connect(input: TConnectInput): Promise<ProviderConnectionResult<TCredential>>;
   parseCredential(payload: unknown, schemaVersion: number): TCredential;

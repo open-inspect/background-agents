@@ -33,6 +33,7 @@ export const SUBSCRIPTION_PROVIDER_DISPLAY_METADATA = {
     displayName: "Amazon Bedrock",
     subscriptionName: "AWS default credentials",
   },
+  google: { displayName: "Google", subscriptionName: "Google AI" },
 } as const satisfies Readonly<
   Record<SubscriptionProviderId, { displayName: string; subscriptionName: string }>
 >;
@@ -46,15 +47,19 @@ export const subscriptionProviderIdSchema = z.enum(SUBSCRIPTION_PROVIDER_IDS);
  * (Anthropic's hosted callback displays the code for the user to paste);
  * configure is keyless: the user fills in the provider's non-secret fields and
  * the account is saved directly, with no OAuth (`POST /model-provider-accounts`).
+ * Harness sign-in is never started from Settings: the harness signs in inside
+ * a session and the sandbox saves the resulting credential (Google, through
+ * the Antigravity harness).
  */
 export type ModelProviderAccountConnectionMethod =
-  "device_authorization" | "authorization_code" | "configure";
+  "device_authorization" | "authorization_code" | "configure" | "harness_sign_in";
 export const MODEL_PROVIDER_ACCOUNT_CONNECTION_METHOD = {
   openai: "device_authorization",
   xai: "device_authorization",
   anthropic: "authorization_code",
   "google-vertex": "configure",
   "amazon-bedrock": "configure",
+  google: "harness_sign_in",
 } as const satisfies Readonly<Record<SubscriptionProviderId, ModelProviderAccountConnectionMethod>>;
 
 export function modelProviderAccountConnectionMethod(
@@ -64,15 +69,17 @@ export function modelProviderAccountConnectionMethod(
 }
 
 /**
- * Providers whose stored credential never refreshes: the token is what the
- * runtime receives (a Claude setup token), or there is no token at all (the
- * keyless Vertex configuration). Verification against the provider is not
- * offered for them.
+ * Providers whose stored credential is never refreshed by the control plane: the
+ * token is what the runtime receives (a Claude setup token, or the Antigravity
+ * credential file, whose access tokens the harness refreshes itself), or there
+ * is no token at all (the keyless Vertex and Bedrock configurations).
+ * Verification against the provider is not offered for them.
  */
 export const STATIC_CREDENTIAL_PROVIDER_IDS: readonly SubscriptionProviderId[] = [
   "anthropic",
   "google-vertex",
   "amazon-bedrock",
+  "google",
 ];
 
 /** The non-secret fields a keyless subscription provider stores, from the catalog. */
@@ -83,6 +90,18 @@ export function keylessSubscriptionFields(provider: SubscriptionProviderId): Cre
 /** Whether a subscription provider is keyless (configured with fields, no OAuth). */
 export function isKeylessSubscriptionProvider(provider: SubscriptionProviderId): boolean {
   return MODEL_PROVIDER_ACCOUNT_CONNECTION_METHOD[provider] === "configure";
+}
+
+/**
+ * Providers whose accounts are personal: an account belongs to the user who
+ * connected it (`createdBy`), only that user's sessions can use it, it is
+ * listed only to that user, and it never becomes an installation default.
+ * Each user has their own default account instead.
+ */
+export const PERSONAL_PROVIDER_IDS: readonly SubscriptionProviderId[] = ["google"];
+
+export function isPersonalProvider(provider: string): boolean {
+  return (PERSONAL_PROVIDER_IDS as readonly string[]).includes(provider);
 }
 
 /** Provider account IDs use the installation's canonical 16-byte hex ID format. */
@@ -119,6 +138,7 @@ export const modelProviderSelectionsSchema = z.strictObject({
   anthropic: providerAuthSelectionSchema.optional(),
   "google-vertex": providerAuthSelectionSchema.optional(),
   "amazon-bedrock": providerAuthSelectionSchema.optional(),
+  google: providerAuthSelectionSchema.optional(),
 });
 export type ModelProviderSelections = z.infer<typeof modelProviderSelectionsSchema>;
 
@@ -202,11 +222,21 @@ export const modelProviderAccountSchema = z.strictObject({
    * Absent for OAuth accounts.
    */
   config: z.record(z.string(), z.union([z.string(), z.record(z.string(), z.string())])).optional(),
+  /**
+   * Saved from a session sign-in and not yet confirmed by its owner in the web
+   * app. Such an account is disabled until confirmed. Omitted means false.
+   */
+  pendingConfirmation: z.boolean().optional(),
+  /**
+   * The Google address a session sign-in reported. The sandbox supplies it,
+   * so it is unverified. Present only while the account awaits confirmation.
+   */
+  reportedEmail: z.string().min(1).optional(),
 });
 export type ModelProviderAccount = z.infer<typeof modelProviderAccountSchema>;
 
 export type ModelProviderAccountReconnectMethod =
-  "device_authorization" | "authorization_code" | "refresh_token" | "configure";
+  "device_authorization" | "authorization_code" | "refresh_token" | "configure" | "harness_sign_in";
 
 /**
  * Canonical reconnect capability for provider accounts.

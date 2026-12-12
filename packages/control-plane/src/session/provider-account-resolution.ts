@@ -1,5 +1,6 @@
 import {
   SUBSCRIPTION_PROVIDER_IDS,
+  isPersonalProvider,
   type ModelProviderSelections,
   type SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
@@ -11,17 +12,22 @@ import {
 import { ProviderDefaultStore } from "../db/provider-account-defaults";
 import { providerApiKeyLookup } from "../db/provider-api-keys";
 import { ModelProviderAccountStore } from "../db/model-provider-accounts";
+import { ProviderUserDefaultStore } from "../db/provider-account-user-defaults";
+import { providerAccountIneligibility } from "../model-provider-accounts/account-lifecycle-policy";
 import type { SessionModelProviderAuthInput } from "../model-provider-accounts/provider-auth-contracts";
 import type { SqlDatabase } from "../db/sql-database";
 import { modelProviderAccountAdapterRegistry } from "../auth/model-provider-account-default-adapters";
 import {
   ProviderAccountSelectionPolicy,
+  ProviderAccountSelectionPolicyError,
   type ProviderAccountAdapterLookup,
   type ProviderApiKeyLookup,
 } from "../model-provider-accounts/selection-policy";
 
 interface ProviderAccountResolutionStores {
   defaults: Pick<ProviderDefaultStore, "lookup">;
+  /** Per-user defaults for personal providers; absent means no user has one. */
+  userDefaults?: Pick<ProviderUserDefaultStore, "get">;
   accounts: Pick<ModelProviderAccountStore, "getById">;
   adapters: ProviderAccountAdapterLookup;
   /** Whether an id names an active API key of the provider. */
@@ -38,6 +44,11 @@ export interface ProviderAccountResolutionInput {
    * account the harness cannot use.
    */
   harness: HarnessId;
+  /**
+   * The user the session runs as. Personal-provider (Google) accounts resolve
+   * only from this user's own accounts; null resolves none.
+   */
+  ownerUserId?: string | null;
 }
 
 /**
@@ -57,12 +68,70 @@ function apiKey(
   };
 }
 
+/**
+ * Personal providers (Google) never fall back to an API key or an
+ * installation default: a session either binds an account its owner
+ * connected, or binds nothing (null, so no row) and the harness signs in.
+ */
+async function resolvePersonalProvider(
+  provider: SubscriptionProviderId,
+  input: ProviderAccountResolutionInput,
+  stores: ProviderAccountResolutionStores,
+  policy: ProviderAccountSelectionPolicy
+): Promise<SessionModelProviderAuthInput | null> {
+  if (!harnessSupportsProviderAuth(input.harness, provider, "provider_account")) return null;
+  const owner = input.ownerUserId ?? null;
+  const explicit = input.explicit?.[provider];
+  if (explicit?.mode === "api_key") {
+    throw new ProviderAccountSelectionPolicyError(`${provider} has no API-key mode`, 400);
+  }
+  if (explicit?.mode === "provider_account") {
+    // Another user's subscription is never usable, and its existence is not
+    // disclosed: ownership is checked before any status that could reveal it.
+    const candidate = await stores.accounts.getById(explicit.accountId);
+    if (owner === null || candidate?.createdBy !== owner) {
+      throw new ProviderAccountSelectionPolicyError(
+        `Selected ${provider} provider account was not found`,
+        404
+      );
+    }
+    const account = await policy.validateSelection(provider, explicit.accountId);
+    return {
+      provider,
+      authMode: "provider_account",
+      providerAccountId: account.id,
+      selectionSource: "explicit",
+    };
+  }
+
+  const defaultAccountId =
+    owner === null ? null : ((await stores.userDefaults?.get(owner, provider)) ?? null);
+  const account = defaultAccountId ? await stores.accounts.getById(defaultAccountId) : null;
+  // A removed, disabled or fenced default sends the user back through sign-in,
+  // which updates or replaces the account.
+  if (
+    !account ||
+    account.provider !== provider ||
+    account.createdBy !== owner ||
+    providerAccountIneligibility(account, "active_use")
+  ) {
+    return null;
+  }
+  return {
+    provider,
+    authMode: "provider_account",
+    providerAccountId: account.id,
+    selectionSource: "user_default",
+  };
+}
+
 async function resolveProvider(
   provider: SubscriptionProviderId,
   input: ProviderAccountResolutionInput,
   stores: ProviderAccountResolutionStores,
   policy: ProviderAccountSelectionPolicy
-): Promise<SessionModelProviderAuthInput> {
+): Promise<SessionModelProviderAuthInput | null> {
+  if (isPersonalProvider(provider)) return resolvePersonalProvider(provider, input, stores, policy);
   const { default: providerDefault, legacyApiKeyOnly } = await stores.defaults.lookup(provider);
   const defaultKeyId = providerDefault?.defaultApiKeyAccountId ?? null;
   // Preserve the complete routing shape without binding unreachable strict-harness accounts.
@@ -140,7 +209,10 @@ export async function resolveProviderAccountSelections(
   const resolved = await Promise.all(
     SUBSCRIPTION_PROVIDER_IDS.map((provider) => resolveProvider(provider, input, stores, policy))
   );
-  return resolved.filter((auth) => !isNoOpProviderAuth(auth, input));
+  return resolved.filter(
+    (auth): auth is SessionModelProviderAuthInput =>
+      auth !== null && !isNoOpProviderAuth(auth, input)
+  );
 }
 
 /**
@@ -165,8 +237,38 @@ export function resolveSessionProviderAuth(
 ): Promise<SessionModelProviderAuthInput[]> {
   return resolveProviderAccountSelections(input, {
     defaults: new ProviderDefaultStore(db),
+    userDefaults: new ProviderUserDefaultStore(db),
     accounts: new ModelProviderAccountStore(db),
     adapters: modelProviderAccountAdapterRegistry,
     apiKeys: providerApiKeyLookup(db),
   });
+}
+
+/**
+ * A child session inherits its parent's provider auth, except that a
+ * personal-provider account (Google) is only ever used by the user who
+ * connected it, and an account its owner has not confirmed yet only by the
+ * session that signed in. Otherwise the child gets no row for the provider,
+ * and the child's harness asks its user to sign in.
+ */
+export async function inheritProviderAuthForOwner(
+  parentAuth: readonly SessionModelProviderAuthInput[],
+  childOwnerUserId: string | null,
+  accounts: Pick<ModelProviderAccountStore, "getById">
+): Promise<SessionModelProviderAuthInput[]> {
+  const inherited = await Promise.all(
+    parentAuth.map(async (auth) => {
+      if (!isPersonalProvider(auth.provider) || auth.authMode !== "provider_account") return auth;
+      const account = await accounts.getById(auth.providerAccountId);
+      // An account still waiting for its owner serves only the session it came from.
+      if (
+        childOwnerUserId !== null &&
+        account?.createdBy === childOwnerUserId &&
+        !account.pendingConfirmation
+      )
+        return auth;
+      return null;
+    })
+  );
+  return inherited.filter((auth): auth is SessionModelProviderAuthInput => auth !== null);
 }

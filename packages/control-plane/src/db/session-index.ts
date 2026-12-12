@@ -549,6 +549,32 @@ export class SessionIndexStore {
     return (result.results ?? []).map(toProviderAuth);
   }
 
+  /**
+   * Bind the account an in-session sign-in produced. The snapshot is otherwise
+   * immutable; this is its one transition, from no row (the session had
+   * nothing bound and its harness signed in) or an earlier sign-in's account,
+   * when the user signs in again, to the account.
+   */
+  bindSignedInProviderAccount(
+    sessionId: string,
+    provider: ModelProviderId,
+    providerAccountId: string,
+    now: number
+  ): SqlStatement {
+    return this.db
+      .prepare(
+        `INSERT INTO session_model_provider_auth (
+           session_id, provider, auth_mode, provider_account_id, selection_source, created_at
+         ) VALUES (?, ?, 'provider_account', ?, 'in_session_sign_in', ?)
+         ON CONFLICT (session_id, provider) DO UPDATE SET
+           provider_account_id = excluded.provider_account_id,
+           selection_source = excluded.selection_source,
+           inherited_from_session_id = NULL
+         WHERE session_model_provider_auth.auth_mode = 'provider_account'`
+      )
+      .bind(sessionId, provider, providerAccountId, now);
+  }
+
   async getProviderAuthForProvider(
     sessionId: string,
     provider: ModelProviderId

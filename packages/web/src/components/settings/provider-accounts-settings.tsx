@@ -14,6 +14,7 @@ import {
 } from "@open-inspect/shared/model-providers";
 import {
   isKeylessSubscriptionProvider,
+  isPersonalProvider,
   modelProviderAccountReconnectMethod,
   STATIC_CREDENTIAL_PROVIDER_IDS,
   SUBSCRIPTION_PROVIDER_DISPLAY_METADATA,
@@ -22,6 +23,8 @@ import {
 } from "@open-inspect/shared/types/provider-accounts";
 import {
   archiveProviderAccount,
+  clearPersonalProviderAccountDefault,
+  confirmPersonalProviderAccount,
   connectProviderAccount,
   reconnectProviderAccount,
   renameProviderAccount,
@@ -94,7 +97,8 @@ type ConnectionStrategy = {
   reconnect: (account: ModelProviderAccount) => Connection;
 };
 
-const CONNECTION_STRATEGIES: Record<SubscriptionProviderId, ConnectionStrategy> = {
+/** Personal providers (Google) are never connected from Settings, so they have no strategy. */
+const CONNECTION_STRATEGIES: Partial<Record<SubscriptionProviderId, ConnectionStrategy>> = {
   "google-vertex": {
     add: () => ({ kind: "configure", provider: "google-vertex", account: null }),
     reconnect: (account) => ({ kind: "configure", provider: "google-vertex", account }),
@@ -147,6 +151,142 @@ const CONNECTION_STRATEGIES: Record<SubscriptionProviderId, ConnectionStrategy> 
     }),
   },
 };
+
+/** How a personal provider's account is connected, shown where other providers offer Connect. */
+export const HARNESS_SIGN_IN_INSTRUCTIONS =
+  "Sign in from an Antigravity session: start a session on the Antigravity harness and follow the sign-in link.";
+
+/** Shown on an account a session sign-in saved, until its owner confirms it. */
+export const PENDING_CONFIRMATION_HINT =
+  "Signed in from a session. Confirm it if you signed in yourself, and your other sessions can use it. Remove it if you didn't.";
+
+/** The address comes from the sandbox, so it is shown as a claim, not as the account's identity. */
+export function reportedEmailHint(email: string) {
+  return `The session reported ${email}. Google has not verified this.`;
+}
+
+function PersonalProviderCard({
+  provider,
+  subscriptionName,
+  accounts,
+  defaultAccountId,
+  saving,
+  canManageOwn,
+  onMakeDefault,
+  onClearDefault,
+  onConfirm,
+  onRemove,
+}: {
+  provider: SubscriptionProviderId;
+  subscriptionName: string;
+  accounts: ModelProviderAccount[];
+  defaultAccountId: string | undefined;
+  saving: boolean;
+  /** Confirm, Make default, Clear default and Remove all need `provider_accounts.manage_own`. */
+  canManageOwn: boolean;
+  onMakeDefault: (account: ModelProviderAccount) => void;
+  /** With no default, the next session signs in, which adds or re-adds an account. */
+  onClearDefault: () => void;
+  onConfirm: (account: ModelProviderAccount) => void;
+  onRemove: (account: ModelProviderAccount) => void;
+}) {
+  return (
+    <section
+      className="overflow-hidden rounded-md border border-border-muted"
+      aria-label={`${subscriptionName} accounts`}
+    >
+      <div className="border-b border-border-muted p-4">
+        <h3 className="flex items-center gap-2 font-medium text-foreground">
+          <SubscriptionProviderIcon provider={provider} className="size-5 text-primary" />
+          {subscriptionName}
+        </h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Your personal subscription. Only your own sessions use it.
+        </p>
+        <p className="mt-2 text-sm text-foreground">{HARNESS_SIGN_IN_INSTRUCTIONS}</p>
+      </div>
+      {accounts.length === 0 ? (
+        <p className="p-4 text-sm text-muted-foreground">No accounts connected.</p>
+      ) : (
+        <div className="divide-y divide-border-muted">
+          {accounts.map((account) => {
+            const isDefault = account.id === defaultAccountId;
+            return (
+              <div key={account.id} className="flex items-start justify-between gap-3 p-4">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="font-medium text-foreground">{account.displayName}</span>
+                    {isDefault && (
+                      <span className="rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">
+                        Default
+                      </span>
+                    )}
+                    {account.status !== "active" && (
+                      <span className="rounded bg-warning-muted px-1.5 py-0.5 text-xs text-warning">
+                        {account.pendingConfirmation
+                          ? "Needs confirmation"
+                          : accountStatusLabel(account.status)}
+                      </span>
+                    )}
+                  </div>
+                  {account.pendingConfirmation ? (
+                    <>
+                      {account.reportedEmail && (
+                        <p className="mt-1 text-xs text-foreground">
+                          {reportedEmailHint(account.reportedEmail)}
+                        </p>
+                      )}
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {PENDING_CONFIRMATION_HINT}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Used {relativeDateLabel(account.lastUsedAt)}
+                    </p>
+                  )}
+                </div>
+                {canManageOwn && (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {account.pendingConfirmation && (
+                      <Button size="xs" disabled={saving} onClick={() => onConfirm(account)}>
+                        Confirm
+                      </Button>
+                    )}
+                    {account.status === "active" && !isDefault && (
+                      <Button
+                        size="xs"
+                        variant="subtle"
+                        disabled={saving}
+                        onClick={() => onMakeDefault(account)}
+                      >
+                        Make default
+                      </Button>
+                    )}
+                    {isDefault && (
+                      <Button size="xs" variant="subtle" disabled={saving} onClick={onClearDefault}>
+                        Clear default
+                      </Button>
+                    )}
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      className="text-destructive"
+                      disabled={saving}
+                      onClick={() => onRemove(account)}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
 
 function connectionKey(
   target: ProviderDeviceAuthorizationTarget | ProviderAuthorizationCodeTarget
@@ -356,6 +496,7 @@ function LegacyReconnectForm({
 export function ProviderAccountsSettings() {
   const { hasPermission } = useCurrentUserAuthorization();
   const canManage = hasPermission("provider_accounts.manage");
+  const canManageOwn = hasPermission("provider_accounts.manage_own");
   // Matches the Migrations page's visibility in the settings registry.
   const canMigrate = canManage && hasPermission("global_secrets.manage");
   const { providers, accounts, defaults, loading, error, refresh } = useProviderAccounts();
@@ -424,6 +565,7 @@ export function ProviderAccountsSettings() {
         ? "Edit and enable"
         : "Edit"
       : "Reconnect";
+    const strategy = CONNECTION_STRATEGIES[account.provider];
     return (
       <div key={account.id} className="p-4">
         <div className="flex items-start justify-between gap-3">
@@ -479,13 +621,11 @@ export function ProviderAccountsSettings() {
           </div>
           {canManage && (
             <div className="flex shrink-0 items-center gap-1.5">
-              {account.status === "reconnect_required" && (
+              {account.status === "reconnect_required" && strategy && (
                 <Button
                   size="xs"
                   disabled={saving}
-                  onClick={() =>
-                    beginConnection(CONNECTION_STRATEGIES[account.provider].reconnect(account))
-                  }
+                  onClick={() => beginConnection(strategy.reconnect(account))}
                 >
                   {reconnectLabel}
                 </Button>
@@ -517,12 +657,10 @@ export function ProviderAccountsSettings() {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {account.status !== "reconnect_required" && (
+                  {account.status !== "reconnect_required" && strategy && (
                     <DropdownMenuItem
                       disabled={saving}
-                      onSelect={() =>
-                        beginConnection(CONNECTION_STRATEGIES[account.provider].reconnect(account))
-                      }
+                      onSelect={() => beginConnection(strategy.reconnect(account))}
                     >
                       {reconnectLabel}
                     </DropdownMenuItem>
@@ -830,7 +968,10 @@ export function ProviderAccountsSettings() {
     const apiKeyRows = renderApiKeyRows(status, name);
     const canConnectApiKey = !!getModelProvider(status.id)?.apiKey;
     const hasConnections = providerAccounts.length > 0 || apiKeyRows.length > 0;
-    const showActions = canManage && (subscriptionProvider || canConnectApiKey);
+    const subscriptionStrategy = subscriptionProvider
+      ? CONNECTION_STRATEGIES[subscriptionProvider.provider]
+      : undefined;
+    const showActions = canManage && (subscriptionStrategy || canConnectApiKey);
     return (
       <section
         key={status.id}
@@ -865,7 +1006,7 @@ export function ProviderAccountsSettings() {
         )}
         {showActions && (
           <div className="flex flex-wrap items-center gap-2 border-t border-border-muted p-4">
-            {subscriptionProvider && (
+            {subscriptionProvider && subscriptionStrategy && (
               <Button
                 size="sm"
                 variant="subtle"
@@ -875,9 +1016,7 @@ export function ProviderAccountsSettings() {
                     ? `Use ${subscriptionName}`
                     : `Connect ${subscriptionName} subscription`
                 }
-                onClick={() =>
-                  beginConnection(CONNECTION_STRATEGIES[subscriptionProvider.provider].add())
-                }
+                onClick={() => beginConnection(subscriptionStrategy.add())}
               >
                 <PlusIcon className="size-4" />
                 <SubscriptionProviderIcon
@@ -955,7 +1094,41 @@ export function ProviderAccountsSettings() {
           No model providers are available.
         </div>
       ) : (
-        <div className="space-y-4">{statuses.map((status) => renderProviderCard(status))}</div>
+        <div className="space-y-4">
+          {statuses.map((status) =>
+            isPersonalProvider(status.id) ? (
+              <PersonalProviderCard
+                key={status.id}
+                provider={status.id as SubscriptionProviderId}
+                subscriptionName={subscriptionLabel(status.id as SubscriptionProviderId)}
+                accounts={accounts.filter((account) => account.provider === status.id)}
+                defaultAccountId={
+                  defaults.find((item) => item.provider === status.id)?.providerAccountId
+                }
+                saving={saving}
+                canManageOwn={canManageOwn}
+                onMakeDefault={(account) =>
+                  void run(
+                    () => setProviderAccountDefault(account.provider, account.id),
+                    "Default updated"
+                  )
+                }
+                onClearDefault={() =>
+                  void run(
+                    () => clearPersonalProviderAccountDefault(status.id as SubscriptionProviderId),
+                    "Default cleared"
+                  )
+                }
+                onConfirm={(account) =>
+                  void run(() => confirmPersonalProviderAccount(account.id), "Account confirmed")
+                }
+                onRemove={(account) => beginConfirmation({ account, action: "archive" })}
+              />
+            ) : (
+              renderProviderCard(status)
+            )
+          )}
+        </div>
       )}
 
       {canManage && connection?.kind === "device" && (
@@ -1044,19 +1217,32 @@ export function ProviderAccountsSettings() {
         />
       )}
 
-      <AlertDialog open={canManage && !!confirm} onOpenChange={(open) => !open && setConfirm(null)}>
+      <AlertDialog
+        open={
+          !!confirm && (isPersonalProvider(confirm.account.provider) ? canManageOwn : canManage)
+        }
+        onOpenChange={(open) => !open && setConfirm(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {confirm?.action === "archive" ? "Archive" : "Disable"} this account?
+              {confirm?.action !== "archive"
+                ? "Disable"
+                : confirm && isPersonalProvider(confirm.account.provider)
+                  ? "Remove"
+                  : "Archive"}{" "}
+              this account?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {confirm?.account.provider === "anthropic"
-                ? ANTHROPIC_CREDENTIAL_ROTATION_WARNING
-                : confirm && isKeylessSubscriptionProvider(confirm.account.provider)
-                  ? ""
-                  : "Running sessions may retain issued access until it expires."}{" "}
-              Defaults and pinned automations can cause a conflict and must be updated first.
+              {confirm && isPersonalProvider(confirm.account.provider)
+                ? "Running sessions keep the credential they already have. New sessions will ask you to sign in again."
+                : `${
+                    confirm?.account.provider === "anthropic"
+                      ? `${ANTHROPIC_CREDENTIAL_ROTATION_WARNING} `
+                      : confirm && isKeylessSubscriptionProvider(confirm.account.provider)
+                        ? ""
+                        : "Running sessions may retain issued access until it expires. "
+                  }Defaults and pinned automations can cause a conflict and must be updated first.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1069,13 +1255,23 @@ export function ProviderAccountsSettings() {
                   void run(
                     () =>
                       confirm.action === "archive"
-                        ? archiveProviderAccount(confirm.account.id)
+                        ? isPersonalProvider(confirm.account.provider)
+                          ? archiveProviderAccount(confirm.account.id, confirm.account.provider)
+                          : archiveProviderAccount(confirm.account.id)
                         : runProviderAccountAction(confirm.account.id, "disable"),
-                    confirm.action === "archive" ? "Account archived" : "Account disabled"
+                    confirm.action !== "archive"
+                      ? "Account disabled"
+                      : isPersonalProvider(confirm.account.provider)
+                        ? "Account removed"
+                        : "Account archived"
                   );
               }}
             >
-              {confirm?.action === "archive" ? "Archive" : "Disable"}
+              {confirm?.action !== "archive"
+                ? "Disable"
+                : confirm && isPersonalProvider(confirm.account.provider)
+                  ? "Remove"
+                  : "Archive"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

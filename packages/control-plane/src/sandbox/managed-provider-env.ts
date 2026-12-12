@@ -21,6 +21,7 @@ const CONTROL_PLANE_OAUTH_KEYS = new Set([
   "CLAUDE_CODE_OAUTH_TOKEN",
   "GOOGLE_VERTEX_ADC_MANAGED",
   "AWS_BEDROCK_DEFAULT_CREDENTIALS_MANAGED",
+  "GOOGLE_OAUTH_MANAGED",
 ]);
 
 /**
@@ -56,9 +57,14 @@ interface ManagedProviderEnvOptions {
   providerAccountEnv?: Partial<Record<ModelProviderId, Record<string, string>>>;
 }
 
-/** The env var carrying a catalog provider's API key. */
-function catalogApiKeyEnvVar(provider: SubscriptionProviderId): string {
-  const envVar = getModelProvider(provider)?.apiKey?.fields.find((field) => field.envVar)?.envVar;
+/**
+ * The env var carrying a catalog provider's API key; null for a provider with
+ * no API-key method (Google runs only on the user's own subscription).
+ */
+function catalogApiKeyEnvVar(provider: SubscriptionProviderId): string | null {
+  const apiKey = getModelProvider(provider)?.apiKey;
+  if (!apiKey) return null;
+  const envVar = apiKey.fields.find((field) => field.envVar)?.envVar;
   if (!envVar) throw new Error(`Catalog provider ${provider} has no API key env var`);
   return envVar;
 }
@@ -95,6 +101,10 @@ const PROVIDER_ENV_LOCAL = {
     marker: "AWS_BEDROCK_DEFAULT_CREDENTIALS_MANAGED",
     strip: [],
   },
+  google: {
+    marker: "GOOGLE_OAUTH_MANAGED",
+    strip: [],
+  },
 } as const satisfies Record<SubscriptionProviderId, ProviderEnvConfig>;
 
 const PROVIDER_ENV = Object.fromEntries(
@@ -103,7 +113,7 @@ const PROVIDER_ENV = Object.fromEntries(
     { ...PROVIDER_ENV_LOCAL[provider], apiKey: catalogApiKeyEnvVar(provider) },
   ])
 ) as {
-  [P in SubscriptionProviderId]: (typeof PROVIDER_ENV_LOCAL)[P] & { apiKey: string };
+  [P in SubscriptionProviderId]: (typeof PROVIDER_ENV_LOCAL)[P] & { apiKey: string | null };
 };
 
 const PROVIDER_AUTH_ERROR = {
@@ -116,6 +126,8 @@ const PROVIDER_AUTH_ERROR = {
     "No Google Vertex AI authentication is configured for this session. Add a Google Vertex AI service account or keyless configuration under Settings > Model Providers, select it or make it the default, then create a new session.",
   "amazon-bedrock":
     "No Amazon Bedrock authentication is configured for this session. Add an Amazon Bedrock API key or AWS default credentials under Settings > Model Providers, select it or make it the default, then create a new session.",
+  google:
+    "No Google AI subscription is connected for this session. Start a new Antigravity session and follow the sign-in link.",
 } as const satisfies Record<SubscriptionProviderId, string>;
 
 function isSubscriptionProvider(provider: string): provider is SubscriptionProviderId {
@@ -130,10 +142,13 @@ export function getProviderAuthenticationError(
   const provider = model.split("/", 1)[0];
   if (!isSubscriptionProvider(provider)) return null;
 
-  const config = PROVIDER_ENV[provider];
+  const config: { marker: string; apiKey: string | null } = PROVIDER_ENV[provider];
   const mode = providerAuthModes[provider];
+  // A provider with no API key and no bound account signs in inside the session: the runtime asks
+  // the user, not this gate.
+  if (mode !== "provider_account" && config.apiKey === null) return null;
   const available = Boolean(
-    sandboxEnv[mode === "provider_account" ? config.marker : config.apiKey]
+    sandboxEnv[mode === "provider_account" ? config.marker : (config.apiKey ?? "")]
   );
   return available ? null : { provider, message: PROVIDER_AUTH_ERROR[provider] };
 }
@@ -167,7 +182,8 @@ export function prepareManagedProviderEnv({
   }
 
   for (const provider of SUBSCRIPTION_PROVIDER_IDS) {
-    const config = PROVIDER_ENV[provider];
+    const config: { marker: string; apiKey: string | null; strip: readonly string[] } =
+      PROVIDER_ENV[provider];
     const mode = providerAuthModes[provider];
     // A keyless account is "managed" only while its configuration is present: the marker tells the
     // runtime the provider is usable, and there is no token to fetch behind it.
@@ -179,7 +195,7 @@ export function prepareManagedProviderEnv({
       mode === "provider_account" &&
       (!isKeylessSubscriptionProvider(provider) || Object.keys(keylessValues ?? {}).length > 0);
     if (managed) {
-      delete env[config.apiKey];
+      if (config.apiKey) delete env[config.apiKey];
       for (const key of config.strip) delete env[key];
       for (const key of Object.keys(env)) {
         if (key.startsWith("CLAUDE_CODE_OAUTH_") && provider === "anthropic") delete env[key];

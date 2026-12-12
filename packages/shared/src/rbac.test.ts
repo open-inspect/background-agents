@@ -65,7 +65,7 @@ describe("RBAC registry", () => {
   });
 
   it("contains unique, sorted permission identifiers", () => {
-    expect(PERMISSION_IDS).toHaveLength(48);
+    expect(PERMISSION_IDS).toHaveLength(49);
     expect(new Set(PERMISSION_IDS).size).toBe(PERMISSION_IDS.length);
     expect(PERMISSION_IDS).toEqual([...PERMISSION_IDS].sort());
   });
@@ -183,6 +183,9 @@ describe("RBAC registry", () => {
 
   it("reserves personal profile management for Member and above", () => {
     expect(permissionsForBuiltInRole("member")).toContain("skill_profiles.manage_own");
+    expect(permissionsForBuiltInRole("member")).toContain("provider_accounts.manage_own");
+    expect(permissionsForBuiltInRole("member")).not.toContain("provider_accounts.manage");
+    expect(permissionsForBuiltInRole("viewer")).not.toContain("provider_accounts.manage_own");
     expect(permissionsForBuiltInRole("viewer")).not.toContain("skill_profiles.manage_own");
   });
 
