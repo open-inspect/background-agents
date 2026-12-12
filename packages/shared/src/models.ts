@@ -281,6 +281,16 @@ export const MODEL_CATALOG = [
         },
       },
       {
+        id: "openai/gpt-6.3-astra",
+        codex: { default: "low" },
+        name: "GPT-6.3 Astra",
+        description: "Complex coding, visual design, and research",
+        reasoning: {
+          efforts: ["low", "medium", "high", "xhigh", "max"],
+          default: "medium",
+        },
+      },
+      {
         id: "openai/gpt-6-luna",
         codex: {},
         name: "GPT-6 Luna",
