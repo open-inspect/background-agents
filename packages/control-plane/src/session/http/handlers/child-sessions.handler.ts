@@ -142,6 +142,7 @@ export class ChildSessionsHandler {
           ...toActivePromptAuthor(author),
           source: this.messageRepository.getProcessingMessageAuthor()?.source,
           promptAccountUserId: this.messageRepository.getProcessingPromptAccount(),
+          automationId: this.messageRepository.getProcessingAutomationId(),
         } satisfies ActivePromptAuthor);
   }
 
