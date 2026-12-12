@@ -7,10 +7,13 @@ New features, integrations, and notable improvements to Open-Inspect — newest 
 **GPT-6.3 Astra.** You can now select `openai/gpt-6.3-astra` in OpenCode and Codex. Reasoning effort
 defaults to medium in OpenCode and low in Codex.
 
-**Upgrading existing sandboxes.** Codex reports $0 for GPT-6.3 Astra turns if the sandbox's cached
-price list predates the model. Rebuild affected base snapshots and repository or environment images
-before using it, then start a new sandbox. This catalog change alone does not trigger a Boat
-snapshot rebuild.
+**Codex CLI 0.177.3.** Rebuild sandbox images and snapshots to use GPT-6.3 Astra with a ChatGPT
+subscription. Before using the model, verify that the rebuilt sandbox's cached catalog lists nonzero
+input and output prices for `gpt-6.3-astra`. A failed refresh can leave an older catalog in place,
+causing Codex to report $0 for these turns.
+
+If the new runtime opens state saved by an older Codex version, it starts a fresh Codex thread. The
+conversation remains visible in Open-Inspect.
 
 ## December 9, 2026
 
