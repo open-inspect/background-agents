@@ -70,6 +70,20 @@ def test_binary_checksum_and_minimum_tool_version_are_required():
         validate_toolchain(tools)
 
 
+def test_every_pinned_tool_has_a_reference_url():
+    tools = json.loads((REPO_ROOT / "packages/sandbox-images/toolchain.json").read_text())
+    del tools["references"]["pnpm"]
+    with pytest.raises(ValueError, match="reference URL: pnpm"):
+        validate_toolchain(tools)
+    tools["references"]["pnpm"] = "http://example.com/pnpm"
+    with pytest.raises(ValueError, match="Invalid image tool reference: pnpm"):
+        validate_toolchain(tools)
+    tools["references"]["pnpm"] = "https://www.npmjs.com/package/pnpm"
+    tools["references"]["unpinned"] = "https://example.com"
+    with pytest.raises(ValueError, match="Invalid image tool reference: unpinned"):
+        validate_toolchain(tools)
+
+
 def test_chrome_devtools_requires_an_exact_version():
     tools = json.loads((REPO_ROOT / "packages/sandbox-images/toolchain.json").read_text())
     tools["chromeDevtoolsMcp"] = "^1.15.0"
