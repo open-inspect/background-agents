@@ -40,9 +40,9 @@ This tutorial walks you through a scheduled automation that opens a dependency-u
 <Step>
 ### Open the create form
 
-Open **Automations** in the sidebar and click **Create Automation**. If you would rather start from a pre-filled example, click **Browse templates** instead and choose one; the same form opens with fields already filled in (see [Automation templates](/automations/templates)).
+Open **Automations** in the sidebar and click **Create Automation**. The **New automation** form opens. If you would rather start from a pre-filled example, click **Browse templates** instead and choose one; the same form opens with fields already filled in (see [Automation templates](/automations/templates)).
 
-You can also start from a team's **Automations** tab. Choose the owning **Team** in the form, or **Workspace (no team)** if policy permits. Changing the team clears selected targets so you can choose from the new scope. Ownership cannot be changed after creation. If the workspace requires teams for new resources, select an active team you belong to. See [Teams](/administration/teams).
+You can also start from a team's **Automations** tab. Choose the owning **Team** under **Collaboration & sharing** in the form, or **Workspace (no team)** if policy permits. Changing the team clears selected targets so you can choose from the new scope. Ownership cannot be changed after creation. If the workspace requires teams for new resources, select an active team you belong to. See [Teams](/administration/teams).
 
 ![The Create Automation form with the trigger type picker, name, repository configuration, agent, model, and reasoning effort fields](/images/automations/create-automation.webp "Create Automation: choose a trigger type, name it, pick the repository, then the agent, model, and reasoning effort.")
 
@@ -50,9 +50,9 @@ You can also start from a team's **Automations** tab. Choose the owning **Team**
 <Step>
 ### Choose the Schedule trigger
 
-Under **Trigger Type**, select **Schedule**. The form adjusts to the trigger you pick: schedule triggers show a schedule and timezone, event triggers show an event type and conditions instead.
+Under **Triggers**, the automation starts with **On demand**: it runs only when someone clicks **Trigger Now**. Click **Add trigger** and choose **Schedule**. A Schedule card appears with the schedule and timezone; event triggers show their conditions instead, plus an event type for GitHub and Sentry. **Change trigger** swaps it for another, and the trash button removes it.
 
-The trigger type cannot be changed after the automation is created.
+The trigger cannot be changed after the automation is created.
 
 </Step>
 <Step>
@@ -64,7 +64,7 @@ Enter a **Name** of up to 200 characters, for example `Weekly dependency updates
 <Step>
 ### Pick one repository and a branch
 
-Under **Repository Configuration**, select one repository. A **Branch** field appears; it defaults to the repository's default branch and is the branch each run checks out. Selecting a different repository resets the branch to that repository's default.
+Open **Agent, model & repositories**. Under **Repository Configuration**, select one repository. A **Branch** field appears; it defaults to the repository's default branch and is the branch each run checks out. Selecting a different repository resets the branch to that repository's default.
 
 Schedule triggers also accept several repositories or environments. Leave that for later; see [Multi-repository automations](/automations/multi-repository).
 
@@ -82,7 +82,7 @@ Schedule triggers also accept several repositories or environments. Leave that f
 
 ### Write the instructions
 
-**Instructions** is the prompt sent to the agent on every run (up to 15,000 characters). Write it the way you would write a normal session prompt: outcome, boundaries, and what "done" looks like.
+**Prompt** is the instructions sent to the agent on every run (up to 15,000 characters). Write it the way you would write a normal session prompt: outcome, boundaries, and what "done" looks like.
 
 ```text
 Update this repository's dependencies.
@@ -114,7 +114,7 @@ Under **Timezone**, the form defaults to your browser's timezone. Change it if t
 <Step>
 ### Save
 
-Click **Create Automation**. You land on the automation's detail page, which shows the trigger, schedule, timezone, next run, and an empty **Run History** ("No runs yet.").
+Click **Create automation**. You land on the automation's detail page, which shows the trigger, schedule, timezone, next run, and an empty **Run History** ("No runs yet.").
 
 </Step>
 <Step>
@@ -138,7 +138,7 @@ If a run fails, the failure reason appears under the row.
 
 - **Pause** stops the automation from firing; **Resume** turns it back on and recalculates the next run from now. Both are available from the list and the detail page.
 - **Edit** changes the name, repository selection, branch, agent, model, instructions, schedule, and timezone. Changing the schedule or timezone recalculates the next run automatically. Editing the repository selection while a run is active does not affect that run; the next firing uses the new selection.
-- **Duplicate** on the detail page opens the create form filled in from this automation, named `<name> (copy)`. Nothing is saved until you click **Create Automation**, and the copy starts with no run history, with you as its executor. An inbound webhook copy gets its own URL and a new API key. A Sentry copy asks for the Sentry client secret again and gets its own webhook URL; point a Sentry Custom Integration at that URL for the copy to receive alerts. If you cannot create automations in the source's team, the copy starts in your current scope and you choose its team and targets. Repositories or environments you cannot use are left out. A notice above the form says when either happens.
+- **Duplicate** on the detail page opens the create form filled in from this automation, named `<name> (copy)`. Nothing is saved until you click **Create automation**, and the copy starts with no run history, with you as its executor. An inbound webhook copy gets its own URL and a new API key. A Sentry copy asks for the Sentry client secret again and gets its own webhook URL; point a Sentry Custom Integration at that URL for the copy to receive alerts. If you cannot create automations in the source's team, the copy starts in your current scope and you choose its team and targets. Repositories or environments you cannot use are left out. A notice above the form says when either happens.
 - **Delete** asks for confirmation ("Delete automation?"), then stops all future runs. Existing run history and the sessions it created are preserved.
 
 </Step>
@@ -160,7 +160,7 @@ Executor reassignment is currently **API-only**, not a control in the automation
 
 | Symptom                                                             | Cause                                                                                                                                | Fix                                                                                                                                                 |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The **Create Automation** button stays disabled                     | A required field is empty, the schedule is invalid, or no enabled model is compatible with the selected harness                      | Fill in the name and instructions, check the cron picker's validation message, or enable a compatible model under Settings › Models                 |
+| The **Create automation** button stays disabled                     | A required field is empty, the schedule is invalid, or no enabled model is compatible with the selected harness                      | Fill in the name and instructions, check the cron picker's validation message, or enable a compatible model under Settings › Models                 |
 | The repository you want is not in the picker                        | The GitHub App cannot access it, or the selected team lacks a grant                                                                  | Check installation access and the team's Repositories tab; see [Teams](/administration/teams)                                                       |
 | A scheduled firing is Skipped and the automation pauses immediately | Execution authorization was denied: the executor lost access or team membership, the team was archived, or target grants are missing | Restore the required access or ask an authorized lead/admin to [reassign the executor](#change-the-executor) through the API, then click **Resume** |
 | **Trigger Now** is denied although you can edit the automation      | Management access does not guarantee execution access                                                                                | Check your current team membership, session/target permissions, and the team's grants                                                               |

@@ -51,6 +51,47 @@ export const MAX_AUTOMATION_REPOSITORIES = MAX_TARGET_REPOSITORIES;
 /** Maximum length of an automation's instruction prompt. */
 export const MAX_AUTOMATION_INSTRUCTIONS_LENGTH = 15_000;
 
+/**
+ * Variable an automation's instructions may contain to place the triggering event's context
+ * there, instead of after the instructions. Only the first occurrence receives the context, so
+ * the prompt grows by one context block at most; any later ones, and every occurrence in runs
+ * with no event (schedule and on demand), are dropped.
+ */
+export const AUTOMATION_CONTEXT_VARIABLE = "{{context}}";
+
+/** Matches {@link AUTOMATION_CONTEXT_VARIABLE}, tolerating spaces inside the braces. */
+const AUTOMATION_CONTEXT_VARIABLE_PATTERN = /\{\{\s*context\s*\}\}/g;
+
+/** Whether instructions place the event context themselves with {@link AUTOMATION_CONTEXT_VARIABLE}. */
+export function hasAutomationContextVariable(instructions: string): boolean {
+  return instructions.search(AUTOMATION_CONTEXT_VARIABLE_PATTERN) !== -1;
+}
+
+/**
+ * Put `replacement` at the first {@link AUTOMATION_CONTEXT_VARIABLE} in instructions and drop
+ * the rest.
+ */
+export function replaceAutomationContextVariable(
+  instructions: string,
+  replacement: string
+): string {
+  let replaced = false;
+  // A replacer function keeps `$` sequences in untrusted context from being read as patterns.
+  return instructions.replace(AUTOMATION_CONTEXT_VARIABLE_PATTERN, () => {
+    if (replaced) return "";
+    replaced = true;
+    return replacement;
+  });
+}
+
+/**
+ * Whether instructions say anything besides {@link AUTOMATION_CONTEXT_VARIABLE}, so a run with
+ * no event (a schedule, or Run now on any automation) still has a prompt.
+ */
+export function hasAutomationInstructionText(instructions: string): boolean {
+  return replaceAutomationContextVariable(instructions, "").trim().length > 0;
+}
+
 /** Maximum length of an automation's name. */
 export const MAX_AUTOMATION_NAME_LENGTH = 200;
 
@@ -131,7 +172,7 @@ export const AUTOMATION_RUN_SUPERSEDED_SKIP_REASON = "superseded";
  * environments: `github_event` accepts one or more repositories (matching
  * incoming events on any selected repository), while `linear_event` binds to
  * exactly one. Multi-target fan-out across repositories and environments is
- * schedule-only; all target kinds share one cap.
+ * for schedule and on demand (`manual`) triggers; all target kinds share one cap.
  */
 export function validateAutomationTargetCounts(
   triggerType: AutomationTriggerType,
@@ -150,11 +191,12 @@ export function validateAutomationTargetCounts(
   if (
     repositoryCount + environmentCount > 1 &&
     triggerType !== "schedule" &&
+    triggerType !== "manual" &&
     triggerType !== "github_event"
   ) {
     return environmentCount > 0
-      ? "Multi-target selections require a schedule trigger"
-      : "Multi-repository selections require a schedule or GitHub event trigger";
+      ? "Multi-target selections require a schedule or on demand trigger"
+      : "Multi-repository selections require a schedule, on demand or GitHub event trigger";
   }
   if (repositoryCount + environmentCount > MAX_AUTOMATION_REPOSITORIES) {
     return triggerType === "github_event"

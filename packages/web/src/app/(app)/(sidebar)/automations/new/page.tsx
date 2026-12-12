@@ -205,7 +205,7 @@ function NewAutomationContent() {
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
         <div className="max-w-2xl mx-auto">
           <h1 className="mb-6 text-2xl font-semibold text-foreground sm:text-3xl">
-            Create Automation
+            New automation
           </h1>
 
           {error && (
@@ -249,6 +249,7 @@ function NewAutomationContent() {
             requireTeam={requireTeam}
             onSubmit={handleSubmit}
             submitting={submitting}
+            cancelHref={navigation.list}
           />
         </div>
       </div>

@@ -583,7 +583,7 @@ describe("automation create route", () => {
 
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({
-        error: "Multi-repository selections require a schedule or GitHub event trigger",
+        error: "Multi-repository selections require a schedule, on demand or GitHub event trigger",
       });
     });
 
@@ -776,7 +776,7 @@ describe("automation create route", () => {
 
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({
-        error: "Multi-target selections require a schedule trigger",
+        error: "Multi-target selections require a schedule or on demand trigger",
       });
     });
 
@@ -819,6 +819,56 @@ describe("automation create route", () => {
         [],
         expect.any(Number)
       );
+    });
+
+    it("creates an on demand automation with no schedule and no next run", async () => {
+      mockStore.getById.mockResolvedValue({ ...sampleRow, trigger_type: "manual" });
+
+      const res = await callRoute("POST", "/automations", {
+        body: {
+          name: "Release notes",
+          instructions: "Draft release notes for the latest tag.",
+          triggerType: "manual",
+          repositories: [
+            { repoOwner: "acme", repoName: "web-app" },
+            { repoOwner: "acme", repoName: "api" },
+          ],
+        },
+      });
+
+      expect(res.status).toBe(201);
+      expect(mockStore.bindAutomationInsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          trigger_type: "manual",
+          schedule_cron: null,
+          next_run_at: null,
+          event_type: null,
+        })
+      );
+    });
+
+    it("refuses instructions that are only {{context}}", async () => {
+      const res = await callRoute("POST", "/automations", {
+        body: { ...validBody, instructions: "  {{ context }} " },
+      });
+
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "instructions need text besides {{context}}" });
+      expect(mockBatch).not.toHaveBeenCalled();
+    });
+
+    it("refuses schedule and event fields on an on demand automation", async () => {
+      for (const extra of [
+        { scheduleCron: "0 9 * * *", scheduleTz: "UTC" },
+        { eventType: "pull_request.opened" },
+        { triggerConfig: { conditions: [] } },
+      ]) {
+        const res = await callRoute("POST", "/automations", {
+          body: { name: "On demand", instructions: "Do it.", triggerType: "manual", ...extra },
+        });
+        expect(res.status).toBe(400);
+      }
+      expect(mockBatch).not.toHaveBeenCalled();
     });
 
     it("stores the launch retry limit of a scheduled automation", async () => {
