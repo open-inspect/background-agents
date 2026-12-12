@@ -60,7 +60,9 @@ export interface Env {
 
 export type {
   IssueCommentPayload,
+  MergeGroupChecksRequestedPayload,
   PullRequestOpenedPayload,
+  PullRequestUpdatedPayload,
   ReviewCommentPayload,
   ReviewRequestedPayload,
 } from "./payload-schemas";

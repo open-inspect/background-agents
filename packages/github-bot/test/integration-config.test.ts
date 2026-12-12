@@ -2,8 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Env } from "../src/types";
 import type { Logger } from "../src/logger";
 import { parseInlinePromptFlags } from "@open-inspect/shared/inline-prompt-flags";
+import { GITHUB_REVIEW_DEFAULTS } from "@open-inspect/shared/types/integrations";
 
-import { getGitHubConfig } from "../src/utils/integration-config";
+import { GitHubConfigLookupError, getGitHubConfig } from "../src/utils/integration-config";
 import { resolveModelSelection } from "../src/model-selection";
 
 function createMockLogger(): Logger {
@@ -30,6 +31,58 @@ beforeEach(() => {
 });
 
 describe("getGitHubConfig", () => {
+  it("returns review settings from a successful response", async () => {
+    const reviews = {
+      timing: "every_commit_when_ready",
+      costLimitUsd: 10,
+      skippedBranchPatterns: ["^gh-readonly-queue/"],
+    };
+    const env = createMockEnv(() =>
+      Promise.resolve(
+        Response.json({
+          config: {
+            model: null,
+            reasoningEffort: null,
+            autoReviewOnOpen: true,
+            enabledRepos: null,
+            allowedTriggerUsers: null,
+            codeReviewInstructions: null,
+            commentActionInstructions: null,
+            reviews,
+          },
+        })
+      )
+    );
+
+    const result = await getGitHubConfig(env, "acme/widgets", createMockLogger());
+
+    expect(result.reviews).toEqual(reviews);
+  });
+
+  it("fails closed on invalid review settings", async () => {
+    const env = createMockEnv(() =>
+      Promise.resolve(
+        Response.json({
+          config: {
+            model: null,
+            reasoningEffort: null,
+            autoReviewOnOpen: true,
+            enabledRepos: null,
+            allowedTriggerUsers: null,
+            codeReviewInstructions: null,
+            commentActionInstructions: null,
+            reviews: { timing: "hourly", costLimitUsd: null, skippedBranchPatterns: [] },
+          },
+        })
+      )
+    );
+
+    const result = await getGitHubConfig(env, "acme/widgets", createMockLogger());
+
+    expect(result.enabledRepos).toEqual([]);
+    expect(result.autoReviewOnOpen).toBe(false);
+  });
+
   it("returns config from successful response", async () => {
     const env = createMockEnv(() =>
       Promise.resolve(
@@ -63,6 +116,7 @@ describe("getGitHubConfig", () => {
       additionalTriggerUsers: [],
       codeReviewInstructions: "Be thorough",
       commentActionInstructions: null,
+      reviews: GITHUB_REVIEW_DEFAULTS,
     });
     expect(log.warn).not.toHaveBeenCalled();
   });
@@ -179,6 +233,7 @@ describe("getGitHubConfig", () => {
       additionalTriggerUsers: [],
       codeReviewInstructions: null,
       commentActionInstructions: null,
+      reviews: GITHUB_REVIEW_DEFAULTS,
     });
   });
 
@@ -200,6 +255,7 @@ describe("getGitHubConfig", () => {
       additionalTriggerUsers: [],
       codeReviewInstructions: null,
       commentActionInstructions: null,
+      reviews: GITHUB_REVIEW_DEFAULTS,
     });
     expect(log.warn).toHaveBeenCalledWith(
       "config.invalid_response",
@@ -223,6 +279,7 @@ describe("getGitHubConfig", () => {
       additionalTriggerUsers: [],
       codeReviewInstructions: null,
       commentActionInstructions: null,
+      reviews: GITHUB_REVIEW_DEFAULTS,
     });
     expect(log.warn).toHaveBeenCalledWith(
       "config.invalid_response",
@@ -246,6 +303,7 @@ describe("getGitHubConfig", () => {
       additionalTriggerUsers: [],
       codeReviewInstructions: null,
       commentActionInstructions: null,
+      reviews: GITHUB_REVIEW_DEFAULTS,
     });
     expect(log.warn).toHaveBeenCalledWith(
       "config.fetch_error",
@@ -274,6 +332,7 @@ describe("getGitHubConfig", () => {
       additionalTriggerUsers: [],
       codeReviewInstructions: null,
       commentActionInstructions: null,
+      reviews: GITHUB_REVIEW_DEFAULTS,
     });
     expect(log.warn).toHaveBeenCalledWith(
       "config.fetch_failed",
@@ -282,6 +341,29 @@ describe("getGitHubConfig", () => {
         status: 500,
         fallback: "fail_closed",
       })
+    );
+  });
+
+  it.each([
+    { name: "network error", fetch: () => Promise.reject(new Error("connection refused")) },
+    {
+      name: "non-ok response",
+      fetch: () => Promise.resolve(new Response("Internal Server Error", { status: 500 })),
+    },
+    {
+      name: "malformed response",
+      fetch: () => Promise.resolve(Response.json({ config: { model: 42 } })),
+    },
+  ])("throws instead of failing closed on a $name when asked", async ({ fetch }) => {
+    const env = createMockEnv(fetch);
+    const log = createMockLogger();
+
+    await expect(
+      getGitHubConfig(env, "acme/widgets", log, { throwOnLookupFailure: true })
+    ).rejects.toBeInstanceOf(GitHubConfigLookupError);
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ repo: "acme/widgets", fallback: "throw" })
     );
   });
 
@@ -300,6 +382,7 @@ describe("getGitHubConfig", () => {
       additionalTriggerUsers: [],
       codeReviewInstructions: null,
       commentActionInstructions: null,
+      reviews: GITHUB_REVIEW_DEFAULTS,
     });
   });
 
@@ -321,6 +404,7 @@ describe("getGitHubConfig", () => {
       additionalTriggerUsers: [],
       codeReviewInstructions: null,
       commentActionInstructions: null,
+      reviews: GITHUB_REVIEW_DEFAULTS,
     });
     expect(log.warn).not.toHaveBeenCalled();
   });

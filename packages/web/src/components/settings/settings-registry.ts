@@ -10,6 +10,7 @@ import {
   KeyIcon,
   ModelIcon,
   RefreshIcon,
+  ShieldCheckIcon,
   SparkleIcon,
   TerminalIcon,
 } from "@/components/ui/icons";
@@ -258,6 +259,17 @@ export const SETTINGS_GROUPS = [
         visibility: anyOf("integrations.read"),
         panel: lazyPanel(() =>
           import("./scm-settings").then(({ ScmSettingsPage }) => ScmSettingsPage)
+        ),
+      },
+      {
+        id: "reviews",
+        label: "Reviews & Approvals",
+        description: "Configure automated pull request reviews",
+        keywords: "review agent github pull request timing cost limit merge queue skipped branches",
+        icon: ShieldCheckIcon,
+        visibility: anyOf("integrations.read"),
+        panel: lazyPanel(() =>
+          import("./reviews-settings").then(({ ReviewsSettings }) => ReviewsSettings)
         ),
       },
     ],

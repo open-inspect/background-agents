@@ -7,6 +7,11 @@ import { signedControlPlaneFetch } from "../internal-auth";
 import type { Logger } from "../logger";
 import { z } from "zod";
 import { DEFAULT_HARNESS, harnessIdSchema, type HarnessId } from "@open-inspect/shared/harnesses";
+import {
+  GITHUB_REVIEW_DEFAULTS,
+  GITHUB_REVIEW_TIMINGS,
+  type ResolvedGitHubReviewSettings,
+} from "@open-inspect/shared/types/integrations";
 
 export interface ResolvedGitHubConfig {
   model: string;
@@ -19,6 +24,7 @@ export interface ResolvedGitHubConfig {
   additionalTriggerUsers: string[];
   codeReviewInstructions: string | null;
   commentActionInstructions: string | null;
+  reviews: ResolvedGitHubReviewSettings;
 }
 
 const resolvedGitHubConfigResponseSchema = z.object({
@@ -35,6 +41,14 @@ const resolvedGitHubConfigResponseSchema = z.object({
       additionalTriggerUsers: z.array(z.string()).default([]),
       codeReviewInstructions: z.string().nullable(),
       commentActionInstructions: z.string().nullable(),
+      // Control planes that predate review settings omit them.
+      reviews: z
+        .object({
+          timing: z.enum(GITHUB_REVIEW_TIMINGS),
+          costLimitUsd: z.number().positive().nullable(),
+          skippedBranchPatterns: z.array(z.string()),
+        })
+        .default(GITHUB_REVIEW_DEFAULTS),
     })
     .nullable(),
 });
@@ -48,13 +62,37 @@ const FAIL_CLOSED: Omit<ResolvedGitHubConfig, "model"> = {
   additionalTriggerUsers: [],
   codeReviewInstructions: null,
   commentActionInstructions: null,
+  reviews: GITHUB_REVIEW_DEFAULTS,
 };
+
+/** Thrown instead of failing closed when the caller asks for lookup failures to surface. */
+export class GitHubConfigLookupError extends Error {
+  constructor(repo: string, reason: string) {
+    super(`GitHub config lookup failed for ${repo}: ${reason}`);
+    this.name = "GitHubConfigLookupError";
+  }
+}
+
+export interface GetGitHubConfigOptions {
+  /**
+   * Throw `GitHubConfigLookupError` when the control plane cannot be reached or answers badly,
+   * instead of returning the fail-closed config. For handlers whose skip would be lost for good,
+   * so the webhook delivery stays retryable.
+   */
+  throwOnLookupFailure?: boolean;
+}
 
 export async function getGitHubConfig(
   env: Env,
   repo: string,
-  log: Logger
+  log: Logger,
+  options: GetGitHubConfigOptions = {}
 ): Promise<ResolvedGitHubConfig> {
+  const lookupFailed = (reason: string): ResolvedGitHubConfig => {
+    if (options.throwOnLookupFailure) throw new GitHubConfigLookupError(repo, reason);
+    return { ...FAIL_CLOSED, model: env.DEFAULT_MODEL };
+  };
+  const fallback = options.throwOnLookupFailure ? "throw" : "fail_closed";
   // Owners may be nested namespaces — split on the last slash and encode the
   // owner as a single route segment (see the repo-owner gotcha in AGENTS.md).
   const repository = parseRepositoryFullName(repo);
@@ -71,18 +109,18 @@ export async function getGitHubConfig(
     log.warn("config.fetch_error", {
       repo,
       error: err instanceof Error ? err : new Error(String(err)),
-      fallback: "fail_closed",
+      fallback,
     });
-    return { ...FAIL_CLOSED, model: env.DEFAULT_MODEL };
+    return lookupFailed("fetch error");
   }
 
   if (!response.ok) {
     log.warn("config.fetch_failed", {
       repo,
       status: response.status,
-      fallback: "fail_closed",
+      fallback,
     });
-    return { ...FAIL_CLOSED, model: env.DEFAULT_MODEL };
+    return lookupFailed(`status ${response.status}`);
   }
 
   let data: z.infer<typeof resolvedGitHubConfigResponseSchema>;
@@ -91,18 +129,18 @@ export async function getGitHubConfig(
     if (!parsed.success) {
       log.warn("config.invalid_response", {
         repo,
-        fallback: "fail_closed",
+        fallback,
       });
-      return { ...FAIL_CLOSED, model: env.DEFAULT_MODEL };
+      return lookupFailed("invalid response");
     }
     data = parsed.data;
   } catch (err) {
     log.warn("config.invalid_response", {
       repo,
       error: err instanceof Error ? err : new Error(String(err)),
-      fallback: "fail_closed",
+      fallback,
     });
-    return { ...FAIL_CLOSED, model: env.DEFAULT_MODEL };
+    return lookupFailed("invalid response");
   }
 
   if (!data.config) {
@@ -116,6 +154,7 @@ export async function getGitHubConfig(
       additionalTriggerUsers: [],
       codeReviewInstructions: null,
       commentActionInstructions: null,
+      reviews: GITHUB_REVIEW_DEFAULTS,
     };
   }
 
@@ -129,5 +168,6 @@ export async function getGitHubConfig(
     additionalTriggerUsers: data.config.additionalTriggerUsers,
     codeReviewInstructions: data.config.codeReviewInstructions,
     commentActionInstructions: data.config.commentActionInstructions,
+    reviews: data.config.reviews,
   };
 }

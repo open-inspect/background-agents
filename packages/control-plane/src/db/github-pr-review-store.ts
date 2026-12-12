@@ -117,4 +117,22 @@ export class GitHubPrReviewStore {
       .first<{ superseded: number }>();
     return row !== null;
   }
+
+  /**
+   * What every GitHub bot review of a pull request has cost so far, in US dollars: current and
+   * displaced reviews alike. A session's cost is as recent as its last metrics sync to D1.
+   */
+  async totalCostUsd(repositoryId: number, pullNumber: number): Promise<number> {
+    const row = await this.db
+      .prepare(
+        `SELECT COALESCE(SUM(s.total_cost), 0) AS total_cost
+         FROM github_pr_review_sessions r
+         JOIN sessions s ON s.id = r.session_id
+         WHERE r.repository_id = ? AND r.pull_number = ?`
+      )
+      .bind(repositoryId, pullNumber)
+      .first<{ total_cost: number }>();
+    const total = row?.total_cost ?? 0;
+    return Number.isFinite(total) && total > 0 ? total : 0;
+  }
 }
