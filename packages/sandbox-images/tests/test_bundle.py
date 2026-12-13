@@ -31,7 +31,7 @@ def checkout(tmp_path):
 @pytest.mark.parametrize("provider", PROVIDERS)
 def test_runtime_user_global_pnpm_commands_are_on_path(provider):
     environment = plan_image(REPO_ROOT, provider)["runtimeEnv"]
-    assert environment["PNPM_HOME"] in environment["PATH"].split(":")
+    assert f"{environment['PNPM_HOME']}/bin" in environment["PATH"].split(":")
     assert "VIRTUAL_ENV" not in environment
 
 
@@ -182,6 +182,24 @@ def test_debian_installs_disable_recommended_packages():
 def test_debian_restores_shared_tmp_before_using_apt():
     script = (REPO_ROOT / "packages/sandbox-images/install/os/debian.sh").read_text()
     assert script.index("install -d -m 1777 /tmp") < script.index("apt-get update")
+
+
+# `npm ci --ignore-scripts` skips install scripts, so a package that needs one is left half-installed (pnpm 12's
+# `pnpm` stays a shebang-less placeholder that cannot be exec'd). Each such package needs its reviewed installer run.
+def test_tools_installs_run_every_install_script_by_hand():
+    lock = json.loads(
+        (REPO_ROOT / "packages/sandbox-images/locks/tools/package-lock.json").read_text()
+    )
+    script = (REPO_ROOT / "packages/sandbox-images/install/tools.sh").read_text()
+    assert "npm ci --ignore-scripts" in script
+    scripted = {
+        name.removeprefix("node_modules/")
+        for name, package in lock["packages"].items()
+        if package.get("hasInstallScript")
+    }
+    assert {"pnpm", "bun", "@opencode/cli"} <= scripted
+    for name in scripted:
+        assert re.search(rf"^node node_modules/{re.escape(name)}/\S+\.m?js$", script, re.M), name
 
 
 def test_agent_browser_installs_as_checked_native_binary():
