@@ -237,6 +237,35 @@ class TestSetupScriptFailure:
 
         assert sup.hooks.build_failure_output == "***\nfailed"
 
+    async def test_failed_build_does_not_report_a_secret_cut_by_the_buffer(self, tmp_path):
+        sup = _make_repository_boot(tmp_path)
+        _create_setup_script(
+            sup.repo_path,
+            content=(
+                '#!/bin/bash\nprintf "%s" "$API_TOKEN"\n'
+                "head -c $((${#API_TOKEN} - 10 + 8000 - 7)) /dev/zero\necho failed\nexit 1\n"
+            ),
+        )
+        secret = "".join(f"{index:05d}" for index in range(200))
+
+        with patch.dict("os.environ", {"API_TOKEN": secret}, clear=True):
+            os.environ["PATH"] = os.defpath
+            assert await sup.hooks.run_setup(sup.repositories[0], BootMode.BUILD) is False
+
+        assert sup.hooks.build_failure_output == "failed"
+
+    async def test_failed_build_masks_every_json_field_with_the_same_path(self, tmp_path):
+        sup = _make_repository_boot(tmp_path)
+        _create_setup_script(
+            sup.repo_path, content="#!/bin/bash\necho first-value second-value\nexit 1\n"
+        )
+        config = '{"a": {"token": "first-value"}, "a.token": "second-value"}'
+
+        with patch.dict("os.environ", {"CONFIG": config}, clear=False):
+            assert await sup.hooks.run_setup(sup.repositories[0], BootMode.BUILD) is False
+
+        assert sup.hooks.build_failure_output == "*** ***"
+
     async def test_failed_hook_stops_background_writer_before_returning(self, tmp_path):
         sup = _make_repository_boot(tmp_path)
         _create_setup_script(sup.repo_path, content=_background_writer_script(exit_code=1))

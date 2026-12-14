@@ -57,7 +57,9 @@ class _OutputTail:
         self.close_writer()
         # Bounded: a detached child can hold the pipe open.
         await asyncio.to_thread(self._thread.join, _DRAIN_SECONDS)
-        text = self._tail.decode("utf-8", errors="replace").replace("\0", "")
+        text = self._tail.decode("utf-8", errors="replace")
+        # One for one: dropping characters here would move text across the cut below.
+        text = text.replace("\0", " ")
         # Masked at their own length and cut before the masks shrink: shrinking first would pull
         # text from the buffer's start, where a secret may be cut and so unmasked, into the report.
         for secret in self._secrets:

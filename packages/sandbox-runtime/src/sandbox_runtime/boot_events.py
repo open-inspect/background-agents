@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from .constants import BOOT_EVENTS_FILE_PATH
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
 
     from .repo_config import RepoEntry
 
@@ -282,7 +282,7 @@ def _elapsed_ms(started_at: float) -> int:
 
 
 def _secret_values(
-    environment: Mapping[str, str], min_length: int = _SECRET_MIN_LENGTH
+    variables: Iterable[tuple[str, str]], min_length: int = _SECRET_MIN_LENGTH
 ) -> tuple[str, ...]:
     """Values of credential-looking environment variables, longest first.
 
@@ -292,7 +292,7 @@ def _secret_values(
     redact any surviving fragment.
     """
     values: set[str] = set()
-    for name, value in environment.items():
+    for name, value in variables:
         if not _SECRET_NAME_PATTERN.search(name):
             continue
         for candidate in (value, *value.splitlines()):
@@ -301,34 +301,33 @@ def _secret_values(
     return tuple(sorted(values, key=len, reverse=True))
 
 
-def _json_secret_fields(environment: Mapping[str, str]) -> dict[str, str]:
-    """Credential-looking string fields inside environment values that hold a JSON object.
+def _json_string_fields(environment: Mapping[str, str]) -> list[tuple[str, str]]:
+    """Each string field, with its key, inside environment values that hold a JSON object.
 
     A service-account key or a provider block is often one JSON variable, possibly under a name
     that does not look like a credential, and a tool prints its fields rather than the whole value.
+    A list, because the same key can appear more than once.
     """
-    fields: dict[str, str] = {}
+    fields: list[tuple[str, str]] = []
 
-    def collect(path: str, name: str, node: object) -> None:
+    def collect(name: str, node: object) -> None:
         if isinstance(node, str):
-            if _SECRET_NAME_PATTERN.search(name):
-                fields[path] = node
+            fields.append((name, node))
             if node.lstrip().startswith("{"):
                 with contextlib.suppress(ValueError):
-                    collect(path, name, json.loads(node))
+                    collect(name, json.loads(node))
         elif isinstance(node, dict):
             for key, child in node.items():
-                collect(f"{path}.{key}", str(key), child)
+                collect(str(key), child)
         elif isinstance(node, list):
-            for index, child in enumerate(node):
-                collect(f"{path}.{index}", name, child)
+            for child in node:
+                collect(name, child)
 
-    for name, value in environment.items():
+    for value in environment.values():
         if value.lstrip().startswith("{"):
             # Nesting too deep to parse or walk must not fail the build this only describes.
             with contextlib.suppress(RecursionError):
-                collect(name, "", value)
-    # The collected paths all end in a credential-looking key, so `_secret_values` accepts them.
+                collect("", value)
     return fields
 
 
@@ -336,13 +335,13 @@ def hook_output_secret_values() -> tuple[str, ...]:
     """The credential values to mask in a hook's output, longest first."""
     environment = dict(os.environ)
     return _secret_values(
-        {**_json_secret_fields(environment), **environment}, _HOOK_OUTPUT_SECRET_MIN_LENGTH
+        [*environment.items(), *_json_string_fields(environment)], _HOOK_OUTPUT_SECRET_MIN_LENGTH
     )
 
 
 def bounded_detail(text: str) -> str:
     """One phase's redacted and bounded diagnostic detail."""
-    return _truncate_units(_redact(text, _secret_values(os.environ)), DETAIL_MAX_CHARS)
+    return _truncate_units(_redact(text, _secret_values(os.environ.items())), DETAIL_MAX_CHARS)
 
 
 def _redact(text: str, secrets: Sequence[str]) -> str:
