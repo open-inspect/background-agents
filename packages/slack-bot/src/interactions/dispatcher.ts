@@ -6,6 +6,9 @@ import {
   parseTargetInteractionRequestId,
 } from "../target-clarification";
 import type { BackgroundTaskScheduler, SlackInteractionPayload, Env } from "../types";
+import { ASK_ANSWER_ACTION_ID } from "../ask/blocks";
+import { submitAnswer } from "../ask/answer";
+import { loadAsk } from "../ask/store";
 import { handleTargetSelection } from "./target-selection";
 
 export async function handleSlackInteraction(
@@ -20,16 +23,18 @@ export async function handleSlackInteraction(
   const messageTs = payload.message?.ts;
   const threadTs = payload.message?.thread_ts;
   const userId = payload.user?.id;
-  switch (baseActionId(action.action_id)) {
+  // Answer buttons share one block, so each carries an index suffix on the action id.
+  const actionKey = action.action_id.startsWith(`${ASK_ANSWER_ACTION_ID}:`)
+    ? ASK_ANSWER_ACTION_ID
+    : baseActionId(action.action_id);
+  switch (actionKey) {
     case SELECT_TARGET_ACTION_ID:
     case SELECT_TARGET_QUICK_PICK_ACTION_ID: {
       if (!channel || !messageTs || !userId) return;
       const selectedValue = action.selected_option?.value ?? action.value;
       if (selectedValue) {
         const selectionSource =
-          baseActionId(action.action_id) === SELECT_TARGET_QUICK_PICK_ACTION_ID
-            ? "quick_pick"
-            : "picker";
+          actionKey === SELECT_TARGET_QUICK_PICK_ACTION_ID ? "quick_pick" : "picker";
         const parsedRequestId = action.block_id
           ? parseTargetInteractionRequestId(action.block_id, selectionSource)
           : undefined;
@@ -58,6 +63,19 @@ export async function handleSlackInteraction(
           scheduleBackground
         );
       }
+      break;
+    }
+    case ASK_ANSWER_ACTION_ID: {
+      // The button value is `questionId:index`; the label comes from the stored question so a
+      // forged value can only pick one of its own options.
+      if (!userId || !action.value) return;
+      const separator = action.value.lastIndexOf(":");
+      const questionId = action.value.slice(0, separator);
+      const option = (await loadAsk(env, questionId))?.options[
+        Number(action.value.slice(separator + 1))
+      ];
+      if (separator < 1 || option === undefined) return;
+      await submitAnswer(env, { questionId, answer: option, user: userId, traceId });
       break;
     }
     case "view_session":

@@ -15,6 +15,8 @@ import {
   linearCompletionCallbackPayloadSchema,
   linearToolCallCallbackPayloadSchema,
   SLACK_ACTIVITY_REFRESH_KIND,
+  SLACK_ASK_KIND,
+  slackCallbackContextSchema,
 } from "@open-inspect/shared/types/session-api";
 import { callbackSigningSecret, type CallbackDestination } from "../auth/service/callback-signing";
 import { slackPostGate, type SlackPostScope } from "../authorization/slack-post-gate";
@@ -45,6 +47,13 @@ export interface CallbackServiceEnv {
   SLACK_BOT?: FetchClient;
   LINEAR_BOT?: FetchClient;
 }
+
+/** Outcome of posting an agent question to the session's Slack thread. */
+export type AskDeliveryResult =
+  | { ok: true }
+  | { ok: false; reason: "not_slack_session" | "session_scope_denied" | "delivery_failed" };
+
+const ASK_DELIVERY_TIMEOUT_MS = 10_000;
 
 export type AutomationRunCompletionHandler = (completion: AutomationRunCompletion) => Promise<void>;
 
@@ -262,6 +271,72 @@ export class CallbackNotificationService {
       binding: destination === "linear-bot" ? this.env.LINEAR_BOT : this.env.SLACK_BOT,
       secret: callbackSigningSecret(this.env, destination),
     };
+  }
+
+  /**
+   * Post an agent question to the Slack thread the processing message came from.
+   * The destination is read from the stored callback context, never from the
+   * caller. One attempt: a retry after an unknown outcome could post twice.
+   */
+  async notifyAsk(
+    messageId: string,
+    ask: { questionId: string; question: string; options: string[]; allowFreeText: boolean }
+  ): Promise<AskDeliveryResult> {
+    const message = this.messageRepository.getMessageCallbackContext(messageId);
+    if (!message?.callback_context || message.source !== "slack") {
+      return { ok: false, reason: "not_slack_session" };
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(message.callback_context);
+    } catch {
+      return { ok: false, reason: "not_slack_session" };
+    }
+    const parsed = slackCallbackContextSchema.safeParse(raw);
+    if (!parsed.success) return { ok: false, reason: "not_slack_session" };
+    const context = parsed.data;
+    const { binding, secret } = this.resolveCallbackRoute("slack");
+    if (!binding || !secret) return { ok: false, reason: "delivery_failed" };
+
+    const sessionId = this.getSessionId();
+    try {
+      if (await this.slackPostDenial(sessionId, context)) {
+        return { ok: false, reason: "session_scope_denied" };
+      }
+      const unsigned = {
+        kind: SLACK_ASK_KIND,
+        sessionId,
+        questionId: ask.questionId,
+        question: ask.question,
+        options: ask.options,
+        allowFreeText: ask.allowFreeText,
+        requesterSlackId: context.requesterSlackId,
+        timestamp: Date.now(),
+        context: { channel: context.channel, threadTs: context.threadTs },
+      };
+      const signature = await this.signPayload(unsigned, secret);
+      const response = await binding.fetch("https://internal/callbacks/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...unsigned, signature }),
+        signal: AbortSignal.timeout(ASK_DELIVERY_TIMEOUT_MS),
+      });
+      if (response.status === 409) return { ok: false, reason: "session_scope_denied" };
+      if (!response.ok) {
+        this.log.warn("callback.ask_delivery_failed", {
+          session_id: sessionId,
+          http_status: response.status,
+        });
+        return { ok: false, reason: "delivery_failed" };
+      }
+      return { ok: true };
+    } catch (error) {
+      this.log.warn("callback.ask_delivery_failed", {
+        session_id: sessionId,
+        error: error instanceof Error ? error : String(error),
+      });
+      return { ok: false, reason: "delivery_failed" };
+    }
   }
 
   /** Notify the Linear worker after a Linear message is dispatched to a live sandbox. */

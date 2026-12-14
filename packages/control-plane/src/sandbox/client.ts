@@ -190,6 +190,7 @@ export interface CreateSandboxRequest {
   codeServerEnabled?: boolean;
   vncEnabled?: boolean;
   agentSlackNotifyEnabled?: boolean;
+  agentAskUserEnabled?: boolean;
   mcpServers?: McpServerConfig[];
   sandboxSettings?: SandboxSettings;
   repositories?: SessionRepositoryInfo[];
@@ -231,6 +232,7 @@ export interface RestoreSandboxRequest {
   codeServerEnabled?: boolean;
   vncEnabled?: boolean;
   agentSlackNotifyEnabled?: boolean;
+  agentAskUserEnabled?: boolean;
   mcpServers?: McpServerConfig[];
   sandboxSettings?: SandboxSettings;
   repositories?: SessionRepositoryInfo[];
@@ -525,6 +527,7 @@ export class ModalClient {
           code_server_enabled: request.codeServerEnabled ?? false,
           vnc_enabled: request.vncEnabled ?? false,
           agent_slack_notify_enabled: request.agentSlackNotifyEnabled ?? false,
+          agent_ask_user_enabled: request.agentAskUserEnabled ?? false,
           mcp_servers: request.mcpServers || null,
           sandbox_settings: request.sandboxSettings ?? null,
           sandbox_backend: request.sandboxBackend,
@@ -603,6 +606,7 @@ export class ModalClient {
           code_server_enabled: request.codeServerEnabled ?? false,
           vnc_enabled: request.vncEnabled ?? false,
           agent_slack_notify_enabled: request.agentSlackNotifyEnabled ?? false,
+          agent_ask_user_enabled: request.agentAskUserEnabled ?? false,
           sandbox_settings: request.sandboxSettings ?? null,
           sandbox_backend: request.sandboxBackend,
           retire_sandbox_id: request.retireSandboxId,

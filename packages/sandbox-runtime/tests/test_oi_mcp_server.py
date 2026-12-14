@@ -59,6 +59,7 @@ def test_config_reads_credentials_from_the_environment():
             "CONTROL_PLANE_URL": "https://cp",
             "SANDBOX_AUTH_TOKEN": "tok",
             "AGENT_SLACK_NOTIFY_ENABLED": "true",
+            "AGENT_ASK_USER_ENABLED": "true",
         },
     )
     assert config.session_id == "s1"
@@ -66,6 +67,7 @@ def test_config_reads_credentials_from_the_environment():
     assert config.repo_manifest_path == Path("/tmp/m.json")
     assert config.has_repository
     assert config.slack_notify_enabled
+    assert config.ask_user_enabled
 
 
 def test_config_requires_control_plane_credentials():

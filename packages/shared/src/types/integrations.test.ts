@@ -58,6 +58,17 @@ describe("Slack unbound channel policy", () => {
   });
 });
 
+describe("Slack askUserTool setting", () => {
+  it.each([true, false])("accepts %s only at the global level", (askUserTool) => {
+    expect(slackGlobalSettingsSchema.parse({ askUserTool })).toEqual({ askUserTool });
+    expect(slackRepoSettingsSchema.safeParse({ askUserTool }).success).toBe(false);
+  });
+
+  it.each([null, "yes", 1])("rejects non-boolean value %j", (askUserTool) => {
+    expect(slackGlobalSettingsSchema.safeParse({ askUserTool }).success).toBe(false);
+  });
+});
+
 describe("Slack requireLinkedGitHub setting", () => {
   it.each([true, false])("accepts %s only at the global level", (requireLinkedGitHub) => {
     expect(slackGlobalSettingsSchema.parse({ requireLinkedGitHub })).toEqual({

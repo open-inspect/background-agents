@@ -28,19 +28,20 @@ controls and safety notes are covered near the end.
 
 ## What Slack Can Do
 
-| Workflow                    | How it works                                                               |
-| --------------------------- | -------------------------------------------------------------------------- |
-| Start from a channel        | Invite the bot, then `@mention` it with a request                          |
-| Start from a DM             | Send the bot a direct message                                              |
-| Continue a session          | Reply in the same Slack thread                                             |
-| Send images to the agent    | Attach PNG, JPEG, WebP, or GIF images to an interactive request            |
-| Forward a message           | Share another Slack message with the bot; text, images, and source travel  |
-| Pick the session target     | Use a repository, environment, or empty sandbox                            |
-| Set personal defaults       | Use the Slack app's **Home** tab for model, reasoning effort, and branch   |
-| Follow the result           | Read the completion reply or open the full session with **View Session**   |
-| Review generated media      | Optionally attach charts, screenshots, and small recordings to the thread  |
-| Ask the agent to post Slack | Enable agent notifications, then explicitly ask the agent to post to Slack |
-| Auto-trigger from a channel | Watch a channel so matching messages start an automation                   |
+| Workflow                    | How it works                                                                 |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| Start from a channel        | Invite the bot, then `@mention` it with a request                            |
+| Start from a DM             | Send the bot a direct message                                                |
+| Continue a session          | Reply in the same Slack thread                                               |
+| Send images to the agent    | Attach PNG, JPEG, WebP, or GIF images to an interactive request              |
+| Forward a message           | Share another Slack message with the bot; text, images, and source travel    |
+| Pick the session target     | Use a repository, environment, or empty sandbox                              |
+| Set personal defaults       | Use the Slack app's **Home** tab for model, reasoning effort, and branch     |
+| Follow the result           | Read the completion reply or open the full session with **View Session**     |
+| Review generated media      | Optionally attach charts, screenshots, and small recordings to the thread    |
+| Ask the agent to post Slack | Enable agent notifications, then explicitly ask the agent to post to Slack   |
+| Answer an agent question    | Click an answer button in the thread, or reply in it (needs agent questions) |
+| Auto-trigger from a channel | Watch a channel so matching messages start an automation                     |
 
 Open-Inspect does not use slash commands today. In channels, interactive requests require an
 `@mention`. [Channel-message triggers](#channel-message-triggers) can additionally start an
@@ -467,6 +468,38 @@ always stripped from agent notification messages.
 
 ---
 
+## Optional Agent Questions
+
+When an agent needs a decision it cannot make alone, it can ask the person who started the session,
+in the Slack thread the session started from. The question appears as a message that mentions the
+requester, with one button per answer option. A reply in the thread answers too.
+
+To use this workflow:
+
+1. Open the web app and go to **Settings > Integrations > Slack**.
+2. Turn on **Agent questions in threads**. The setting is global and off by default.
+3. Start a new session from Slack. The `ask-user` tool is installed when a sandbox starts, so a
+   running session needs to restart its sandbox before it can ask.
+
+How it behaves:
+
+- The tool is only available in sessions that were started from a Slack thread. The agent supplies
+  the question, 2 to 5 short options, and whether free text is allowed. It cannot choose where the
+  question goes: the control plane posts it to the thread the session came from.
+- Asking does not block the sandbox. The agent ends its turn, and the answer arrives as the next
+  prompt: `Answer to your question '<question>': <answer>`.
+- Only the first answer counts. The message is then updated to `Answered by @user: <answer>` and the
+  buttons are removed. A second click, or a reply after a click, gets a private notice.
+- Answering needs the same access as sending the session a prompt: the person who started it and
+  anyone who may collaborate on it. Others get a private refusal.
+- One question is open at a time. A new question replaces the previous one.
+- Turning the setting off stops new questions immediately, even in running sessions.
+
+The thread must still be open. A closed thread, or a session that can no longer publish to the
+channel, refuses the question and the agent is told to continue without asking.
+
+---
+
 ## Channel Message Triggers
 
 Channel message triggers let an **automation** start a session when someone posts a matching message
@@ -681,6 +714,14 @@ Agent harness." and no session starts. Start the request with `!model` and an An
 change your model or agent harness in the Slack app's **Home** tab. Your harness is your App Home
 choice, else the workspace **Agent harness**. In an existing thread, the session keeps the harness
 it started on, so reply without `!model` or start a new thread.
+
+### The agent's question has no buttons, or an answer was refused
+
+Confirm **Agent questions in threads** is on and the session was started from Slack, then start a
+new session so its sandbox installs the tool. A question message only answers while it is the
+thread's open question: a newer question replaces it, and the session must still be open. If you see
+"Only the person who started this session, or its collaborators, can answer", ask someone with
+access to the session to answer.
 
 ### The agent could not post a Slack notification
 

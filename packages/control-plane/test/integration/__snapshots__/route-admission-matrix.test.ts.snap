@@ -4,6 +4,7 @@ exports[`route admission matrix > admits a session-bound sandbox token on every 
 [
   "POST /sessions/:id/pr sandbox=400 wrong-token=401",
   "POST /sessions/:id/scm-credentials sandbox=500 wrong-token=401",
+  "POST /sessions/:id/ask-user sandbox=400 wrong-token=401",
   "GET /sessions/:id/tunnel-urls sandbox=200 wrong-token=401",
   "POST /sessions/:id/media sandbox=400 wrong-token=401",
   "GET /sessions/:id/attachments/:attachmentId sandbox=404 wrong-token=401",
@@ -354,6 +355,7 @@ exports[`route admission matrix > rejects every credentialed route anonymously b
   "GET /sessions/:id/messages anonymous=401",
   "POST /sessions/:id/pr anonymous=401",
   "POST /sessions/:id/scm-credentials anonymous=401",
+  "POST /sessions/:id/ask-user anonymous=401",
   "GET /sessions/:id/tunnel-urls anonymous=401",
   "PATCH /sessions/:id/title anonymous=401",
   "POST /sessions/:id/archive anonymous=401",

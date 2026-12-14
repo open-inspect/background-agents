@@ -152,6 +152,7 @@ export async function handleSessionPrompt(
     reasoningEffort: body.reasoningEffort,
     attachments,
     callbackContext,
+    answersQuestionId: body.answersQuestionId,
     scmEnrichment: enrichment
       ? {
           userId: enrichment.scmUserId,

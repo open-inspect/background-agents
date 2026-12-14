@@ -433,6 +433,17 @@ export class MessageRepository {
     });
   }
 
+  /** Whether any prompt arrived from a Slack thread, i.e. the session has a thread to ask in. */
+  hasSlackOriginPrompt(): boolean {
+    return (
+      this.sql
+        .exec(
+          `SELECT 1 FROM messages WHERE source = 'slack' AND callback_context IS NOT NULL LIMIT 1`
+        )
+        .toArray().length > 0
+    );
+  }
+
   getMessageCallbackContext(
     messageId: string
   ): { callback_context: string | null; source: string | null } | null {

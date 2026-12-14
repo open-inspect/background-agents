@@ -1,4 +1,5 @@
 import { publishAppHome } from "../app-home";
+import { handleAskReply } from "../ask/reply";
 import { handleChannelTrigger } from "../channel-trigger";
 import { isDmDispatchable } from "../dm-utils";
 import type { BackgroundTaskScheduler, Env } from "../types";
@@ -30,6 +31,7 @@ export async function handleSlackEvent(
     if (event.type === "message") await handleChannelTrigger(event, env, traceId);
     return;
   }
+  if (await handleAskReply(event, env, traceId)) return;
   if (event.type === "app_home_opened" && event.tab === "home" && event.user) {
     await publishAppHome(env, event.user);
     return;

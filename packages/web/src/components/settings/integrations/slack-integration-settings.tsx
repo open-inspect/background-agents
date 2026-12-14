@@ -249,6 +249,7 @@ function GlobalSettingsSection({
   const [requireLinkedGitHub, setRequireLinkedGitHub] = useState(
     settings?.defaults?.requireLinkedGitHub ?? false
   );
+  const [askUserTool, setAskUserTool] = useState(settings?.defaults?.askUserTool ?? false);
   const [harness, setHarness] = useState<HarnessId>(
     getValidHarnessOrDefault(settings?.defaults?.harness)
   );
@@ -281,6 +282,7 @@ function GlobalSettingsSection({
     setClassificationModel(settings?.defaults?.classificationModel ?? "");
     setAgentNotificationsEnabled(settings?.defaults?.agentNotificationsEnabled ?? false);
     setRequireLinkedGitHub(settings?.defaults?.requireLinkedGitHub ?? false);
+    setAskUserTool(settings?.defaults?.askUserTool ?? false);
     setHarness(getValidHarnessOrDefault(settings?.defaults?.harness));
     setModel(settings?.defaults?.model ?? "");
     setProviderSelections(settings?.defaults?.providerSelections ?? {});
@@ -345,6 +347,7 @@ function GlobalSettingsSection({
         mutate(GLOBAL_SETTINGS_KEY, seedSavedSettings<GlobalResponse>(resetBody));
         setAgentNotificationsEnabled(false);
         setRequireLinkedGitHub(false);
+        setAskUserTool(false);
         setHarness(DEFAULT_HARNESS);
         setModel("");
         setProviderSelections({});
@@ -376,6 +379,7 @@ function GlobalSettingsSection({
         classificationModel,
         agentNotificationsEnabled,
         requireLinkedGitHub: requireLinkedGitHub || undefined,
+        askUserTool: askUserTool || undefined,
         harness: harness === DEFAULT_HARNESS ? undefined : harness,
         model: model || undefined,
         providerSelections: savedProviderSelections(
@@ -460,6 +464,27 @@ function GlobalSettingsSection({
             checked={requireLinkedGitHub}
             onCheckedChange={(checked) => {
               setRequireLinkedGitHub(checked);
+              setDirty(true);
+            }}
+          />
+        </label>
+
+        <label
+          htmlFor="slack-ask-user-tool"
+          className="flex items-center justify-between px-4 py-3 border border-border hover:bg-muted/50 transition cursor-pointer mb-4 rounded-sm"
+        >
+          <div>
+            <span className="text-sm font-medium text-foreground">Agent questions in threads</span>
+            <span className="text-sm text-muted-foreground ml-2">
+              Let the agent ask the requester a question with answer buttons in the Slack thread
+              that started the session. Off by default.
+            </span>
+          </div>
+          <Switch
+            id="slack-ask-user-tool"
+            checked={askUserTool}
+            onCheckedChange={(checked) => {
+              setAskUserTool(checked);
               setDirty(true);
             }}
           />
@@ -708,11 +733,11 @@ function GlobalSettingsSection({
             <AlertDialogTitle>Reset to defaults</AlertDialogTitle>
             <AlertDialogDescription>
               Reset Slack defaults? New sessions will run on {DEFAULT_HARNESS_LABEL}, the master
-              switch and linked GitHub requirement will turn off, the default model will use the
-              system default, mentions policy will return to <strong>allow</strong>, and session
-              instructions will be cleared. Unbound channels will create workspace-level sessions.
-              Per-repository overrides, routing rules and the saved classification model are not
-              affected.
+              switch, linked GitHub requirement and agent questions will turn off, the default model
+              will use the system default, mentions policy will return to <strong>allow</strong>,
+              and session instructions will be cleared. Unbound channels will create workspace-level
+              sessions. Per-repository overrides, routing rules and the saved classification model
+              are not affected.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

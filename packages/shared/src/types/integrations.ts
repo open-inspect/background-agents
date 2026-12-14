@@ -569,6 +569,8 @@ export const slackGlobalSettingsSchema = slackRepoSettingsSchema.extend({
   unboundChannels: slackUnboundChannelsSchema.optional(),
   /** Require Slack users to have a linked GitHub identity before creating a session (global-only). */
   requireLinkedGitHub: z.boolean().optional(),
+  /** Let agents in Slack-originated sessions ask the requester a question in the thread (global-only, off by default). */
+  askUserTool: z.boolean().optional(),
   /** Workspace-wide keyword-to-target routing rules (global-only, like mentionsPolicy). */
   routingRules: z.array(slackRoutingRuleSchema.strict()).optional(),
   /** Custom instructions appended to the first prompt of every Slack-initiated session. */

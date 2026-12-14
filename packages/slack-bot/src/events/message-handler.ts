@@ -321,6 +321,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       model: turnPlan?.effective.model ?? existingSession.model,
       reasoningEffort: turnPlan?.effective.reasoningEffort ?? existingSession.reasoningEffort,
       reactionMessageTs: ts,
+      requesterSlackId: user,
     };
     const channelContext = channelName ? formatChannelContext(channelName, channelDescription) : "";
     // The session already has its own turns, so only forward the human

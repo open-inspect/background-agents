@@ -7,7 +7,11 @@ import type {
   SessionParticipantProfilesResponse,
   SessionParticipantProfile,
 } from "@open-inspect/shared/types/sessions";
-import { sessionBudgetUpdateSchema } from "@open-inspect/shared/types/session-api";
+import {
+  askUserRequestSchema,
+  sessionBudgetUpdateSchema,
+} from "@open-inspect/shared/types/session-api";
+import { IntegrationSettingsStore, resolveSlackSettings } from "../db/integration-settings";
 import {
   redactSessionSnapshotSandboxAccess,
   sessionSnapshotSchema,
@@ -28,11 +32,13 @@ import { SessionInternalPaths, type SessionInternalPath } from "../session/contr
 import type { Env } from "../types";
 import {
   error,
+  json,
   GITHUB_SANDBOX_FALLBACK_ROUTE,
   GITHUB_USER_OR_SERVICE_ROUTE,
   NO_AUTHORIZATION,
   requireSession,
   SCM_AGNOSTIC_SANDBOX_FALLBACK_ROUTE,
+  SCM_AGNOSTIC_SANDBOX_ROUTE,
   SCM_AGNOSTIC_HANDLER_AUTHENTICATED_ROUTE,
   SCM_AGNOSTIC_HUMAN_USER_ROUTE,
   SCM_AGNOSTIC_USER_OR_SERVICE_ROUTE,
@@ -86,6 +92,29 @@ function simpleProxy(config: SimpleProxyConfig): ProxyHandler {
 
     return response;
   };
+}
+
+/**
+ * Agent question for the requester's Slack thread. Sandbox-only: the thread is resolved from the
+ * session's stored Slack context inside the session runtime, so the body carries no destination.
+ */
+export async function handleAskUser(
+  request: Request,
+  _env: Env,
+  params: SessionParams,
+  ctx: SessionRouteContext
+): Promise<Response> {
+  const body = await parseBody(request, askUserRequestSchema);
+  if (body instanceof Response) return body;
+  const settings = (await new IntegrationSettingsStore(ctx.db).getGlobal("slack"))?.defaults;
+  if (!resolveSlackSettings(settings).askUserTool) {
+    return json({ error: "feature_disabled", message: "Agent questions are disabled." }, 403);
+  }
+  return ctx.sessionRuntime.fetch(params.id, SessionInternalPaths.askUser, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
 async function handleSandboxError(
@@ -482,6 +511,11 @@ sessionRuntimeProxyRoutes.post(
       c,
       simpleProxy({ internalPath: SessionInternalPaths.scmCredentials, runtimeMethod: "POST" })
     )
+);
+sessionRuntimeProxyRoutes.post(
+  "/sessions/:id/ask-user",
+  admit({ ...SCM_AGNOSTIC_SANDBOX_ROUTE, authorization: NO_AUTHORIZATION }),
+  (c) => dispatchSession(c, handleAskUser)
 );
 sessionRuntimeProxyRoutes.get(
   "/sessions/:id/tunnel-urls",

@@ -335,6 +335,7 @@ export async function startSessionAndSendPrompt(
     repoFullName: targetLabel(target),
     model,
     reasoningEffort,
+    requesterSlackId: actor.userId,
   };
   const channelContext = channelName ? formatChannelContext(channelName, channelDescription) : "";
   const threadContext = previousMessages ? formatThreadContext(previousMessages) : "";

@@ -128,9 +128,11 @@ RESTORE_REQUEST = {
         (_call_create_sandbox, CREATE_REQUEST, "code_server_enabled"),
         (_call_create_sandbox, CREATE_REQUEST, "vnc_enabled"),
         (_call_create_sandbox, CREATE_REQUEST, "agent_slack_notify_enabled"),
+        (_call_create_sandbox, CREATE_REQUEST, "agent_ask_user_enabled"),
         (_call_restore_sandbox, RESTORE_REQUEST, "code_server_enabled"),
         (_call_restore_sandbox, RESTORE_REQUEST, "vnc_enabled"),
         (_call_restore_sandbox, RESTORE_REQUEST, "agent_slack_notify_enabled"),
+        (_call_restore_sandbox, RESTORE_REQUEST, "agent_ask_user_enabled"),
     ],
 )
 async def test_sandbox_requests_reject_string_booleans(monkeypatch, call, payload, field):

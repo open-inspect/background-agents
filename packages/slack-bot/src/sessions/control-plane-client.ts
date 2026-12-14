@@ -1,4 +1,5 @@
 import {
+  QUESTION_ALREADY_ANSWERED_CODE,
   createSessionResponseSchema,
   sendPromptResponseSchema,
   type CreateSessionResponse,
@@ -53,7 +54,10 @@ interface CreateSessionOptions {
 
 export type SendPromptResult =
   | { ok: true; data: SendPromptResponse }
-  | { ok: false; reason: "stale" | "forbidden" | "transient" | "channel_scope_denied" }
+  | {
+      ok: false;
+      reason: "stale" | "forbidden" | "transient" | "channel_scope_denied" | "question_answered";
+    }
   /**
    * The control plane refused the prompt's model; `message` is its explanation.
    * "provider_not_connected": the model's provider is not connected.
@@ -253,6 +257,8 @@ export interface SendPromptOptions {
   reasoningEffort?: string;
   callbackContext?: CallbackContext;
   attachments?: SessionAttachmentReference[];
+  /** The open agent question this prompt answers; the control plane accepts only the first answer. */
+  answersQuestionId?: string;
   traceId?: string;
 }
 
@@ -269,6 +275,7 @@ export async function sendPrompt(
     reasoningEffort,
     callbackContext,
     attachments,
+    answersQuestionId,
     traceId,
   } = options;
   const startTime = Date.now();
@@ -283,6 +290,7 @@ export async function sendPrompt(
       reasoningEffort,
       callbackContext,
       ...(attachments?.length ? { attachments } : {}),
+      ...(answersQuestionId ? { answersQuestionId } : {}),
     });
     const response = await signedControlPlaneFetch(
       env,
@@ -304,6 +312,9 @@ export async function sendPrompt(
         error_code: body.code,
         duration_ms: Date.now() - startTime,
       });
+      if (response.status === 409 && body.code === QUESTION_ALREADY_ANSWERED_CODE) {
+        return { ok: false, reason: "question_answered" };
+      }
       if (body.code === "slack_channel_scope_denied") {
         return { ok: false, reason: "channel_scope_denied" };
       }

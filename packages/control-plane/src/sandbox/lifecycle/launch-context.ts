@@ -40,11 +40,20 @@ export interface SlackAgentNotifyLookup {
   isEnabledForRepo(repoOwner: string | null, repoName: string | null): Promise<boolean>;
 }
 
+export interface SlackAskUserLookup {
+  /**
+   * True only when the global `askUserTool` setting is on and the session started from a Slack
+   * thread. False or throwing keeps the tool out of the sandbox.
+   */
+  isEnabledForSession(): Promise<boolean>;
+}
+
 export interface SandboxLaunchConfig {
   /** Default model when the session has no override. */
   model: string;
   mcpServerLookup?: McpServerLookup;
   slackAgentNotifyLookup?: SlackAgentNotifyLookup;
+  slackAskUserLookup?: SlackAskUserLookup;
 }
 
 export interface SandboxLaunchContextDependencies {
@@ -212,6 +221,19 @@ export class SandboxLaunchContext {
     } catch (err) {
       this.getLogger().warn("Failed to resolve agent slack-notify gate; treating as disabled", {
         event: "slack_notify.gate_resolve_failed",
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
+  }
+
+  async resolveAgentAskUserEnabled(_session: SessionRow): Promise<boolean> {
+    if (!this.config.slackAskUserLookup) return false;
+    try {
+      return await this.config.slackAskUserLookup.isEnabledForSession();
+    } catch (err) {
+      this.getLogger().warn("Failed to resolve ask-user gate; treating as disabled", {
+        event: "ask_user.gate_resolve_failed",
         error: err instanceof Error ? err.message : String(err),
       });
       return false;

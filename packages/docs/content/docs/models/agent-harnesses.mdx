@@ -97,13 +97,14 @@ Code the agent runs from Bash, and any hooks the repository's `.claude/` setting
 
 OpenInspect's own tools are served to Claude Agent in-process as the `oi` MCP server. OpenCode gets the same tools from an `oi` MCP server that it launches itself (the model sees them prefixed `oi_`), and Codex as tools in an `oi` namespace:
 
-| Tool                                                                                         | Available                                               |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Child session tools (`spawn-child`, `send-child-prompt`, `get-child-status`, `cancel-child`) | Always                                                  |
-| `upload-media`                                                                               | Always                                                  |
-| `create-pull-request`                                                                        | When the session has a repository                       |
-| `slack-notify`                                                                               | When agent notifications are enabled for the repository |
-| Memory tools (`memory_read`, `memory_search`, `memory_write`)                                | Always                                                  |
+| Tool                                                                                         | Available                                                                  |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Child session tools (`spawn-child`, `send-child-prompt`, `get-child-status`, `cancel-child`) | Always                                                                     |
+| `upload-media`                                                                               | Always                                                                     |
+| `create-pull-request`                                                                        | When the session has a repository                                          |
+| `slack-notify`                                                                               | When agent notifications are enabled for the repository                    |
+| `ask-user`                                                                                   | When agent questions are enabled and the session started in a Slack thread |
+| Memory tools (`memory_read`, `memory_search`, `memory_write`)                                | Always                                                                     |
 
 Session MCP servers configured under Settings › MCP Servers are passed through, except that a routed server points at OpenInspect's proxy. A turn that may use [personal MCP servers](/configure/mcp-servers#personal-connections) restarts the agent process with them.
 

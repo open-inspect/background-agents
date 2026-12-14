@@ -575,3 +575,61 @@ describe("MessagesHandler", () => {
     expect(await response.json()).toEqual({ status: "stopping" });
   });
 });
+
+describe("MessagesHandler answering an agent question", () => {
+  function setup(answerIfOpen: boolean) {
+    const messageService = { enqueuePrompt: vi.fn().mockResolvedValue({ messageId: "m2" }) };
+    const questions = {
+      get: vi.fn().mockReturnValue({ id: "q1", text: "Which table?" }),
+      answerIfOpen: vi.fn().mockReturnValue(answerIfOpen),
+      reopen: vi.fn(),
+    };
+    const handler = new MessagesHandler(
+      messageService as unknown as MessageService,
+      questions as unknown as ConstructorParameters<typeof MessagesHandler>[1]
+    );
+    const log = { error: vi.fn() } as unknown as Logger;
+    const request = () =>
+      new Request("http://internal/internal/prompt", {
+        method: "POST",
+        body: JSON.stringify({
+          content: "Both",
+          authorId: "user-1",
+          source: "slack",
+          answersQuestionId: "q1",
+        }),
+      });
+    return { handler, messageService, questions, log, request };
+  }
+
+  it("queues the answer as the next prompt, naming the question", async () => {
+    const { handler, messageService, questions, log, request } = setup(true);
+
+    const response = await handler.enqueuePrompt(request(), log);
+
+    expect(response.status).toBe(200);
+    expect(questions.answerIfOpen).toHaveBeenCalledWith("q1", "user-1", "Both", expect.any(Number));
+    expect(messageService.enqueuePrompt).toHaveBeenCalledWith(
+      expect.objectContaining({ content: "Answer to your question 'Which table?': Both" })
+    );
+  });
+
+  it("refuses a second answer with 409 and queues nothing", async () => {
+    const { handler, messageService, log, request } = setup(false);
+
+    const response = await handler.enqueuePrompt(request(), log);
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({ code: "question_already_answered" });
+    expect(messageService.enqueuePrompt).not.toHaveBeenCalled();
+  });
+
+  it("reopens the question when the answer's prompt cannot be queued", async () => {
+    const { handler, messageService, questions, log, request } = setup(true);
+    messageService.enqueuePrompt.mockRejectedValue(new Error("boom"));
+
+    await expect(handler.enqueuePrompt(request(), log)).rejects.toThrow("boom");
+
+    expect(questions.reopen).toHaveBeenCalledWith("q1");
+  });
+});

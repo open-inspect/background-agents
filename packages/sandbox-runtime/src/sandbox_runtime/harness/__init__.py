@@ -117,6 +117,7 @@ def build_agent_harness(
                     has_repository=handoff.has_repository,
                     slack_notify_enabled=os.environ.get("AGENT_SLACK_NOTIFY_ENABLED", "").lower()
                     == "true",
+                    ask_user_enabled=os.environ.get("AGENT_ASK_USER_ENABLED", "").lower() == "true",
                 ),
             )
             credential_client = (
@@ -157,6 +158,7 @@ def build_agent_harness(
                     has_repository=codex_handoff.has_repository,
                     slack_notify_enabled=os.environ.get("AGENT_SLACK_NOTIFY_ENABLED", "").lower()
                     == "true",
+                    ask_user_enabled=os.environ.get("AGENT_ASK_USER_ENABLED", "").lower() == "true",
                 ),
             )
             token_client = (

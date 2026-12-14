@@ -45,6 +45,8 @@ export const slackCallbackContextSchema = z.object({
    * control plane knows which automation (if any) owns the thread.
    */
   automationId: z.string().optional(),
+  /** Slack user who sent the prompt this context rides on; the person an agent question is addressed to. */
+  requesterSlackId: z.string().optional(),
 });
 
 export type SlackCallbackContext = z.infer<typeof slackCallbackContextSchema>;
@@ -56,6 +58,35 @@ export type SlackCallbackContext = z.infer<typeof slackCallbackContextSchema>;
  * and the route cannot drift apart on the literal.
  */
 export const SLACK_ACTIVITY_REFRESH_KIND = "slack.activity_refresh";
+
+/** Domain separator for the signed callback that posts an agent question to a Slack thread. */
+export const SLACK_ASK_KIND = "slack.ask";
+
+/** Limits on an agent question; enforced by the control plane, mirrored by the tool schema. */
+export const ASK_USER_MAX_QUESTION_CHARS = 2000;
+export const ASK_USER_MIN_OPTIONS = 2;
+export const ASK_USER_MAX_OPTIONS = 5;
+export const ASK_USER_MAX_OPTION_CHARS = 60;
+
+/** `POST /sessions/:id/ask-user` request body. The destination is never part of it. */
+export const askUserRequestSchema = z.object({
+  question: z.string().trim().min(1).max(ASK_USER_MAX_QUESTION_CHARS),
+  options: z
+    .array(z.string().trim().min(1).max(ASK_USER_MAX_OPTION_CHARS))
+    .min(ASK_USER_MIN_OPTIONS)
+    .max(ASK_USER_MAX_OPTIONS)
+    .optional(),
+  allowFreeText: z.boolean().optional(),
+});
+
+export type AskUserRequest = z.infer<typeof askUserRequestSchema>;
+
+/** Returned to the agent when the question was posted. */
+export const ASK_USER_POSTED_MESSAGE =
+  "Question posted; end your turn — the answer arrives as the next message.";
+
+/** HTTP code the prompt route returns when the question was already answered or expired. */
+export const QUESTION_ALREADY_ANSWERED_CODE = "question_already_answered";
 
 const linearCallbackContextBaseSchema = z.strictObject({
   source: z.literal("linear"),
@@ -160,6 +191,8 @@ export const sendPromptRequestSchema = z
     reasoningEffort: z.string().optional(),
     attachments: z.unknown().optional(),
     callbackContext: z.unknown().optional(),
+    /** Marks the prompt as the answer to an open agent question; only the first answer is accepted. */
+    answersQuestionId: z.string().min(1).optional(),
   })
   .refine(
     (prompt) =>

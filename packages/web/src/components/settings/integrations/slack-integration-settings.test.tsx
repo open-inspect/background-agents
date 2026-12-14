@@ -423,6 +423,24 @@ describe("SlackIntegrationSettings", () => {
     expect(body.settings.defaults).not.toHaveProperty("requireLinkedGitHub");
   });
 
+  it("toggling agent questions on sends askUserTool: true, and off omits it", async () => {
+    const user = userEvent.setup();
+    setupSWR({ global: null });
+    fetchMock.mockResolvedValue(okJson({}));
+
+    render(<SlackIntegrationSettings />);
+    const askSwitch = screen.getByRole("switch", { name: /agent questions in threads/i });
+    expect(askSwitch).toHaveAttribute("aria-checked", "false");
+
+    await chooseClassificationModel(user);
+    await user.click(askSwitch);
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    const [, init] = fetchMock.mock.calls[0];
+    const body = JSON.parse(init.body as string) as { settings: SlackGlobalConfig };
+    expect(body.settings.defaults).toMatchObject({ askUserTool: true });
+  });
+
   it("changing mentions policy radio sends the new value on save", async () => {
     const user = userEvent.setup();
     setupSWR({ global: null });
