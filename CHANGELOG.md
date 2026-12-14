@@ -2,11 +2,6 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
-## December 13, 2026
-
-**GPT-6.3 Astra on Codex.** `openai/gpt-6.3-astra` now runs on the Codex harness, with efforts `low`
-through `max` and a default of `low`.
-
 ## December 11, 2026
 
 **GPT-6.3 Astra and model catalog sync.** Adds `openai/gpt-6.3-astra`, `opencode/amazon-ergo-1.0`,
