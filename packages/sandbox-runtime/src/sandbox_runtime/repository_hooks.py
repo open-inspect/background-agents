@@ -22,6 +22,9 @@ if TYPE_CHECKING:
 FAILURE_OUTPUT_MAX_CHARS = 2000
 _UTF8_MAX_BYTES_PER_CHAR = 4
 _DRAIN_SECONDS = 1.0
+_WITHHELD_OUTPUT = (
+    "(output withheld: an environment variable holds JSON nested too deeply to search for secrets)"
+)
 
 
 class _OutputTail:
@@ -32,7 +35,13 @@ class _OutputTail:
     """
 
     def __init__(self) -> None:
-        self._secrets = hook_output_secret_values()
+        self._secrets: tuple[str, ...] = ()
+        self._withheld = False
+        try:
+            self._secrets = hook_output_secret_values()
+        except RecursionError:
+            # Still drained, so the hook runs as usual; only the report goes without its output.
+            self._withheld = True
         # A secret that reaches into the reported end is then always held whole.
         longest = max((len(secret.encode()) for secret in self._secrets), default=0)
         self._keep_bytes = FAILURE_OUTPUT_MAX_CHARS * _UTF8_MAX_BYTES_PER_CHAR + longest
@@ -55,6 +64,8 @@ class _OutputTail:
 
     async def redacted(self) -> str:
         self.close_writer()
+        if self._withheld:
+            return _WITHHELD_OUTPUT
         # Bounded: a detached child can hold the pipe open.
         await asyncio.to_thread(self._thread.join, _DRAIN_SECONDS)
         text = self._tail.decode("utf-8", errors="replace")

@@ -325,14 +325,16 @@ def _json_string_fields(environment: Mapping[str, str]) -> list[tuple[str, str]]
 
     for value in environment.values():
         if value.lstrip().startswith("{"):
-            # Nesting too deep to parse or walk must not fail the build this only describes.
-            with contextlib.suppress(RecursionError):
-                collect("", value)
+            collect("", value)
     return fields
 
 
 def hook_output_secret_values() -> tuple[str, ...]:
-    """The credential values to mask in a hook's output, longest first."""
+    """The credential values to mask in a hook's output, longest first.
+
+    Raises RecursionError when a JSON variable is nested too deeply to search, because the values
+    found so far could miss a credential.
+    """
     environment = dict(os.environ)
     return _secret_values(
         [*environment.items(), *_json_string_fields(environment)], _HOOK_OUTPUT_SECRET_MIN_LENGTH

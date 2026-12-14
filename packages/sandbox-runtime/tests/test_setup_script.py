@@ -216,13 +216,20 @@ class TestSetupScriptFailure:
         assert output.endswith("token *** nested *** ***\naccount not found")
         assert len(output) <= FAILURE_OUTPUT_MAX_CHARS
 
-    async def test_deeply_nested_json_variable_does_not_fail_the_build(self, tmp_path):
+    @pytest.mark.parametrize("exit_code", [0, 1])
+    async def test_unsearchable_json_variable_withholds_output_only(self, tmp_path, exit_code):
         sup = _make_repository_boot(tmp_path)
-        _create_setup_script(sup.repo_path, content="#!/bin/bash\nexit 0\n")
-        nested = '{"a":' * 10_000 + "0" + "}" * 10_000
+        _create_setup_script(
+            sup.repo_path, content=f"#!/bin/bash\necho nested-secret\nexit {exit_code}\n"
+        )
+        config = '{"data":' + "[" * 10_000 + "0" + "]" * 10_000 + ',"token":"nested-secret"}'
 
-        with patch.dict("os.environ", {"CONFIG": nested}, clear=False):
-            assert await sup.hooks.run_setup(sup.repositories[0], BootMode.BUILD) is True
+        with patch.dict("os.environ", {"CONFIG": config}, clear=False):
+            succeeded = await sup.hooks.run_setup(sup.repositories[0], BootMode.BUILD)
+
+        assert succeeded is (exit_code == 0)
+        assert "nested-secret" not in sup.hooks.build_failure_output
+        assert ("output withheld" in sup.hooks.build_failure_output) is (exit_code != 0)
 
     async def test_failed_build_masks_secret_longer_than_the_report(self, tmp_path):
         sup = _make_repository_boot(tmp_path)
