@@ -45,6 +45,9 @@ _SECRET_NAME_PATTERN = re.compile(
 )
 # Shorter values are too likely to collide with ordinary words in output.
 _SECRET_MIN_LENGTH = 8
+# A build hook's raw output is likelier to print a short password than a runtime message is, and an
+# over-masked word costs less there than a leak.
+_HOOK_OUTPUT_SECRET_MIN_LENGTH = 4
 
 
 def boot_events_cursor_path(events_path: Path) -> Path:
@@ -278,7 +281,9 @@ def _elapsed_ms(started_at: float) -> int:
     return int((time.monotonic() - started_at) * 1000)
 
 
-def _secret_values(environment: Mapping[str, str]) -> tuple[str, ...]:
+def _secret_values(
+    environment: Mapping[str, str], min_length: int = _SECRET_MIN_LENGTH
+) -> tuple[str, ...]:
     """Values of credential-looking environment variables, longest first.
 
     Longest first so a secret that contains another is replaced whole rather
@@ -291,9 +296,48 @@ def _secret_values(environment: Mapping[str, str]) -> tuple[str, ...]:
         if not _SECRET_NAME_PATTERN.search(name):
             continue
         for candidate in (value, *value.splitlines()):
-            if len(candidate) >= _SECRET_MIN_LENGTH:
+            if len(candidate) >= min_length:
                 values.add(candidate)
     return tuple(sorted(values, key=len, reverse=True))
+
+
+def _json_secret_fields(environment: Mapping[str, str]) -> dict[str, str]:
+    """Credential-looking string fields inside environment values that hold a JSON object.
+
+    A service-account key or a provider block is often one JSON variable, possibly under a name
+    that does not look like a credential, and a tool prints its fields rather than the whole value.
+    """
+    fields: dict[str, str] = {}
+
+    def collect(path: str, name: str, node: object) -> None:
+        if isinstance(node, str):
+            if _SECRET_NAME_PATTERN.search(name):
+                fields[path] = node
+            if node.lstrip().startswith("{"):
+                with contextlib.suppress(ValueError):
+                    collect(path, name, json.loads(node))
+        elif isinstance(node, dict):
+            for key, child in node.items():
+                collect(f"{path}.{key}", str(key), child)
+        elif isinstance(node, list):
+            for index, child in enumerate(node):
+                collect(f"{path}.{index}", name, child)
+
+    for name, value in environment.items():
+        if value.lstrip().startswith("{"):
+            # Nesting too deep to parse or walk must not fail the build this only describes.
+            with contextlib.suppress(RecursionError):
+                collect(name, "", value)
+    # The collected paths all end in a credential-looking key, so `_secret_values` accepts them.
+    return fields
+
+
+def hook_output_secret_values() -> tuple[str, ...]:
+    """The credential values to mask in a hook's output, longest first."""
+    environment = dict(os.environ)
+    return _secret_values(
+        {**_json_secret_fields(environment), **environment}, _HOOK_OUTPUT_SECRET_MIN_LENGTH
+    )
 
 
 def bounded_detail(text: str) -> str:

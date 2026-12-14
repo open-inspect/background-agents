@@ -187,8 +187,9 @@ Local [MCP servers](/configure/mcp-servers) launched with `npx` are installed at
 </Accordion>
   <Accordion title="setup.sh keeps failing in image builds">
     The build status shows **Failed** with the error next to the repository under Settings › Images,
-    or on the environment's row under Settings › Environments. For an environment build, the error
-    names which repository's script failed. A setup failure that a fresh session would only warn
+    or on the environment's row under Settings › Environments. The error names the
+    repository whose script failed and ends with the last lines it printed.
+    Values of environment variables whose names look like credentials are masked; anything else the script prints is visible to people who can see the build status, so do not print secrets. A script that redirects its own output to a file must print the useful part to stdout. A setup failure that a fresh session would only warn
     about fails a build outright. Test the script in the sandbox environment (Debian Linux with
     Node.js, Python, and common dev tools) rather than only on your machine, and check the build
     timeout if the script simply runs long. Docker commands require the `modal-vm` backend. The scheduler retries on its next run, so transient

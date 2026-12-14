@@ -2,19 +2,67 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
+import threading
 import time
 from typing import TYPE_CHECKING, Any
 
+from .boot_events import REDACTED_VALUE, hook_output_secret_values
 from .process_output import (
     finish_cancellation_cleanup,
     spawn_owned_subprocess,
     terminate_owned_subprocess,
     wait_for_process_exit,
 )
+from .runtime_config import BootMode
 
 if TYPE_CHECKING:
     from .repo_config import RepoEntry
-    from .runtime_config import BootMode
+
+FAILURE_OUTPUT_MAX_CHARS = 2000
+_UTF8_MAX_BYTES_PER_CHAR = 4
+_DRAIN_SECONDS = 1.0
+
+
+class _OutputTail:
+    """The redacted end of a build hook's output, read through a pipe in bounded memory.
+
+    A thread drains the pipe until every writer has closed it, not only until the hook exits, so a
+    background child that outlives the hook neither blocks on a full pipe nor dies writing to it.
+    """
+
+    def __init__(self) -> None:
+        self._secrets = hook_output_secret_values()
+        # A secret that reaches into the reported end is then always held whole.
+        longest = max((len(secret.encode()) for secret in self._secrets), default=0)
+        self._keep_bytes = FAILURE_OUTPUT_MAX_CHARS * _UTF8_MAX_BYTES_PER_CHAR + longest
+        self._tail = b""
+        self._read_fd, self.write_fd = os.pipe()
+        self._writer_open = True
+        self._thread = threading.Thread(target=self._drain, name="hook-output", daemon=True)
+        self._thread.start()
+
+    def _drain(self) -> None:
+        with open(self._read_fd, "rb", buffering=0) as stream:
+            while chunk := stream.read(64 * 1024):
+                self._tail = (self._tail + chunk)[-self._keep_bytes :]
+
+    def close_writer(self) -> None:
+        """Close this process's write end, so the pipe ends with the hook's own writers."""
+        if self._writer_open:
+            self._writer_open = False
+            os.close(self.write_fd)
+
+    async def redacted(self) -> str:
+        self.close_writer()
+        # Bounded: a detached child can hold the pipe open.
+        await asyncio.to_thread(self._thread.join, _DRAIN_SECONDS)
+        text = self._tail.decode("utf-8", errors="replace").replace("\0", "")
+        # Masked at their own length and cut before the masks shrink: shrinking first would pull
+        # text from the buffer's start, where a secret may be cut and so unmasked, into the report.
+        for secret in self._secrets:
+            text = text.replace(secret, "\0" * len(secret))
+        return re.sub("\0+", REDACTED_VALUE, text[-FAILURE_OUTPUT_MAX_CHARS:]).strip()
 
 
 class RepositoryHooks:
@@ -23,6 +71,9 @@ class RepositoryHooks:
 
     def __init__(self, log: Any) -> None:
         self.log = log
+        # The end of a failed build hook's output. The build reports it as its error, because the
+        # sandbox holding the hook's own logs is gone by the time anyone looks.
+        self.build_failure_output = ""
 
     async def _terminate(self, process: asyncio.subprocess.Process) -> None:
         await terminate_owned_subprocess(process, kill_process_group=os.killpg)
@@ -54,7 +105,11 @@ class RepositoryHooks:
             boot_mode=boot_mode.value,
         )
         process: asyncio.subprocess.Process | None = None
+        output: _OutputTail | None = None
         try:
+            if boot_mode is BootMode.BUILD:
+                self.build_failure_output = ""
+                output = _OutputTail()
             env = os.environ.copy()
             env["OPENINSPECT_BOOT_MODE"] = boot_mode.value
             process = await spawn_owned_subprocess(
@@ -62,7 +117,7 @@ class RepositoryHooks:
                     "bash",
                     str(script_path),
                     cwd=repo.path,
-                    stdout=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.DEVNULL if output is None else output.write_fd,
                     stderr=asyncio.subprocess.STDOUT,
                     env=env,
                     start_new_session=True,
@@ -80,6 +135,8 @@ class RepositoryHooks:
                 self.log.info(f"{hook_name}.complete", **fields)
                 return True
             await self._terminate(process)
+            if output is not None:
+                self.build_failure_output = await output.redacted()
             self.log.error(f"{hook_name}.failed", **fields)
             return False
         except asyncio.CancelledError:
@@ -109,6 +166,9 @@ class RepositoryHooks:
                 boot_mode=boot_mode.value,
             )
             return False
+        finally:
+            if output is not None:
+                output.close_writer()
 
     async def run_setup(self, repo: RepoEntry, boot_mode: BootMode) -> bool:
         return await self._run(
