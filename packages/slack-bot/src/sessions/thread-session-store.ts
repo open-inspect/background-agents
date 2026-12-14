@@ -9,10 +9,21 @@ const log = createLogger("handler");
 export const THREAD_CLOSED_MESSAGE = "this session is no longer available from this channel";
 /** How long a thread keeps its session mapping after the last write. */
 export const THREAD_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** How stale an extension may get before the next pull request event renews it. */
+const THREAD_EXTENSION_RENEWAL_MS = 24 * 60 * 60 * 1000;
+/** The lifetime while a pull request of the session is open. */
+export const THREAD_SESSION_EXTENDED_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The lifetime a mapping record (and anything that must not outlive or undercut it) gets. */
+export function threadSessionTtlMs(session: Pick<ThreadSession, "extendedTtl">): number {
+  return session.extendedTtl ? THREAD_SESSION_EXTENDED_TTL_MS : THREAD_SESSION_TTL_MS;
+}
 const threadSessionSchema: z.ZodType<ThreadSession> = z.object({
   sessionId: z.string().min(1),
   teamId: z.string().min(1).nullable().optional(),
   closed: z.literal(true).optional(),
+  extendedTtl: z.number().optional(),
+  sessionCard: z.literal(true).optional(),
   repoId: z.string().min(1),
   repoFullName: z.string().min(1),
   model: z.string().min(1),
@@ -91,7 +102,7 @@ export async function storeThreadSession(
     await createKvCacheStore(env.SLACK_KV).put(
       getThreadSessionKey(channel, threadTs),
       JSON.stringify(session),
-      { ttlMs: THREAD_SESSION_TTL_MS }
+      { ttlMs: threadSessionTtlMs(session) }
     );
   } catch (e) {
     log.error("kv.put", {
@@ -123,15 +134,16 @@ export async function closeThreadSession(
   sessionId: string
 ): Promise<void> {
   if (await hasThreadClosure(env, channel, threadTs, sessionId)) return;
+  const mapping = await lookupThreadSession(env, channel, threadTs);
+  // The tombstone lives as long as the mapping it guards, so a closure cannot expire first.
+  const ttlMs =
+    mapping?.sessionId === sessionId ? threadSessionTtlMs(mapping) : THREAD_SESSION_TTL_MS;
   // Do not swallow marker failures: callback callers must return a retryable response.
   await createKvCacheStore(env.SLACK_KV).put(
     getThreadClosureKey(channel, threadTs, sessionId),
     "1",
-    {
-      ttlMs: THREAD_SESSION_TTL_MS,
-    }
+    { ttlMs }
   );
-  const mapping = await lookupThreadSession(env, channel, threadTs);
   if (mapping?.sessionId === sessionId) {
     await storeThreadSession(env, channel, threadTs, { ...mapping, closed: true });
   }
@@ -183,6 +195,33 @@ export async function markThreadClosureNoticeSent(
   );
 }
 
+/**
+ * Give the thread's mapping the longer lifetime while a pull request is open,
+ * and the usual one once none is. Only touches the mapping of `sessionId`.
+ */
+export async function setThreadSessionExtended(
+  env: Env,
+  channel: string,
+  threadTs: string,
+  sessionId: string,
+  extended: boolean
+): Promise<void> {
+  const mapping = await lookupThreadSession(env, channel, threadTs);
+  // A closed mapping is left to its tombstone; another session's is not ours.
+  if (!mapping || mapping.sessionId !== sessionId || mapping.closed) return;
+  const now = Date.now();
+  if (extended) {
+    // Renewed at most daily: each rewrite is a read-modify-write of the whole record, and a
+    // rewrite racing a follow-up's `lastPromptTs` write can lose that checkpoint.
+    if (mapping.extendedTtl && now - mapping.extendedTtl < THREAD_EXTENSION_RENEWAL_MS) return;
+    await storeThreadSession(env, channel, threadTs, { ...mapping, extendedTtl: now });
+    return;
+  }
+  if (!mapping.extendedTtl) return;
+  const { extendedTtl: _previous, ...rest } = mapping;
+  await storeThreadSession(env, channel, threadTs, rest);
+}
+
 export async function clearThreadSession(
   env: Env,
   channel: string,
@@ -228,7 +267,8 @@ export function buildThreadSession(
   model: string,
   reasoningEffort?: string,
   lastPromptTs?: string,
-  teamId?: string | null
+  teamId?: string | null,
+  sessionCard?: boolean
 ): ThreadSession {
   return {
     sessionId,
@@ -239,5 +279,6 @@ export function buildThreadSession(
     createdAt: Date.now(),
     lastPromptTs,
     ...(teamId !== undefined ? { teamId } : {}),
+    ...(sessionCard ? { sessionCard: true as const } : {}),
   };
 }

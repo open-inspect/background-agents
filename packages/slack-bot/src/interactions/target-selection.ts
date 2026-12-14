@@ -21,6 +21,7 @@ import {
 } from "../pending-requests/pending-request-store";
 import {
   announceLaunchedSession,
+  markLaunchedSessionRunning,
   loadAuthoritativeSlackLaunchSettings,
   startSessionAndSendPrompt,
   type SlackLaunchSettings,
@@ -320,8 +321,22 @@ export async function handleTargetSelection(
   if (ackTs) {
     await announceLaunchedSession(
       env,
-      { channel, threadTs: threadKey, ackTs, ownerUserId: userId, session: sessionResult },
+      {
+        channel,
+        threadTs: threadKey,
+        ackTs,
+        ownerUserId: userId,
+        // Never the picker or acknowledgement message: only the user's own request carries the reaction.
+        originTs: sourceMessageTs,
+        session: sessionResult,
+      },
       scheduleBackground,
+      traceId
+    );
+  } else {
+    await markLaunchedSessionRunning(
+      env,
+      { channel, threadTs: threadKey, session: sessionResult },
       traceId
     );
   }

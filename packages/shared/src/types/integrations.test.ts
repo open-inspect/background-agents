@@ -81,6 +81,40 @@ describe("Slack requireLinkedGitHub setting", () => {
   });
 });
 
+describe("Slack sessionCard setting", () => {
+  it.each([true, false])("accepts %s only at the global level", (sessionCard) => {
+    expect(slackGlobalSettingsSchema.parse({ sessionCard })).toEqual({ sessionCard });
+    expect(slackRepoSettingsSchema.safeParse({ sessionCard }).success).toBe(false);
+  });
+
+  it.each([null, "yes", 1])("rejects non-boolean value %j", (sessionCard) => {
+    expect(slackGlobalSettingsSchema.safeParse({ sessionCard }).success).toBe(false);
+  });
+});
+
+describe("Slack sessionCardEmoji setting", () => {
+  it("accepts a partial map of valid names at the global level only", () => {
+    const sessionCardEmoji = { prOpen: "octicon-pr_open", done: "tada" };
+    expect(slackGlobalSettingsSchema.parse({ sessionCardEmoji })).toEqual({ sessionCardEmoji });
+    expect(slackRepoSettingsSchema.safeParse({ sessionCardEmoji }).success).toBe(false);
+  });
+
+  it.each([":pr-open:", "Pr-Open", "pr open", "", "x".repeat(101)])(
+    "rejects the invalid name %j",
+    (prOpen) => {
+      expect(slackGlobalSettingsSchema.safeParse({ sessionCardEmoji: { prOpen } }).success).toBe(
+        false
+      );
+    }
+  );
+
+  it("rejects unknown roles", () => {
+    expect(
+      slackGlobalSettingsSchema.safeParse({ sessionCardEmoji: { stopped: "stop" } }).success
+    ).toBe(false);
+  });
+});
+
 describe("Linear unbound channel policy", () => {
   it("uses the global-only settings type for Linear global defaults", () => {
     expectTypeOf<LinearGlobalConfig["defaults"]>().toEqualTypeOf<

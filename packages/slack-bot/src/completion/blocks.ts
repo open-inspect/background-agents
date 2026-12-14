@@ -64,7 +64,11 @@ export function buildCompletionBlocks(
   sessionId: string,
   response: AgentResponse,
   context: SlackCallbackContext,
-  webAppUrl: string
+  webAppUrl: string,
+  options: {
+    /** Pull requests the session card already lists, which "Created:" need not repeat. */
+    cardPullRequestUrls?: ReadonlySet<string>;
+  } = {}
 ): CompletionSlackBlock[] {
   const blocks: CompletionSlackBlock[] = [];
 
@@ -83,12 +87,15 @@ export function buildCompletionBlocks(
   }
 
   // 2. Artifacts (PRs, branches)
-  if (response.artifacts.length > 0) {
+  const listed = response.artifacts.filter(
+    (artifact) => !(artifact.type === "pr" && options.cardPullRequestUrls?.has(artifact.url))
+  );
+  if (listed.length > 0) {
     blocks.push({
       type: "section",
       text: {
         type: "mrkdwn",
-        text: "*Created:*\n" + response.artifacts.map((a) => `- <${a.url}|${a.label}>`).join("\n"),
+        text: "*Created:*\n" + listed.map((a) => `- <${a.url}|${a.label}>`).join("\n"),
       },
     });
   }

@@ -273,6 +273,7 @@ describe("per-branch pull requests", () => {
       headBranch: "feature-x",
       baseBranch: "main",
       updated: false,
+      updatedAt: expect.any(Number),
     });
   });
 
@@ -291,6 +292,7 @@ describe("per-branch pull requests", () => {
       headBranch: "feature-x",
       baseBranch: "main",
       updated: true,
+      updatedAt: expect.any(Number),
     });
     expect(harness.deps.pushBranchToRemote).toHaveBeenCalledWith(
       expect.objectContaining({ targetBranch: "feature-x", force: true })
@@ -415,6 +417,7 @@ describe("per-branch pull requests", () => {
       headBranch: "feature-x",
       baseBranch: "main",
       updated: true,
+      updatedAt: expect.any(Number),
     });
     expect(harness.provider.createPullRequest).not.toHaveBeenCalled();
   });

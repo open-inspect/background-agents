@@ -157,6 +157,14 @@ test("the SESSION binding ships with its migration", () => {
   assert.deepEqual(cp.durable_objects.bindings, [{ name: "SESSION", class_name: "SessionDO" }]);
 });
 
+test("the Slack bot's SESSION_CARD binding ships with its migration", () => {
+  const slack = worker(plan({}), "slack-bot").wrangler;
+  assert.deepEqual(slack.durable_objects.bindings, [
+    { name: "SESSION_CARD", class_name: "SessionCardDO" },
+  ]);
+  assert.deepEqual(slack.migrations, [{ tag: "v1", new_sqlite_classes: ["SessionCardDO"] }]);
+});
+
 // ---------------------------------------------------------------------------
 // Access control and sign-in (were terraform checks.tf)
 // ---------------------------------------------------------------------------

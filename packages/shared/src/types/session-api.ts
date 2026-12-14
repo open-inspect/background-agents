@@ -39,6 +39,12 @@ export const slackCallbackContextSchema = z.object({
   reasoningEffort: z.string().optional(),
   reactionMessageTs: z.string().optional(),
   /**
+   * Set when the workspace had the session status card on as the session started, so
+   * everything downstream (the bot's callbacks, the control plane's pull request
+   * notices) can leave a card-less session alone without looking anything up.
+   */
+  sessionCard: z.literal(true).optional(),
+  /**
    * Set when the session belongs to an automation rather than an interactive
    * request. A thread follow-up completes through the same callback as an
    * `@mention` turn, so the route alone cannot tell the two apart, and only the
@@ -56,6 +62,48 @@ export type SlackCallbackContext = z.infer<typeof slackCallbackContextSchema>;
  * and the route cannot drift apart on the literal.
  */
 export const SLACK_ACTIVITY_REFRESH_KIND = "slack.activity_refresh";
+
+/**
+ * The error the control plane records when a running prompt is stopped (from
+ * Slack, the web UI or MCP). Consumers that must tell a stop from a failure
+ * compare against this, so the literal lives in one place.
+ */
+export const EXECUTION_STOPPED_ERROR = "Execution was stopped";
+
+/**
+ * Domain separator for Slack pull request state callbacks (a pull request
+ * opened, or its lifecycle changed). Same reasoning as the activity refresh
+ * kind: the HMAC covers only the body, so another route's payload must not
+ * verify here.
+ */
+export const SLACK_PR_STATE_KIND = "slack.pr_state";
+
+/** A pull request link safe to put in a Slack link: https, no whitespace, no `<`, `>` or `|`. */
+function isSlackSafeHttpsUrl(value: string): boolean {
+  return /^https:\/\/[^\s<>|]+$/.test(value);
+}
+
+/**
+ * A pull request as the Slack session card shows it. `title` is known only
+ * when the control plane learns of the pull request as the agent opens it;
+ * later lifecycle snapshots carry none, so the receiver keeps what it has.
+ */
+export const slackPullRequestSnapshotSchema = z.object({
+  number: z.number().int().positive(),
+  url: z.string().max(500).refine(isSlackSafeHttpsUrl, "must be an https URL without < > |"),
+  /** `owner/name`. */
+  repo: z.string().min(1),
+  title: z.string().optional(),
+  lifecycle: z.enum(["open", "closed", "merged"]),
+  isDraft: z.boolean(),
+  /**
+   * Monotonic per pull request (the artifact's update time in ms). Callbacks are scheduled
+   * independently and can arrive out of order; the receiver ignores a lower revision.
+   */
+  revision: z.number().int().nonnegative().optional(),
+});
+
+export type SlackPullRequestSnapshot = z.infer<typeof slackPullRequestSnapshotSchema>;
 
 const linearCallbackContextBaseSchema = z.strictObject({
   source: z.literal("linear"),

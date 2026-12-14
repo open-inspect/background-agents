@@ -550,6 +550,59 @@ export const MAX_SLACK_ROUTING_RULES = 100;
 /** Maximum length of a single routing-rule keyword. */
 export const MAX_SLACK_ROUTING_KEYWORD_LENGTH = 100;
 
+/**
+ * What a Slack emoji name looks like: lowercase letters, digits, `_`, `-` and `+`,
+ * written without the surrounding colons. Custom emoji follow the same rule.
+ */
+export const SLACK_EMOJI_NAME_PATTERN = /^[a-z0-9_+-]{1,100}$/;
+
+/**
+ * The emoji the session card uses, by role. The pull request ones are custom
+ * emoji a workspace uploads (see the Slack docs); the others are standard.
+ */
+export const SESSION_CARD_EMOJI_DEFAULTS = {
+  prOpen: "pr-open",
+  prDraft: "pr-draft",
+  prMerged: "pr-merged",
+  prClosed: "pr-closed",
+  working: "eyes",
+  failed: "x",
+  done: "white_check_mark",
+} as const;
+
+export type SessionCardEmojiRole = keyof typeof SESSION_CARD_EMOJI_DEFAULTS;
+
+/**
+ * Standard emoji used for a role whose configured name Slack does not know
+ * (a custom emoji that was never uploaded).
+ */
+export const SESSION_CARD_EMOJI_FALLBACKS: Record<SessionCardEmojiRole, string> = {
+  prOpen: "large_green_circle",
+  prDraft: "white_circle",
+  prMerged: "large_purple_circle",
+  prClosed: "black_circle",
+  working: SESSION_CARD_EMOJI_DEFAULTS.working,
+  failed: SESSION_CARD_EMOJI_DEFAULTS.failed,
+  done: SESSION_CARD_EMOJI_DEFAULTS.done,
+};
+
+const slackEmojiNameSchema = z
+  .string()
+  .regex(SLACK_EMOJI_NAME_PATTERN, "Use a Slack emoji name: lowercase letters, digits, _ - +");
+
+/** Emoji names the session card uses per role; a missing role keeps its default. */
+export const sessionCardEmojiSchema = z.strictObject({
+  prOpen: slackEmojiNameSchema.optional(),
+  prDraft: slackEmojiNameSchema.optional(),
+  prMerged: slackEmojiNameSchema.optional(),
+  prClosed: slackEmojiNameSchema.optional(),
+  working: slackEmojiNameSchema.optional(),
+  failed: slackEmojiNameSchema.optional(),
+  done: slackEmojiNameSchema.optional(),
+});
+
+export type SessionCardEmoji = z.infer<typeof sessionCardEmojiSchema>;
+
 /** Per-repo Slack overrides. Mentions policy is workspace-wide and cannot be overridden per repo. */
 export const slackRepoSettingsSchema = z.strictObject({
   agentNotificationsEnabled: z.boolean().optional(),
@@ -569,6 +622,10 @@ export const slackGlobalSettingsSchema = slackRepoSettingsSchema.extend({
   unboundChannels: slackUnboundChannelsSchema.optional(),
   /** Require Slack users to have a linked GitHub identity before creating a session (global-only). */
   requireLinkedGitHub: z.boolean().optional(),
+  /** Show a live status card (edited in place) plus state reactions instead of separate replies (global-only). */
+  sessionCard: z.boolean().optional(),
+  /** Emoji names the session card and its state reaction use (global-only). */
+  sessionCardEmoji: sessionCardEmojiSchema.optional(),
   /** Workspace-wide keyword-to-target routing rules (global-only, like mentionsPolicy). */
   routingRules: z.array(slackRoutingRuleSchema.strict()).optional(),
   /** Custom instructions appended to the first prompt of every Slack-initiated session. */

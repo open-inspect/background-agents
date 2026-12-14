@@ -838,6 +838,18 @@ describe("MessageRepository", () => {
     });
   });
 
+  it("reads the latest callback context of a source", () => {
+    mock.setMatchingData(/WHERE source = \? AND callback_context IS NOT NULL/, [
+      { callback_context: '{"channel":"C123"}', source: "slack" },
+    ]);
+    expect(repository.getLatestCallbackContext("slack")).toBe('{"channel":"C123"}');
+    expect(mock.calls.at(-1)?.params).toEqual(["slack"]);
+  });
+
+  it("has no latest callback context when the source never sent one", () => {
+    expect(repository.getLatestCallbackContext("slack")).toBeNull();
+  });
+
   it("rejects malformed persisted callback context rows", () => {
     mock.setData(`SELECT callback_context, source FROM messages WHERE id = ?`, [
       { callback_context: 123, source: "slack" },

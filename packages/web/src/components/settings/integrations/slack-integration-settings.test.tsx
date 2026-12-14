@@ -423,6 +423,71 @@ describe("SlackIntegrationSettings", () => {
     expect(body.settings.defaults).not.toHaveProperty("requireLinkedGitHub");
   });
 
+  it("toggling session status card on and saving sends sessionCard: true", async () => {
+    const user = userEvent.setup();
+    setupSWR({ global: null });
+    fetchMock.mockResolvedValue(okJson({}));
+
+    render(<SlackIntegrationSettings />);
+    const cardSwitch = screen.getByRole("switch", { name: /session status card/i });
+    expect(cardSwitch).toHaveAttribute("aria-checked", "false");
+
+    await chooseClassificationModel(user);
+    await user.click(cardSwitch);
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    const [, init] = fetchMock.mock.calls[0];
+    const body = JSON.parse(init.body as string) as { settings: SlackGlobalConfig };
+    expect(body.settings.defaults).toMatchObject({ sessionCard: true });
+  });
+
+  it("toggling session status card off omits sessionCard on save", async () => {
+    const user = userEvent.setup();
+    setupSWR({ global: { defaults: { sessionCard: true } } });
+    fetchMock.mockResolvedValue(okJson({}));
+
+    render(<SlackIntegrationSettings />);
+    const cardSwitch = screen.getByRole("switch", { name: /session status card/i });
+    expect(cardSwitch).toHaveAttribute("aria-checked", "true");
+
+    await user.click(cardSwitch);
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    const [, init] = fetchMock.mock.calls[0];
+    const body = JSON.parse(init.body as string) as { settings: SlackGlobalConfig };
+    expect(body.settings.defaults).not.toHaveProperty("sessionCard");
+  });
+
+  it("saves card emoji names without colons, dropping empty and default ones", async () => {
+    const user = userEvent.setup();
+    setupSWR({ global: null });
+    fetchMock.mockResolvedValue(okJson({}));
+
+    render(<SlackIntegrationSettings />);
+    await chooseClassificationModel(user);
+    await user.type(screen.getByLabelText("Pull request open"), ":octicon-pr:");
+    await user.type(screen.getByLabelText("Done"), "white_check_mark");
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    const [, init] = fetchMock.mock.calls[0];
+    const body = JSON.parse(init.body as string) as { settings: SlackGlobalConfig };
+    expect(body.settings.defaults?.sessionCardEmoji).toEqual({ prOpen: "octicon-pr" });
+  });
+
+  it("shows saved card emoji names and blocks saving an invalid one", async () => {
+    const user = userEvent.setup();
+    setupSWR({ global: { defaults: { sessionCardEmoji: { prMerged: "merged-pr" } } } });
+    fetchMock.mockResolvedValue(okJson({}));
+
+    render(<SlackIntegrationSettings />);
+    expect(screen.getByLabelText("Pull request merged")).toHaveValue("merged-pr");
+    expect(screen.getByLabelText("Pull request open")).toHaveAttribute("placeholder", "pr-open");
+
+    await user.type(screen.getByLabelText("Failed"), "Not Valid");
+    expect(screen.getByText("Lowercase letters, digits, _ - + only.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^save$/i })).toBeDisabled();
+  });
+
   it("changing mentions policy radio sends the new value on save", async () => {
     const user = userEvent.setup();
     setupSWR({ global: null });

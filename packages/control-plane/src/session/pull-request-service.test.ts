@@ -209,6 +209,16 @@ describe("SessionPullRequestService in-flight creation claims", () => {
     expect(harness.artifacts).toHaveLength(1);
   });
 
+  it("returns the created artifact's update time as the Slack snapshot revision", async () => {
+    const harness = createTestHarness();
+
+    const result = await harness.createPullRequest();
+
+    expect(result).toMatchObject({ kind: "created", updated: false });
+    expect(harness.artifacts).toHaveLength(1);
+    expect((result as { updatedAt: number }).updatedAt).toBe(harness.artifacts[0].created_at);
+  });
+
   it("releases the claim after push failure so a new request can retry", async () => {
     const harness = createTestHarness();
     const push = vi.mocked(harness.deps.pushBranchToRemote);

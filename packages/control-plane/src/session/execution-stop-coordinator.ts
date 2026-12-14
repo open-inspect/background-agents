@@ -1,3 +1,4 @@
+import { EXECUTION_STOPPED_ERROR } from "@open-inspect/shared/types/session-api";
 import type { Logger } from "../logger";
 import type { AlarmScheduler } from "../platform-ports";
 import type { SandboxLifecycle } from "../sandbox/lifecycle/manager";
@@ -31,7 +32,7 @@ export class ExecutionStopCoordinator {
     private readonly processMessageQueue: () => Promise<void>
   ) {}
 
-  async stop(reason = "Execution was stopped"): Promise<void> {
+  async stop(reason = EXECUTION_STOPPED_ERROR): Promise<void> {
     const preparation = this.repository.transaction(() => this.prepare(reason, Date.now()));
     if (!preparation) {
       this.messenger.broadcast({ type: "processing_status", isProcessing: false });

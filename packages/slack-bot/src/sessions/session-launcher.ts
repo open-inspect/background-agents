@@ -1,6 +1,7 @@
 import { escapeMrkdwnText, postMessage, updateMessage } from "@open-inspect/shared/slack";
 import type { CallbackContext } from "@open-inspect/shared/types/session-api";
 import type { ValidModel } from "@open-inspect/shared/models";
+import type { SessionCardEmoji } from "@open-inspect/shared/types/integrations";
 import type { ProviderConnection } from "@open-inspect/shared/model-providers";
 import {
   checkHarnessCompatibility,
@@ -20,12 +21,15 @@ import {
   type SlackImageAttachment,
 } from "../attachments";
 import { getUserRepoBranchPreference } from "../branch-preferences";
+import { applyCardEvent, createSessionCard } from "../card/update";
 import {
+  buildSettledWorkingMessage,
   buildWorkingMessage,
   formatDisabledModelLaunchRefusal,
   formatHarnessLaunchRefusal,
   formatSessionDefaultsNotice,
   formatUnconnectedModelLaunchRefusal,
+  launchContextLines,
   scheduleStartingStatus,
   type LaunchModelSource,
 } from "../messages/blocks";
@@ -44,6 +48,7 @@ import { isDirectMessageChannel } from "../dm-utils";
 import { createSession } from "./control-plane-client";
 import { getAuthoritativeSlackSettings, type SlackSettings } from "../slack-settings";
 import { deliverPrompt } from "./prompt-delivery";
+import { lookupCompletedOutcome, markTurnRunning } from "./running-turn-store";
 import { buildThreadSession, storeThreadSession } from "./thread-session-store";
 import {
   normalizeModelSelection,
@@ -126,9 +131,17 @@ export interface StartSessionOptions {
 /** What the session was actually created with, for the acknowledgement. */
 export interface StartSessionResult {
   sessionId: string;
+  /** The launch prompt's message, which is what the session is running. */
+  messageId: string;
   sessionDefaults: ModelSelection;
   /** True when those are not the user's App Home preferences. */
   differsFromUserDefaults: boolean;
+  /** The session's target label, as the card and completion show it. */
+  repoFullName: string;
+  /** The workspace keeps a status card per session thread (read once, at launch). */
+  sessionCard?: boolean;
+  /** The workspace's configured card emoji names, as of launch. */
+  sessionCardEmoji?: SessionCardEmoji;
 }
 
 export async function startSessionAndSendPrompt(
@@ -335,6 +348,7 @@ export async function startSessionAndSendPrompt(
     repoFullName: targetLabel(target),
     model,
     reasoningEffort,
+    ...(slackConfig.sessionCard ? { sessionCard: true as const } : {}),
   };
   const channelContext = channelName ? formatChannelContext(channelName, channelDescription) : "";
   const threadContext = previousMessages ? formatThreadContext(previousMessages) : "";
@@ -375,9 +389,25 @@ export async function startSessionAndSendPrompt(
     env,
     channel,
     threadTs,
-    buildThreadSession(session.sessionId, target, model, reasoningEffort, messageTs, teamId)
+    buildThreadSession(
+      session.sessionId,
+      target,
+      model,
+      reasoningEffort,
+      messageTs,
+      teamId,
+      slackConfig.sessionCard === true
+    )
   );
-  return { sessionId: session.sessionId, sessionDefaults, differsFromUserDefaults };
+  return {
+    sessionId: session.sessionId,
+    messageId: delivery.data.messageId,
+    sessionDefaults,
+    differsFromUserDefaults,
+    repoFullName: targetLabel(target),
+    sessionCard: slackConfig.sessionCard === true,
+    sessionCardEmoji: slackConfig.sessionCardEmoji,
+  };
 }
 
 /**
@@ -392,21 +422,121 @@ export async function announceLaunchedSession(
     threadTs: string;
     ackTs: string;
     ownerUserId: string;
+    /** The user's message that started the session; carries the state reaction when the card is on. */
+    originTs?: string;
     session: StartSessionResult;
   },
   scheduleBackground: BackgroundTaskScheduler,
   traceId?: string
 ): Promise<void> {
-  const { channel, threadTs, ackTs, ownerUserId, session } = launch;
+  const { channel, threadTs, ackTs, ownerUserId, originTs, session } = launch;
   const soloThreadHint = await armSoloThread(env, { channel, threadTs, ownerUserId }, traceId);
+  const sessionDefaultsNotice = formatSessionDefaultsNotice(session);
+  if (session.sessionCard) {
+    // The card replaces the acknowledgement in place and is rendered from its own
+    // state, so the running marker needs no copy of the message blocks.
+    const marked = await markTurnRunning(env, channel, threadTs, {
+      sessionId: session.sessionId,
+      messageId: session.messageId,
+      card: true,
+    }).catch((error: unknown) => {
+      log.warn("running_turn.mark_failed", {
+        trace_id: traceId,
+        channel,
+        thread_ts: threadTs,
+        session_id: session.sessionId,
+        error: error instanceof Error ? error : new Error(String(error)),
+      });
+      return true;
+    });
+    const created = await createSessionCard(env, {
+      sessionId: session.sessionId,
+      channel,
+      threadTs,
+      cardTs: ackTs,
+      originTs,
+      requesterSlackId: ownerUserId,
+      repoFullName: session.repoFullName,
+      contextLines: launchContextLines({ sessionDefaultsNotice, soloThreadHint }),
+      emoji: session.sessionCardEmoji,
+      messageId: session.messageId,
+    });
+    if (created) {
+      // A turn that already finished (its completion beat this) must not leave a running card.
+      // The completion may also have landed after the marker was written but before the card
+      // existed, so the tombstone is read again now that the card can take the event.
+      // The outcome the tombstone kept means a failed or stopped first turn is not shown as done.
+      const outcome = await lookupCompletedOutcome(env, session.sessionId, session.messageId).catch(
+        () => null
+      );
+      if (!marked || outcome !== null) {
+        await applyCardEvent(
+          env,
+          session.sessionId,
+          outcome === "stopped"
+            ? { type: "turn_stopped", messageId: session.messageId }
+            : {
+                type: "turn_completed",
+                messageId: session.messageId,
+                success: outcome !== "failed",
+              }
+        );
+      } else {
+        scheduleStartingStatus(scheduleBackground, env, channel, threadTs, traceId);
+      }
+      return;
+    }
+  }
   const launched = buildWorkingMessage({
     sessionId: session.sessionId,
     webAppUrl: env.WEB_APP_URL,
-    sessionDefaultsNotice: formatSessionDefaultsNotice(session),
+    sessionDefaultsNotice,
     soloThreadHint,
+    running: true,
   });
-  await updateMessage(env.SLACK_BOT_TOKEN, channel, ackTs, launched.text, {
-    blocks: launched.blocks,
+  // Marked before the message offers Stop, so a click always finds the turn.
+  // A turn that already finished (its completion beat this) offers no Stop.
+  const marked = await markTurnRunning(env, channel, threadTs, {
+    sessionId: session.sessionId,
+    messageId: session.messageId,
+    ack: { ts: ackTs, blocks: launched.blocks },
+  }).catch((error: unknown) => {
+    log.warn("running_turn.mark_failed", {
+      trace_id: traceId,
+      channel,
+      thread_ts: threadTs,
+      session_id: session.sessionId,
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
+    return true;
+  });
+  const shown = marked ? launched : buildSettledWorkingMessage(launched.blocks);
+  await updateMessage(env.SLACK_BOT_TOKEN, channel, ackTs, shown.text, {
+    blocks: shown.blocks,
   });
   scheduleStartingStatus(scheduleBackground, env, channel, threadTs, traceId);
+}
+
+/**
+ * A launch whose acknowledgement could not be posted still has a running
+ * turn: record it without a Stop button so a `stop` reply can stop it.
+ */
+export async function markLaunchedSessionRunning(
+  env: Env,
+  launch: { channel: string; threadTs: string; session: StartSessionResult },
+  traceId?: string
+): Promise<void> {
+  const { channel, threadTs, session } = launch;
+  await markTurnRunning(env, channel, threadTs, {
+    sessionId: session.sessionId,
+    messageId: session.messageId,
+  }).catch((error: unknown) =>
+    log.warn("running_turn.mark_failed", {
+      trace_id: traceId,
+      channel,
+      thread_ts: threadTs,
+      session_id: session.sessionId,
+      error: error instanceof Error ? error : new Error(String(error)),
+    })
+  );
 }

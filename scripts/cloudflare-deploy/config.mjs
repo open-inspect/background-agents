@@ -806,6 +806,10 @@ export function planWorkers(s, resources) {
         name: n.slackBot,
         ...WORKER_BASE,
         kv_namespaces: [kvBinding("SLACK_KV", n.kv.slack, kvIds)],
+        // One object per session card (packages/slack-bot/src/card). Wrangler applies only the
+        // migrations the Worker has not seen, so the list can stay as it is.
+        durable_objects: { bindings: [{ name: "SESSION_CARD", class_name: "SessionCardDO" }] },
+        migrations: [{ tag: "v1", new_sqlite_classes: ["SessionCardDO"] }],
         services: serviceBinding(s, "CONTROL_PLANE", n.controlPlane),
         queues: {
           producers: [{ binding: "SLACK_COMPLETION_QUEUE", queue: n.queues.slackCompletion }],
