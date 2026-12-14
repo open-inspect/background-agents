@@ -314,8 +314,9 @@ def _json_string_fields(environment: Mapping[str, str]) -> list[tuple[str, str]]
         if isinstance(node, str):
             fields.append((name, node))
             if node.lstrip().startswith("{"):
-                with contextlib.suppress(ValueError):
-                    collect(name, json.loads(node))
+                # Integers stay text: converting a very long one raises, which would skip the rest.
+                with contextlib.suppress(json.JSONDecodeError):
+                    collect(name, json.loads(node, parse_int=str))
         elif isinstance(node, dict):
             for key, child in node.items():
                 collect(str(key), child)

@@ -261,17 +261,37 @@ class TestSetupScriptFailure:
 
         assert sup.hooks.build_failure_output == "failed"
 
-    async def test_failed_build_masks_every_json_field_with_the_same_path(self, tmp_path):
+    @pytest.mark.parametrize(
+        ("env", "printed", "reported"),
+        [
+            pytest.param(
+                {"CONFIG": '{"a": {"token": "first-value"}, "a.token": "second-value"}'},
+                "first-value second-value",
+                "*** ***",
+                id="json-fields-with-the-same-path",
+            ),
+            pytest.param(
+                {"CONFIG": '{"data": ' + "1" * 5000 + ', "token": "after-long-number"}'},
+                "after-long-number",
+                "***",
+                id="json-number-too-long-to-convert",
+            ),
+            pytest.param(
+                {"API_TOKEN": "abcdefgh", "OTHER_TOKEN": "fghijkl"},
+                "abcdefghijkl",
+                "***",
+                id="overlapping-secrets",
+            ),
+        ],
+    )
+    async def test_failed_build_masks_every_secret(self, tmp_path, env, printed, reported):
         sup = _make_repository_boot(tmp_path)
-        _create_setup_script(
-            sup.repo_path, content="#!/bin/bash\necho first-value second-value\nexit 1\n"
-        )
-        config = '{"a": {"token": "first-value"}, "a.token": "second-value"}'
+        _create_setup_script(sup.repo_path, content=f"#!/bin/bash\necho {printed}\nexit 1\n")
 
-        with patch.dict("os.environ", {"CONFIG": config}, clear=False):
+        with patch.dict("os.environ", env, clear=False):
             assert await sup.hooks.run_setup(sup.repositories[0], BootMode.BUILD) is False
 
-        assert sup.hooks.build_failure_output == "*** ***"
+        assert sup.hooks.build_failure_output == reported
 
     async def test_failed_hook_stops_background_writer_before_returning(self, tmp_path):
         sup = _make_repository_boot(tmp_path)

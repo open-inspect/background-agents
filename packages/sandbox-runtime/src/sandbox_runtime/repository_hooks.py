@@ -17,6 +17,8 @@ from .process_output import (
 from .runtime_config import BootMode
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from .repo_config import RepoEntry
 
 FAILURE_OUTPUT_MAX_CHARS = 2000
@@ -73,9 +75,22 @@ class _OutputTail:
         text = text.replace("\0", " ")
         # Masked at their own length and cut before the masks shrink: shrinking first would pull
         # text from the buffer's start, where a secret may be cut and so unmasked, into the report.
-        for secret in self._secrets:
-            text = text.replace(secret, "\0" * len(secret))
-        return re.sub("\0+", REDACTED_VALUE, text[-FAILURE_OUTPUT_MAX_CHARS:]).strip()
+        masked = _mask(text, self._secrets)[-FAILURE_OUTPUT_MAX_CHARS:]
+        return re.sub("\0+", REDACTED_VALUE, masked).strip()
+
+
+def _mask(text: str, secrets: Sequence[str]) -> str:
+    """Overwrite every secret with NULs, matching all of them in the original text.
+
+    Replacing one at a time would break up a secret that overlaps another and leave its rest.
+    """
+    hidden = bytearray(len(text))
+    for secret in secrets:
+        start = text.find(secret)
+        while start >= 0:
+            hidden[start : start + len(secret)] = b"\1" * len(secret)
+            start = text.find(secret, start + 1)
+    return "".join("\0" if hide else char for char, hide in zip(text, hidden, strict=True))
 
 
 class RepositoryHooks:
