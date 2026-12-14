@@ -307,6 +307,14 @@ export function mockSlackFetch(
       });
     }
 
+    if (url.includes("chat.postEphemeral")) {
+      order.push("ephemeral");
+      return new Response(JSON.stringify({ ok: true, message_ts: "333.444" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
     if (url.includes("chat.update")) {
       order.push("update");
       return new Response(JSON.stringify({ ok: true }), {

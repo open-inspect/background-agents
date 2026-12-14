@@ -17,7 +17,13 @@ export const slackInteractionPayloadSchema = z.object({
     )
     .optional(),
   channel: z.object({ id: z.string() }).optional(),
-  message: z.object({ ts: z.string(), thread_ts: z.string().optional() }).optional(),
+  message: z
+    .object({
+      ts: z.string(),
+      thread_ts: z.string().optional(),
+      blocks: z.array(z.record(z.string(), z.unknown())).optional(),
+    })
+    .optional(),
   user: z.object({ id: z.string() }).optional(),
   view: z
     .object({

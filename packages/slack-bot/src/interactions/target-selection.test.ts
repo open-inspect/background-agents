@@ -55,6 +55,7 @@ vi.mock("../pending-requests/pending-request-store", () => ({
 
 vi.mock("../sessions/session-launcher", () => ({
   announceLaunchedSession: vi.fn(async () => {}),
+  markLaunchedSessionRunning: vi.fn(async () => {}),
   loadAuthoritativeSlackLaunchSettings: vi.fn(),
   startSessionAndSendPrompt: vi.fn(async () => ({
     sessionId: "session-1",

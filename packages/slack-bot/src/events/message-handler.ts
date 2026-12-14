@@ -3,10 +3,10 @@ import {
   addReaction,
   getChannelInfo,
   getMessageDetails,
+  postEphemeral,
   postMessage,
 } from "@open-inspect/shared/slack";
 import type { CallbackContext } from "@open-inspect/shared/types/session-api";
-import type { ActorEnrollmentOutcome } from "@open-inspect/shared/types/actors";
 import type { SlackMessageAttachment, SlackMessageFile } from "@open-inspect/shared/slack";
 import {
   IMAGE_ONLY_PROMPT_TEXT,
@@ -33,6 +33,7 @@ import { fetchInteractiveThreadContext } from "../interactive-thread-context";
 import {
   buildWorkingMessage,
   formatHarnessModelRefusal,
+  formatStopRequestedNotice,
   scheduleStartingStatus,
 } from "../messages/blocks";
 import {
@@ -43,9 +44,13 @@ import {
 } from "../messages/context";
 import { storePendingRequest } from "../pending-requests/pending-request-store";
 import { deliverPrompt } from "../sessions/prompt-delivery";
-import { checkPublicationAccess, enrollActor } from "../sessions/control-plane-client";
+import { markTurnRunning } from "../sessions/running-turn-store";
+import { stopRunningTurn } from "../sessions/stop-session";
+import { checkPublicationAccess } from "../sessions/control-plane-client";
+import { resolveEnrolledSlackActor } from "../sessions/enrolled-actor";
 import {
   announceLaunchedSession,
+  markLaunchedSessionRunning,
   loadAuthoritativeSlackLaunchSettings,
   startSessionAndSendPrompt,
   type SlackLaunchSettings,
@@ -65,7 +70,6 @@ import {
 } from "../target-clarification";
 import { targetId } from "../targets";
 import type { BackgroundTaskScheduler, Env, ThreadSession } from "../types";
-import { resolveSlackActorIdentity, type SlackActorIdentity } from "../user-identity";
 import {
   EMPTY_INLINE_PROMPT_OPTIONS,
   hasInlinePromptOptions,
@@ -99,6 +103,8 @@ interface IncomingMessageContent {
   inlineFlagError?: string;
   /** Images attached to the Slack message, normalized at event ingress. */
   images: SlackImageAttachment[];
+  /** The message as sent, which is what a `stop` reply is matched against. */
+  rawText: string;
   /** Quoted bodies, provenance, and files recovered from explicit Slack shares. */
   forwarded: ForwardedMessages;
 }
@@ -116,6 +122,7 @@ function parseMessageEventContent(
   const forwarded = collectForwardedMessages(event.attachments);
   return {
     text: parsedFlags.ok ? parsedFlags.text : "",
+    rawText: event.text,
     images: toImageAttachments([...(event.files ?? []), ...forwarded.files], traceId),
     forwarded,
     inlinePromptOptions: parsedFlags.ok ? parsedFlags.options : EMPTY_INLINE_PROMPT_OPTIONS,
@@ -205,32 +212,58 @@ async function resolveThreadSessionAdmission(
   return { kind: "followUp", session, threadTs };
 }
 
-const ENROLLMENT_REFUSAL_MESSAGES: Record<Exclude<ActorEnrollmentOutcome, "enrolled">, string> = {
-  // A hidden profile email (e.g. Slack Connect), a missing scope, or a failed
-  // users.info lookup all look the same here, so the reply names none of them.
-  email_required:
-    "I couldn't read the email on your Slack profile, so I can't link you to an Open-Inspect account. Please try again, or ask an admin to check that the bot can read Slack profile emails.",
-  admission_denied:
-    "Your account is not authorized to join this Open-Inspect workspace. Sign in on the web with the email on your Slack profile, or ask an administrator to check the admission allowlists.",
-  unavailable: "Sorry, I couldn't verify your account right now. Please try again in a moment.",
-};
+const MENTION_PATTERN = /<@[^>]+>/;
 
 /**
- * Resolve the sender's Slack identity and enroll it with its profile. The
- * control plane links a new actor to an existing user by email only when it
- * enrolls the actor, so this must succeed before any request carrying the
- * actor; otherwise the caller replies with `refusal` and stops.
+ * Whether a reply is only the word `stop`, once mentions of this bot are
+ * removed. A reply with no mentions needs no bot identity; any other mention,
+ * or a bot identity that cannot be resolved while there is one, is not a stop.
  */
-async function resolveEnrolledSlackActor(
+async function isStopKeyword(
   env: Env,
-  user: string,
+  content: IncomingMessageContent,
   traceId: string | undefined
-): Promise<{ ok: true; actor: SlackActorIdentity } | { ok: false; refusal: string }> {
-  const actor = await resolveSlackActorIdentity(env.SLACK_BOT_TOKEN, user);
-  const enrollment = await enrollActor(env, actor, traceId);
-  return enrollment === "enrolled"
-    ? { ok: true, actor }
-    : { ok: false, refusal: ENROLLMENT_REFUSAL_MESSAGES[enrollment] };
+): Promise<boolean> {
+  if (content.inlineFlagError || content.images.length > 0 || content.forwarded.hasBody) {
+    return false;
+  }
+  // Cheap exit before any identity lookup.
+  if (!/stop/i.test(content.rawText)) return false;
+  let text = content.rawText;
+  if (MENTION_PATTERN.test(text)) {
+    const botUserId = (await getBotIdentity(env, traceId))?.userId;
+    if (!botUserId) return false;
+    text = text.replace(new RegExp(`<@${botUserId}(?:\\|[^>]*)?>`, "g"), "");
+  }
+  return text.trim().toLowerCase() === "stop";
+}
+
+/**
+ * Ask for the thread's session to be stopped for a `stop` reply. Always handled
+ * here: the word is never sent to the agent as a prompt.
+ */
+async function stopFromKeyword(
+  params: IncomingMessageParams,
+  threadTs: string,
+  sessionId: string
+): Promise<void> {
+  const { env, channel, user, traceId } = params;
+  const outcome = await stopRunningTurn(env, {
+    channel,
+    threadTs,
+    userId: user,
+    sessionId,
+    traceId,
+  });
+  if (outcome.kind === "refused") {
+    await postEphemeral(env.SLACK_BOT_TOKEN, channel, user, outcome.message, {
+      thread_ts: threadTs,
+    });
+  } else if (outcome.kind === "requested") {
+    await postMessage(env.SLACK_BOT_TOKEN, channel, formatStopRequestedNotice(user), {
+      thread_ts: threadTs,
+    });
+  }
 }
 
 /**
@@ -254,6 +287,10 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     scheduleBackground,
   } = params;
   const { text: messageText, images, forwarded, inlinePromptOptions, inlineFlagError } = content;
+  if (admission.kind === "followUp" && (await isStopKeyword(env, content, traceId))) {
+    await stopFromKeyword(params, admission.threadTs, admission.session.sessionId);
+    return;
+  }
   const hasInlineOverrides = hasInlinePromptOptions(inlinePromptOptions);
   if (inlineFlagError) {
     await postMessage(env.SLACK_BOT_TOKEN, channel, inlineFlagError, {
@@ -370,6 +407,18 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       traceId,
     });
     if (promptResult.ok) {
+      await markTurnRunning(env, channel, threadTs, {
+        sessionId: existingSession.sessionId,
+        messageId: promptResult.data.messageId,
+      }).catch((error: unknown) =>
+        log.warn("running_turn.mark_failed", {
+          trace_id: traceId,
+          channel,
+          thread_ts: threadTs,
+          session_id: existingSession.sessionId,
+          error: error instanceof Error ? error : new Error(String(error)),
+        })
+      );
       // Only advance the checkpoint past messages we know were considered.
       // When the interim fetch failed, keeping the old watermark lets the
       // next follow-up retry the window; at worst it re-includes this
@@ -611,6 +660,12 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       scheduleBackground,
       traceId
     );
+  } else {
+    await markLaunchedSessionRunning(
+      env,
+      { channel, threadTs: threadKey, session: sessionResult },
+      traceId
+    );
   }
 }
 
@@ -699,6 +754,7 @@ export async function handleAppMention(
   const images = toImageAttachments([...details.files, ...forwarded.files], traceId);
   const content: IncomingMessageContent = {
     text: messageText,
+    rawText: event.text,
     images,
     forwarded,
     inlinePromptOptions: parsedFlags.ok ? parsedFlags.options : EMPTY_INLINE_PROMPT_OPTIONS,
