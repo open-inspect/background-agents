@@ -444,6 +444,73 @@ describe("POST /webhooks/github", () => {
     });
   });
 
+  it("forwards CI and review signals to their own route, not the automation path twice", async () => {
+    const repository = { id: 99, name: "repo", private: false, owner: { login: "test" } };
+    const send = async (event: string, payload: object, deliveryId: string) => {
+      const body = JSON.stringify(payload);
+      const env = makeEnv();
+      const ctx = makeCtx();
+      const res = await app.fetch(
+        new Request("http://localhost/webhooks/github", {
+          method: "POST",
+          body,
+          headers: {
+            "X-Hub-Signature-256": await sign(SECRET, body),
+            "X-GitHub-Event": event,
+            "X-GitHub-Delivery": deliveryId,
+          },
+        }),
+        env,
+        ctx
+      );
+      expect(res.status).toBe(200);
+      await flushWaitUntil(ctx);
+      return vi.mocked(env.CONTROL_PLANE.fetch).mock.calls;
+    };
+    const signalCall = (calls: [unknown, ...unknown[]][]) =>
+      calls.find(([url]) => url === "https://internal/internal/github-pr-signal") as
+        [string, { body: string }] | undefined;
+
+    const review = await send(
+      "pull_request_review",
+      {
+        action: "submitted",
+        repository,
+        pull_request: { number: 42, head: { sha: "abc123" } },
+        review: { id: 7, state: "approved", user: { login: "Alice" } },
+      },
+      "delivery-review-1"
+    );
+    expect(JSON.parse(signalCall(review)![1].body)).toMatchObject({
+      prNumbers: [42],
+      review: { reviewer: "alice", state: "approved" },
+    });
+    expect(review.some(([url]) => url === "https://internal/internal/github-event")).toBe(false);
+
+    const suite = await send(
+      "check_suite",
+      {
+        action: "completed",
+        repository,
+        check_suite: { id: 5, conclusion: "failure", head_sha: "abc123", pull_requests: [] },
+      },
+      "delivery-suite-1"
+    );
+    expect(JSON.parse(signalCall(suite)![1].body)).toMatchObject({
+      headSha: "abc123",
+      ci: { suiteKey: "suite:5", state: "failed" },
+    });
+    // The automation path still receives the completed check_suite.
+    expect(suite.some(([url]) => url === "https://internal/internal/github-event")).toBe(true);
+
+    const issue = await send(
+      "issues",
+      { action: "opened", repository, issue: { number: 1, title: "x" } },
+      "delivery-issue-1"
+    );
+    expect(signalCall(issue)).toBeUndefined();
+  });
+
   it("returns 401 for invalid signature", async () => {
     const body = '{"action":"created"}';
     const res = await app.fetch(
@@ -1371,7 +1438,9 @@ describe("POST /webhooks/github", () => {
 
     const controlPlaneFetch = (env.CONTROL_PLANE as unknown as { fetch: ReturnType<typeof vi.fn> })
       .fetch;
-    expect(controlPlaneFetch).toHaveBeenCalledOnce();
+    // The automation event, then the CI signal on its own route.
+    expect(controlPlaneFetch).toHaveBeenCalledTimes(2);
+    expect(controlPlaneFetch.mock.calls[1][0]).toBe("https://internal/internal/github-pr-signal");
     const [url, init] = controlPlaneFetch.mock.calls[0];
     expect(url).toBe("https://internal/internal/github-event");
     expect(JSON.parse(init.body as string)).toMatchObject({

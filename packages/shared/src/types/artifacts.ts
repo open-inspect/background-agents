@@ -73,6 +73,12 @@ export function toDisplayStatus(status: PullRequestStatus): PullRequestDisplaySt
   return status.isDraft ? "draft" : "open";
 }
 
+/** Aggregate CI state of a pull request's current head commit. */
+export type PullRequestCiState = "running" | "passed" | "failed";
+
+/** Aggregate review state: latest approval/change request per reviewer. */
+export type PullRequestReviewState = "approved" | "changes_requested";
+
 /**
  * Typed metadata stored on `pr` artifacts. Mirrors the D1
  * session_pull_requests record's provider-derived fields; the DO artifact is a
@@ -94,6 +100,10 @@ export interface PullRequestArtifactMetadata {
   repositoryExternalId?: string;
   /** Provider's updated_at (epoch ms) — the monotonic write guard source. */
   providerUpdatedAt?: number;
+  /** CI state for headSha; absent until a CI event arrives (cleared on a new head). */
+  ciState?: PullRequestCiState;
+  /** Absent when nobody has approved or requested changes. */
+  reviewState?: PullRequestReviewState;
   // No `provider` field: provider is deployment state (ADR-0001).
 }
 

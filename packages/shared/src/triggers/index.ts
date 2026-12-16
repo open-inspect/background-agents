@@ -57,6 +57,8 @@ export {
   githubSource,
   githubConditions,
   normalizeGitHubEvent,
+  normalizePullRequestSignal,
+  pullRequestSignalSchema,
   DEFAULT_GITHUB_CONCLUSION,
   CHECK_SUITE_CONCLUSIONS,
   WORKFLOW_RUN_CONCLUSIONS,
@@ -67,6 +69,8 @@ export {
   GITHUB_COMMIT_STATUS_EVENT_TYPES,
   githubEventSupportsCommitStatus,
 } from "./github";
+
+export type { PullRequestSignal } from "./github";
 
 // Sentry source module
 export {

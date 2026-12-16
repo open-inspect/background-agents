@@ -1,7 +1,49 @@
 import type { PullRequestSummary } from "@open-inspect/shared/types/sessions";
 import type { PullRequestLifecycleState } from "@open-inspect/shared/types/artifacts";
 import { z } from "zod";
+import type { PullRequestSignal } from "@open-inspect/shared/triggers";
+import type {
+  PullRequestCiState,
+  PullRequestReviewState,
+} from "@open-inspect/shared/types/artifacts";
+import {
+  aggregateCiState,
+  aggregateReviewState,
+  applyCiSignal,
+  applyReviewSignal,
+  type CiSuiteEntry,
+  type ReviewsByReviewer,
+} from "./pull-request-signal-state";
 import type { SqlDatabase } from "./sql-database";
+
+/** Optimistic-write attempts for concurrent signal webhooks on one PR. */
+const SIGNAL_WRITE_MAX_ATTEMPTS = 3;
+
+export interface AppliedPullRequestSignals {
+  ciState: PullRequestCiState | null;
+  reviewState: PullRequestReviewState | null;
+  /** True when the aggregate ci or review state differs from before. */
+  changed: boolean;
+}
+
+const signalRowSchema = z.object({
+  head_sha: z.string().nullable(),
+  ci_state: z.enum(["running", "passed", "failed"]).nullable(),
+  ci_head_sha: z.string().nullable(),
+  ci_suites_json: z.string().nullable(),
+  review_state: z.enum(["approved", "changes_requested"]).nullable(),
+  reviews_json: z.string().nullable(),
+});
+
+function parseJsonMap<T>(raw: string | null): Record<string, T> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, T>) : {};
+  } catch {
+    return {};
+  }
+}
 
 /**
  * One session's pull request as stored in D1 — the queryable authority record
@@ -139,6 +181,16 @@ export class SessionPullRequestStore {
            is_draft = excluded.is_draft,
            head_branch = excluded.head_branch,
            base_branch = excluded.base_branch,
+           -- A new head invalidates CI; reviews stay until GitHub dismisses them.
+           ci_state = CASE WHEN excluded.head_sha IS NOT NULL
+                            AND excluded.head_sha IS NOT session_pull_requests.head_sha
+                           THEN NULL ELSE session_pull_requests.ci_state END,
+           ci_head_sha = CASE WHEN excluded.head_sha IS NOT NULL
+                               AND excluded.head_sha IS NOT session_pull_requests.head_sha
+                              THEN NULL ELSE session_pull_requests.ci_head_sha END,
+           ci_suites_json = CASE WHEN excluded.head_sha IS NOT NULL
+                                  AND excluded.head_sha IS NOT session_pull_requests.head_sha
+                                 THEN NULL ELSE session_pull_requests.ci_suites_json END,
            head_sha = excluded.head_sha,
            provider_created_at = excluded.provider_created_at,
            provider_updated_at = excluded.provider_updated_at,
@@ -260,5 +312,116 @@ export class SessionPullRequestStore {
       });
     }
     return summaries;
+  }
+
+  /**
+   * Records a signal applies to: by PR number when GitHub supplied any, else
+   * by (repository, head sha). Empty for PRs that do not belong to a session,
+   * which is how callers skip all further work.
+   */
+  async findForSignal(signal: PullRequestSignal): Promise<SessionPullRequestRecord[]> {
+    if (signal.prNumbers.length > 0) {
+      const records: SessionPullRequestRecord[] = [];
+      for (const prNumber of signal.prNumbers) {
+        const record = await this.getByIdentity({
+          repositoryExternalId: String(signal.repositoryId),
+          repoOwner: signal.repoOwner,
+          repoName: signal.repoName,
+          prNumber,
+        });
+        if (record) records.push(record);
+      }
+      return records;
+    }
+
+    const result = await this.db
+      .prepare(
+        `SELECT * FROM session_pull_requests
+         WHERE head_sha = ?
+           AND (repository_external_id = ?
+                OR (repository_external_id IS NULL
+                    AND LOWER(repo_owner) = LOWER(?) AND LOWER(repo_name) = LOWER(?)))`
+      )
+      .bind(signal.headSha, String(signal.repositoryId), signal.repoOwner, signal.repoName)
+      .all();
+    return (result.results ?? []).map(decodeSessionPullRequest);
+  }
+
+  /**
+   * Fold one CI or review signal into the PR's stored state. Read-modify-write
+   * guarded by the previous JSON values, so two concurrent suite completions
+   * cannot overwrite each other; the loser re-reads and retries.
+   */
+  async applySignal(
+    artifactId: string,
+    signal: PullRequestSignal
+  ): Promise<AppliedPullRequestSignals | null> {
+    for (let attempt = 0; attempt < SIGNAL_WRITE_MAX_ATTEMPTS; attempt++) {
+      const raw = await this.db
+        .prepare(
+          `SELECT head_sha, ci_state, ci_head_sha, ci_suites_json, review_state, reviews_json
+           FROM session_pull_requests WHERE artifact_id = ?`
+        )
+        .bind(artifactId)
+        .first();
+      if (!raw) return null;
+      const row = signalRowSchema.parse(raw);
+
+      let ciHeadSha = row.ci_head_sha;
+      let ciSuitesJson = row.ci_suites_json;
+      let reviewsJson = row.reviews_json;
+
+      if (signal.ci) {
+        const { next } = applyCiSignal(
+          { headSha: row.ci_head_sha, suites: parseJsonMap<CiSuiteEntry>(row.ci_suites_json) },
+          row.head_sha,
+          { headSha: signal.headSha, ...signal.ci, eventAtMs: signal.eventAtMs }
+        );
+        ciHeadSha = next.headSha;
+        ciSuitesJson = JSON.stringify(next.suites);
+      }
+      if (signal.review) {
+        reviewsJson = JSON.stringify(
+          applyReviewSignal(parseJsonMap(row.reviews_json) as ReviewsByReviewer, {
+            ...signal.review,
+            eventAtMs: signal.eventAtMs,
+          })
+        );
+      }
+
+      const ciState = ciSuitesJson
+        ? aggregateCiState(parseJsonMap<CiSuiteEntry>(ciSuitesJson))
+        : null;
+      const reviewState = reviewsJson
+        ? aggregateReviewState(parseJsonMap(reviewsJson) as ReviewsByReviewer)
+        : null;
+      const changed = ciState !== row.ci_state || reviewState !== row.review_state;
+
+      if (ciSuitesJson === row.ci_suites_json && reviewsJson === row.reviews_json) {
+        return { ciState, reviewState, changed: false };
+      }
+
+      const result = await this.db
+        .prepare(
+          `UPDATE session_pull_requests
+           SET ci_state = ?, ci_head_sha = ?, ci_suites_json = ?, review_state = ?, reviews_json = ?
+           WHERE artifact_id = ?
+             AND ci_suites_json IS ? AND reviews_json IS ? AND ci_head_sha IS ?`
+        )
+        .bind(
+          ciState,
+          ciHeadSha,
+          ciSuitesJson,
+          reviewState,
+          reviewsJson,
+          artifactId,
+          row.ci_suites_json,
+          row.reviews_json,
+          row.ci_head_sha
+        )
+        .run();
+      if ((result.meta.changes ?? 0) > 0) return { ciState, reviewState, changed };
+    }
+    throw new Error("session pull request signal write kept conflicting");
   }
 }

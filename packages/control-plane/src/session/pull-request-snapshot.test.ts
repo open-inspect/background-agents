@@ -132,6 +132,37 @@ describe("mergeSnapshotMetadata", () => {
   });
 });
 
+describe("signal fields in mergeSnapshotMetadata", () => {
+  it("sets CI and review state, and null clears them", () => {
+    const withSignals = mergeSnapshotMetadata(
+      {},
+      snapshot({ ciState: "failed", reviewState: "approved" })
+    );
+    expect(withSignals).toMatchObject({ ciState: "failed", reviewState: "approved" });
+    const cleared = mergeSnapshotMetadata(
+      withSignals,
+      snapshot({ ciState: null, reviewState: null })
+    );
+    expect(cleared).not.toHaveProperty("ciState");
+    expect(cleared).not.toHaveProperty("reviewState");
+  });
+
+  it("keeps signals across a lifecycle snapshot on the same head", () => {
+    const existing = { headSha: "abc123", ciState: "passed", reviewState: "approved" };
+    expect(mergeSnapshotMetadata(existing, snapshot())).toMatchObject({
+      ciState: "passed",
+      reviewState: "approved",
+    });
+  });
+
+  it("a new head clears CI but keeps the review", () => {
+    const existing = { headSha: "old", ciState: "passed", reviewState: "approved" };
+    const next = mergeSnapshotMetadata(existing, snapshot({ headSha: "abc123" }));
+    expect(next).not.toHaveProperty("ciState");
+    expect(next).toMatchObject({ reviewState: "approved" });
+  });
+});
+
 describe("preparePullRequestArtifactUpdate", () => {
   it("rejects snapshots older than the stored provider timestamp", () => {
     expect(

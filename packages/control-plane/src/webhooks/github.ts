@@ -6,7 +6,7 @@
  * background and is additive: its failure never affects automation matching.
  */
 
-import type { GitHubAutomationEvent } from "@open-inspect/shared/triggers";
+import { pullRequestSignalSchema, type GitHubAutomationEvent } from "@open-inspect/shared/triggers";
 import { listArtifactsResponseSchema } from "@open-inspect/shared/types/artifacts";
 import { SessionIndexStore } from "../db/session-index";
 import { SessionPullRequestStore } from "../db/session-pull-request-store";
@@ -24,11 +24,38 @@ import {
   logAutomationEventRejection,
   validateAutomationEventEnvelope,
 } from "./automation-event";
+import { processPullRequestSignal } from "./pull-request-signals";
 import {
   processPullRequestLifecycleEvent,
   type PullRequestLifecycleDeps,
   type SessionArtifactSummary,
 } from "./pull-request-lifecycle";
+
+type SessionRuntimeClient = ReturnType<typeof createSessionRuntimeClient>;
+
+/** Push a PR snapshot into the owning session DO's artifact mirror. */
+function createSnapshotPusher(
+  sessionRuntime: SessionRuntimeClient
+): PullRequestLifecycleDeps["pushSnapshotToSession"] {
+  return async (sessionId, artifactId, snapshot) => {
+    const response = await sessionRuntime.fetch(
+      sessionId,
+      SessionInternalPaths.pullRequestArtifactSnapshot,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(snapshot),
+      },
+      `?artifactId=${encodeURIComponent(artifactId)}`
+    );
+    // fetch resolves on 4xx/5xx — a rejected push must fail loudly
+    // instead of reading as a mirrored update. The D1 authority has
+    // already advanced; read-through repairs the mirror.
+    if (!response.ok) {
+      throw new Error(`Snapshot push to session DO failed (status ${response.status})`);
+    }
+  };
+}
 
 /**
  * Best-effort PR lifecycle tracking for one normalized event. Runs in
@@ -68,24 +95,7 @@ async function trackPullRequestLifecycle(
         if (!parsed.success) throw new Error("List session artifacts returned invalid shape");
         return parsed.data.artifacts ?? [];
       },
-      pushSnapshotToSession: async (sessionId, artifactId, snapshot) => {
-        const response = await sessionRuntime.fetch(
-          sessionId,
-          SessionInternalPaths.pullRequestArtifactSnapshot,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(snapshot),
-          },
-          `?artifactId=${encodeURIComponent(artifactId)}`
-        );
-        // fetch resolves on 4xx/5xx — a rejected push must fail loudly
-        // instead of reading as a mirrored update. The D1 authority has
-        // already advanced; read-through repairs the mirror.
-        if (!response.ok) {
-          throw new Error(`Snapshot push to session DO failed (status ${response.status})`);
-        }
-      },
+      pushSnapshotToSession: createSnapshotPusher(sessionRuntime),
       now: () => Date.now(),
     };
 
@@ -137,4 +147,39 @@ githubAutomationEventRoutes.post(
   "/internal/github-event",
   admit({ ...GITHUB_SERVICE_ROUTE, authorization: serviceAuthorized("github-bot") }),
   (c) => dispatch(c, handleGitHubAutomationEvent)
+);
+
+/**
+ * Apply one CI/review signal. Awaited (not waitUntil) so a failure answers 5xx
+ * and github-bot's delivery retry repairs it.
+ */
+async function handleGitHubPullRequestSignal(
+  request: Request,
+  env: Env,
+  _params: object,
+  ctx: RequestContext
+): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return error("Invalid JSON", 400);
+  }
+  const parsed = pullRequestSignalSchema.safeParse(body);
+  if (!parsed.success) return error("Invalid pull request signal", 400);
+
+  const result = await processPullRequestSignal(
+    {
+      store: new SessionPullRequestStore(ctx.db),
+      pushSnapshotToSession: createSnapshotPusher(createSessionRuntimeClient(env, ctx)),
+    },
+    parsed.data
+  );
+  return Response.json(result);
+}
+
+githubAutomationEventRoutes.post(
+  "/internal/github-pr-signal",
+  admit({ ...GITHUB_SERVICE_ROUTE, authorization: serviceAuthorized("github-bot") }),
+  (c) => dispatch(c, handleGitHubPullRequestSignal)
 );
