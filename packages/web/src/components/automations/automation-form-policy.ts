@@ -373,7 +373,11 @@ export function transitionAutomationTriggerType(
         : eventTypeStillValid
           ? trigger.eventType
           : "",
-    conditions: [],
+    // A command starts out limited to pull requests; the condition can be removed.
+    conditions:
+      nextChoice === "github_command"
+        ? [{ type: "comment_target", operator: "eq", value: "pull_request" }]
+        : [],
     githubCommand: nextChoice === "github_command" ? "" : null,
     includeBotMessages: false,
     cancelInProgress: nextChoice === "github_command" ? false : trigger.cancelInProgress,

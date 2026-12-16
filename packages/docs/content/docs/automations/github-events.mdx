@@ -71,7 +71,7 @@ Under **Event Type**, choose one of:
 | PR Updated             | New commits were pushed to a pull request        | Head branch, Target branch, Label, Actor, Draft |
 | PR Ready for Review    | A draft pull request was marked ready for review | Head branch, Target branch, Label, Actor        |
 | PR Closed              | A pull request was closed or merged              | Head branch, Target branch, Label, Actor        |
-| Issue Comment          | A comment was added to an issue or PR            | Actor, Comment Text                             |
+| Issue Comment          | A comment was added to an issue or PR            | Actor, Comment Text, Comment on                 |
 | Review Comment         | A review comment was added to a pull request     | Head branch, Target branch, Actor, Comment Text |
 | Check Suite Completed  | A CI check suite finished running                | Head branch, Actor, Conclusion                  |
 | Workflow Run Completed | A GitHub Actions workflow run finished           | Head branch, Actor, Conclusion, Workflow Name   |
@@ -93,6 +93,7 @@ Conditions are optional. When you add any, every condition must pass before a ru
 | Conclusion    | Equals the chosen value.                                                                                                                           |
 | Workflow Name | Equals the workflow name exactly, for example `CI`.                                                                                                |
 | Draft         | **Not draft** skips draft pull requests, **Draft only** skips the rest.                                                                            |
+| Comment on    | **Pull requests only** or **Issues only** (Issue Comment only). GitHub sends one Issue Comment event for conversation comments on both.            |
 | Comment Text  | The comment text matches (Issue Comment and Review Comment only). Modes: **contains**, **exact**, or **regex**; see [Comment Text](#comment-text). |
 
 Every list-type condition needs at least one entry; an empty one blocks saving.
@@ -136,7 +137,7 @@ Choose **GitHub Command** as the **Trigger Type** to let people start a session 
 
 Enter the **Command**: a slash followed by letters, numbers, or `-` `_` `.` `:`, up to 64 characters, with no spaces. A comment starts a run when a line of it begins with the command followed by whitespace or the end of the line, so `/custom-review please focus on auth` matches, while `please run /custom-review` and `/custom-reviewer` do not. Commands are case sensitive.
 
-- The event is **Issue Comment**, which GitHub sends for conversation comments on both pull requests and issues. A comment on an issue starts a run too; tell the agent in the instructions what to do when there is no pull request.
+- The event is **Issue Comment**, which GitHub sends for conversation comments on both pull requests and issues. A new command starts with a **Comment on** condition set to **Pull requests only**, so a comment on an issue starts nothing. Remove it, or set it to **Issues only**, to change that; without it, tell the agent in the instructions what to do when there is no pull request.
 - Everything the commenter wrote, including text after the command, is in the event context shown above your instructions, along with the pull request or issue URL. Treat it as untrusted input; the agent is told not to follow instructions in it.
 - Your **Instructions** are the custom prompt. The **Review on command** [template](/automations/templates) starts from a review prompt that checks out the pull request with the GitHub CLI.
 - Add an **Actor** condition to limit who may run the command. Without one, anyone who can comment on a selected repository can start a run, which spends the automation's budget.

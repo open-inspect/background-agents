@@ -1807,8 +1807,36 @@ describe("github_command automation", () => {
       triggerType: "github_event",
       eventType: "issue_comment.created",
       cancelInProgress: false,
-      triggerConfig: { conditions: [buildGitHubCommandCondition("/custom-review")] },
+      triggerConfig: {
+        conditions: [
+          buildGitHubCommandCondition("/custom-review"),
+          { type: "comment_target", operator: "eq", value: "pull_request" },
+        ],
+      },
     });
+  });
+
+  it("limits a new command to pull requests until that condition is removed", () => {
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <AutomationForm
+        mode="create"
+        submitting={false}
+        onSubmit={onSubmit}
+        initialValues={commandBase}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("radio", { name: /GitHub Command/ }));
+    expect(screen.getByText("Comment on")).toBeInTheDocument();
+    expect(screen.getAllByText("Pull requests only").length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByLabelText("Command"), { target: { value: "/custom-review" } });
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.submit(container.querySelector("form")!);
+
+    expect(onSubmit.mock.calls[0][0].triggerConfig.conditions).toEqual([
+      buildGitHubCommandCondition("/custom-review"),
+    ]);
   });
 
   it("keeps other conditions beside the command and does not offer a second text match", () => {
@@ -1836,6 +1864,7 @@ describe("github_command automation", () => {
 
     expect(onSubmit.mock.calls[0][0].triggerConfig.conditions).toEqual([
       buildGitHubCommandCondition("/custom-review"),
+      { type: "comment_target", operator: "eq", value: "pull_request" },
       { type: "actor", operator: "include", value: ["octocat"] },
     ]);
   });

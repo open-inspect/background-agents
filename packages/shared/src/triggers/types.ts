@@ -23,6 +23,11 @@ const jsonPathFilterSchema = z.object({
   value: z.union([z.string(), z.number(), z.boolean()]).optional(),
 });
 
+/** What a GitHub comment was left on: a pull request (including its review comments) or an issue. */
+export const githubCommentTargetSchema = z.enum(["pull_request", "issue"]);
+
+export type GitHubCommentTarget = z.infer<typeof githubCommentTargetSchema>;
+
 export type JsonPathFilter = z.infer<typeof jsonPathFilterSchema>;
 
 /** Value shape for the `text_match` condition (keyword / substring / regex). */
@@ -82,6 +87,11 @@ const triggerConditionSchema = z.discriminatedUnion("type", [
     type: z.literal("draft"),
     operator: z.literal("eq"),
     value: z.boolean(),
+  }),
+  z.object({
+    type: z.literal("comment_target"),
+    operator: z.literal("eq"),
+    value: githubCommentTargetSchema,
   }),
   z.object({
     type: z.literal("linear_status"),
@@ -194,6 +204,8 @@ export const githubAutomationEventSchema = z.object({
    * Absent on other events and from producers that predate it.
    */
   commentBody: z.string().optional(),
+  /** Whether a comment event's comment is on a pull request or an issue. Absent on other events. */
+  commentTarget: githubCommentTargetSchema.optional(),
   /** Present only on pull_request events. */
   pullRequest: z
     .object({

@@ -58,6 +58,12 @@ describe("ConditionSummary", () => {
     expect(screen.getByText("command: /custom-review")).toBeInTheDocument();
   });
 
+  it("renders a comment target readably", () => {
+    renderSummary([{ type: "comment_target", operator: "eq", value: "pull_request" }]);
+
+    expect(screen.getByText("comment_target: eq pull requests")).toBeInTheDocument();
+  });
+
   it("renders jsonpath filters readably instead of [object Object]", () => {
     renderSummary([
       {

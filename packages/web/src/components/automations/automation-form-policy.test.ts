@@ -126,6 +126,7 @@ describe("GitHub command form policy", () => {
       eventType: "issue_comment.created",
       githubCommand: "",
       cancelInProgress: false,
+      conditions: [{ type: "comment_target", operator: "eq", value: "pull_request" }],
     });
   });
 

@@ -14,6 +14,7 @@ describe("automation templates", () => {
     expect(template).toBeDefined();
     expect(template!.prefill.triggerConfig?.conditions).toEqual([
       buildGitHubCommandCondition("/custom-review"),
+      { type: "comment_target", operator: "eq", value: "pull_request" },
     ]);
 
     const { trigger } = createAutomationFormDraft(template!.prefill);
@@ -22,7 +23,7 @@ describe("automation templates", () => {
       type: "github_event",
       eventType: "issue_comment.created",
       githubCommand: "/custom-review",
-      conditions: [],
+      conditions: [{ type: "comment_target", operator: "eq", value: "pull_request" }],
     });
   });
 });

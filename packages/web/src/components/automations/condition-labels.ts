@@ -11,6 +11,7 @@ export const CONDITION_LABELS: Record<string, string> = {
   check_conclusion: "Check Conclusion",
   workflow_name: "Workflow Name",
   draft: "Draft",
+  comment_target: "Comment on",
   linear_status: "Linear Status",
   text_match: "Message Text",
   slack_channel: "Slack Channel",

@@ -172,6 +172,40 @@ describe("GitHub event admission", () => {
       expect(fire).not.toHaveBeenCalled();
     });
 
+    it("honors a pull-request-only limit on the command", async () => {
+      const limited: AutomationRow = {
+        ...commandAutomation,
+        trigger_config: JSON.stringify({
+          conditions: [
+            buildGitHubCommandCondition("/custom-review"),
+            { type: "comment_target", operator: "eq", value: "pull_request" },
+          ],
+        }),
+      };
+      mocks.candidates.mockResolvedValue([{ automation: limited, repositoryGranted: true }]);
+      mocks.current.mockResolvedValue(limited);
+      const fire = vi.fn<() => Promise<StartInvocationResult>>().mockResolvedValue(started);
+
+      expect(
+        await admitGitHubEvent(
+          db,
+          { ...commentEvent("/custom-review"), commentTarget: "issue" },
+          fire,
+          log
+        )
+      ).toMatchObject({ triggered: 0 });
+      expect(fire).not.toHaveBeenCalled();
+
+      expect(
+        await admitGitHubEvent(
+          db,
+          { ...commentEvent("/custom-review"), commentTarget: "pull_request" },
+          fire,
+          log
+        )
+      ).toMatchObject({ triggered: 1 });
+    });
+
     it("skips a repository outside the watch list", async () => {
       const fire = vi.fn<() => Promise<StartInvocationResult>>().mockResolvedValue(started);
 

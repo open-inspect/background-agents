@@ -345,6 +345,63 @@ describe("matchesConditions", () => {
     });
   });
 
+  describe("GitHub comment_target", () => {
+    const commentOn = (commentTarget?: "pull_request" | "issue") =>
+      buildMockEvent("github", { eventType: "issue_comment.created", commentTarget });
+    const target = (value: "pull_request" | "issue") => [
+      { type: "comment_target" as const, operator: "eq" as const, value },
+    ];
+
+    it("matches only comments on the chosen kind of item", () => {
+      expect(
+        matchesConditions(target("pull_request"), commentOn("pull_request"), conditionRegistry)
+      ).toBe(true);
+      expect(matchesConditions(target("pull_request"), commentOn("issue"), conditionRegistry)).toBe(
+        false
+      );
+      expect(matchesConditions(target("issue"), commentOn("issue"), conditionRegistry)).toBe(true);
+      expect(matchesConditions(target("issue"), commentOn("pull_request"), conditionRegistry)).toBe(
+        false
+      );
+    });
+
+    it("matches neither choice when the event does not say", () => {
+      expect(
+        matchesConditions(target("pull_request"), commentOn(undefined), conditionRegistry)
+      ).toBe(false);
+      expect(matchesConditions(target("issue"), commentOn(undefined), conditionRegistry)).toBe(
+        false
+      );
+    });
+
+    it("is offered for issue comments only", () => {
+      expect(
+        validateConditions(
+          target("pull_request"),
+          "github",
+          conditionRegistry,
+          "issue_comment.created"
+        )
+      ).toEqual([]);
+      for (const eventType of ["pull_request_review_comment.created", "pull_request.opened"]) {
+        expect(
+          validateConditions(target("pull_request"), "github", conditionRegistry, eventType)
+        ).toEqual([`Condition "comment_target" does not apply to GitHub event ${eventType}`]);
+      }
+    });
+
+    it("rejects an unknown target", () => {
+      expect(
+        validateConditions(
+          [{ type: "comment_target", operator: "eq", value: "commit" } as never],
+          "github",
+          conditionRegistry,
+          "issue_comment.created"
+        )
+      ).toEqual(["Comment target must be pull_request or issue"]);
+    });
+  });
+
   describe("GitHub workflow_name", () => {
     it("matches only the configured workflow", () => {
       const event = buildMockEvent("github", { workflowName: "CI" });

@@ -34,6 +34,8 @@ function formatConditionValue(
       const { pattern, flags } = condition.value;
       return flags ? `${pattern} (${flags})` : pattern;
     }
+    case "comment_target":
+      return condition.value === "pull_request" ? "pull requests" : "issues";
     case "jsonpath":
       return condition.value
         .map((f) => `${f.path} ${f.comparison}${f.value === undefined ? "" : ` ${f.value}`}`)

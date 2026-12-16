@@ -87,7 +87,7 @@ export const GITHUB_WEBHOOK_EVENT_CATALOG = [
     displayName: "Issue Comment",
     description: "A comment was added to an issue or PR",
     shortLabel: "comment created",
-    supportedConditions: ["actor", "text_match"],
+    supportedConditions: ["actor", "text_match", "comment_target"],
   },
   {
     event: "pull_request_review_comment",

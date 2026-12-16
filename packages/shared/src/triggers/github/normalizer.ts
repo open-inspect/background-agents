@@ -242,6 +242,7 @@ function normalizeIssueComment(
     actor: getActor(payload),
     actorKind: getActorKind(payload),
     commentBody: getCommentBody(payload.comment),
+    commentTarget: payload.issue.pull_request ? "pull_request" : "issue",
     contextBlock: buildIssueCommentContextBlock(payload),
     meta: {
       commentId,
@@ -272,6 +273,7 @@ function normalizeReviewComment(
     actor: getActor(payload),
     actorKind: getActorKind(payload),
     commentBody: getCommentBody(payload.comment),
+    commentTarget: "pull_request",
     contextBlock: buildReviewCommentContextBlock(payload),
     meta: {
       commentId,

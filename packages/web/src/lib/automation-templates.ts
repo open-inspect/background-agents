@@ -174,7 +174,12 @@ export const automationTemplates: AutomationTemplate[] = [
       name: "Review on command",
       triggerType: "github_event",
       eventType: GITHUB_COMMAND_EVENT_TYPE,
-      triggerConfig: { conditions: [buildGitHubCommandCondition("/custom-review")] },
+      triggerConfig: {
+        conditions: [
+          buildGitHubCommandCondition("/custom-review"),
+          { type: "comment_target", operator: "eq", value: "pull_request" },
+        ],
+      },
       instructions:
         "Someone commented a review command on a pull request; the pull request's number and URL, " +
         "and the comment, are shown above. Anything written after the command in the comment is a " +
@@ -187,8 +192,7 @@ export const automationTemplates: AutomationTemplate[] = [
         "3. Post your findings as a review on the existing pull request with " +
         '`gh pr review <number> --comment --body "..."`. Lead with a short summary, then the most ' +
         "important issues with file and line references.\n\n" +
-        "If the comment is on an issue rather than a pull request, say so in a reply and stop. Do " +
-        "not open a new pull request — comment on the existing one.",
+        "Do not open a new pull request — comment on the existing one.",
     },
   },
   {

@@ -128,6 +128,9 @@ export function ConditionBuilder({
       case "draft":
         newCondition = { type: "draft", operator: "eq", value: false };
         break;
+      case "comment_target":
+        newCondition = { type: "comment_target", operator: "eq", value: "pull_request" };
+        break;
       case "text_match":
         newCondition = { type: "text_match", operator: "contains", value: { pattern: "" } };
         break;
@@ -322,6 +325,21 @@ function ConditionEditor({
           <SelectContent>
             <SelectItem value="false">Not draft</SelectItem>
             <SelectItem value="true">Draft only</SelectItem>
+          </SelectContent>
+        </Select>
+      );
+    case "comment_target":
+      return (
+        <Select
+          value={condition.value}
+          onValueChange={(v) => onChange({ ...condition, value: v as typeof condition.value })}
+        >
+          <SelectTrigger className="w-48 text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="pull_request">Pull requests only</SelectItem>
+            <SelectItem value="issue">Issues only</SelectItem>
           </SelectContent>
         </Select>
       );

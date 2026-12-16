@@ -148,6 +148,21 @@ describe("normalizeGitHubEvent", () => {
       expect(event!.meta).toMatchObject({ commentId: 9001, issueNumber: 10 });
     });
 
+    it("tells a comment on an issue from a comment on a pull request", () => {
+      expect(normalizeGitHubEvent("issue_comment", issueCommentPayload)!.commentTarget).toBe(
+        "issue"
+      );
+      expect(
+        normalizeGitHubEvent("issue_comment", {
+          ...issueCommentPayload,
+          issue: {
+            ...issueCommentPayload.issue,
+            pull_request: { url: "https://api.github.com/x" },
+          },
+        })!.commentTarget
+      ).toBe("pull_request");
+    });
+
     it("carries the comment text for text matching", () => {
       const event = normalizeGitHubEvent("issue_comment", issueCommentPayload);
 
@@ -202,6 +217,7 @@ describe("normalizeGitHubEvent", () => {
       expect(event!.actor).toBe("dev-user");
       expect(event!.contextBlock).toContain("pull_request_review_comment.created");
       expect(event!.commentBody).toBe("Please fix this line.");
+      expect(event!.commentTarget).toBe("pull_request");
       expect(event!.meta).toMatchObject({
         commentId: 5555,
         prNumber: 42,
@@ -764,6 +780,7 @@ const CONDITION_SOURCE_FIELD = {
   workflow_name: "workflowName",
   draft: "pullRequest",
   text_match: "commentBody",
+  comment_target: "commentTarget",
 } as const satisfies Record<string, keyof GitHubAutomationEvent>;
 
 const RAW_EVENT_SCHEMAS = {
