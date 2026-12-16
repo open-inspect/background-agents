@@ -1,7 +1,10 @@
 "use client";
 
 import type { AutomationTriggerType } from "@open-inspect/shared/triggers";
-import { MAX_AUTOMATION_INSTRUCTIONS_LENGTH } from "@open-inspect/shared/types/automations";
+import {
+  AUTOMATION_CONTEXT_VARIABLE,
+  MAX_AUTOMATION_INSTRUCTIONS_LENGTH,
+} from "@open-inspect/shared/types/automations";
 import { Textarea } from "@/components/ui/textarea";
 import { FieldDescription } from "./automation-form-field";
 
@@ -25,11 +28,8 @@ export function AutomationInstructionsField({
   triggerType,
   onChange,
 }: AutomationInstructionsFieldProps) {
-  const placeholder =
-    triggerType === "schedule"
-      ? "Run the test suite and fix any failing tests. If all tests pass, look for TODO comments and address the most impactful one."
-      : (INSTRUCTION_PLACEHOLDERS[triggerType] ??
-        "Process this webhook payload and take the appropriate action.");
+  const placeholder = INSTRUCTION_PLACEHOLDERS[triggerType] ?? "What should this automation do?";
+  const eventDriven = triggerType !== "schedule" && triggerType !== "manual";
 
   const counterTone =
     value.length >= MAX_AUTOMATION_INSTRUCTIONS_LENGTH
@@ -39,38 +39,56 @@ export function AutomationInstructionsField({
         : "text-muted-foreground";
 
   return (
-    <div>
-      <label
-        htmlFor="automation-instructions"
-        className="block text-sm font-medium text-foreground mb-1.5"
-      >
-        Instructions
-      </label>
-      <FieldDescription className="mb-1.5">
-        Main prompt for the agent when a run starts. For event-based triggers, a short summary of
-        the event is inserted above this text.
-      </FieldDescription>
-      <Textarea
-        id="automation-instructions"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={placeholder}
-        maxLength={MAX_AUTOMATION_INSTRUCTIONS_LENGTH}
-        required
-        rows={6}
-        aria-describedby="instructions-counter"
-        className="resize-y"
-      />
-      <div
-        id="instructions-counter"
-        aria-live="polite"
-        className={`mt-1 text-xs text-right ${counterTone}`}
-      >
-        {value.length >= MAX_AUTOMATION_INSTRUCTIONS_LENGTH ? (
-          <span>Maximum length reached. </span>
-        ) : null}
-        {value.length.toLocaleString()} / {MAX_AUTOMATION_INSTRUCTIONS_LENGTH.toLocaleString()}
+    <section aria-labelledby="automation-instructions-label" className="space-y-3">
+      <h2 id="automation-instructions-label" className="text-lg font-medium text-foreground">
+        <label htmlFor="automation-instructions">Prompt</label>
+      </h2>
+      <div className="space-y-1">
+        <Textarea
+          id="automation-instructions"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={placeholder}
+          maxLength={MAX_AUTOMATION_INSTRUCTIONS_LENGTH}
+          required
+          rows={10}
+          aria-describedby="instructions-hint instructions-counter"
+          className="resize-y"
+        />
+        <div className="flex items-start justify-between gap-4">
+          <FieldDescription className="mt-0">
+            <span id="instructions-hint">
+              {eventDriven ? (
+                <>
+                  A summary of the triggering event is added after the prompt. Put{" "}
+                  <code className="rounded-sm bg-muted px-1 font-mono">
+                    {AUTOMATION_CONTEXT_VARIABLE}
+                  </code>{" "}
+                  where you want it instead.
+                </>
+              ) : (
+                <>
+                  Use{" "}
+                  <code className="rounded-sm bg-muted px-1 font-mono">
+                    {AUTOMATION_CONTEXT_VARIABLE}
+                  </code>{" "}
+                  to place event details in the prompt; runs started without an event leave it out.
+                </>
+              )}
+            </span>
+          </FieldDescription>
+          <div
+            id="instructions-counter"
+            aria-live="polite"
+            className={`shrink-0 text-xs ${counterTone}`}
+          >
+            {value.length >= MAX_AUTOMATION_INSTRUCTIONS_LENGTH ? (
+              <span>Maximum length reached. </span>
+            ) : null}
+            {value.length.toLocaleString()} / {MAX_AUTOMATION_INSTRUCTIONS_LENGTH.toLocaleString()}
+          </div>
+        </div>
       </div>
-    </div>
+    </section>
   );
 }

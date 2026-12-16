@@ -140,7 +140,8 @@ export function createAutomationFormDraft(
       initialValues.providerSelections ?? {}
     ),
     trigger: {
-      type: initialValues.triggerType ?? "schedule",
+      // A blank automation starts on demand, with no automatic trigger until one is added.
+      type: initialValues.triggerType ?? "manual",
       scheduleCron: initialValues.scheduleCron ?? DEFAULT_AUTOMATION_SCHEDULE_CRON,
       scheduleMode: initialValues.scheduleOnceAt != null ? "once" : "recurring",
       scheduleOnceAt:
@@ -308,7 +309,7 @@ export function requiresRepositoryContext(triggerType: AutomationTriggerType): b
 }
 
 export function supportsMultipleTargets(triggerType: AutomationTriggerType): boolean {
-  return triggerType === "schedule" || triggerType === "github_event";
+  return triggerType === "schedule" || triggerType === "manual" || triggerType === "github_event";
 }
 
 export function requiresEventType(triggerType: AutomationTriggerType): boolean {
@@ -492,6 +493,9 @@ function buildSubmissionValues({
           : draft.trigger.scheduleTz,
     };
   }
+
+  // On demand automations have no automatic trigger to configure.
+  if (draft.trigger.type === "manual") return values;
 
   values.triggerConfig = { conditions: draft.trigger.conditions };
   if (draft.trigger.type === "slack_event" && draft.trigger.includeBotMessages) {

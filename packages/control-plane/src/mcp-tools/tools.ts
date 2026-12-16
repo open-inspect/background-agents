@@ -713,7 +713,10 @@ export const TOOLS: ToolDefinition[] = [
         .describe("The prompt every run of this automation executes"),
       trigger_type: automationTriggerTypeSchema
         .optional()
-        .describe("What starts a run. Defaults to schedule."),
+        .describe(
+          "What starts a run. Defaults to schedule. manual means on demand: no automatic " +
+            "trigger, runs start only through trigger_automation or the dashboard."
+        ),
       schedule_cron: z
         .string()
         .min(1)
@@ -764,7 +767,7 @@ export const TOOLS: ToolDefinition[] = [
         .describe(
           "Repositories to run against. A github_event trigger takes one or more (matching " +
             "events on any selected repository); a linear_event trigger takes one; fanning out " +
-            "over several targets on a timer requires a schedule trigger."
+            "over several targets requires a schedule or manual trigger."
         ),
       environment_ids: z
         .array(z.string().min(1))

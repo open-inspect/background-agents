@@ -54,6 +54,7 @@ function describeTrigger(automation: Automation): string {
   }
 
   const TRIGGER_LABELS: Record<string, string> = {
+    manual: "On demand",
     sentry: "Sentry alert",
     webhook: "Inbound webhook",
     github_event: "GitHub event",

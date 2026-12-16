@@ -12,6 +12,7 @@ describe("one-shot form policy", () => {
     vi.stubEnv("TZ", "America/Los_Angeles");
     const originalScheduleOnceAt = Date.parse("2099-01-01T09:00:00Z");
     const draft = createAutomationFormDraft({
+      triggerType: "schedule",
       name: "Review",
       instructions: "Review code",
       scheduleOnceAt: originalScheduleOnceAt,
@@ -37,6 +38,7 @@ describe("one-shot form policy", () => {
     vi.stubEnv("TZ", "America/New_York");
     const originalScheduleOnceAt = Date.parse("2020-11-01T06:30:42.123Z");
     const draft = createAutomationFormDraft({
+      triggerType: "schedule",
       name: "Review",
       instructions: "Review code",
       scheduleOnceAt: originalScheduleOnceAt,

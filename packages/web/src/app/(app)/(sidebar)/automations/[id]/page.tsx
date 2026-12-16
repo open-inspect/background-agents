@@ -2,6 +2,7 @@
 
 import { useState, use } from "react";
 import Link from "next/link";
+import { triggerLabel } from "@/components/automations/trigger-catalog";
 import { useRouter } from "next/navigation";
 import { MAX_AUTOMATION_INVOCATION_LIST_LIMIT } from "@open-inspect/shared/types/automations";
 import { describeAutomationSchedule } from "@/lib/automation-schedule";
@@ -236,13 +237,7 @@ export default function AutomationDetailPage({ params }: { params: Promise<{ id:
                 <dd className="text-foreground">
                   {automation.triggerType === "schedule"
                     ? describeAutomationSchedule(automation)
-                    : {
-                        sentry: "Sentry Alert",
-                        webhook: "Inbound Webhook",
-                        github_event: "GitHub Event",
-                        linear_event: "Linear Event",
-                        slack_event: "Slack Message",
-                      }[automation.triggerType] || automation.triggerType}
+                    : triggerLabel(automation.triggerType)}
                   {automation.eventType && (
                     <span className="text-muted-foreground ml-1">({automation.eventType})</span>
                   )}

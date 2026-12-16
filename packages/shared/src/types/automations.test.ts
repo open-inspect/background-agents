@@ -469,19 +469,21 @@ describe("validateAutomationTargetCounts", () => {
       "Repository-scoped triggers cannot target environments"
     );
     expect(validateAutomationTargetCounts("linear_event", 2, 0)).toBe(
-      "Multi-repository selections require a schedule or GitHub event trigger"
+      "Multi-repository selections require a schedule, on demand or GitHub event trigger"
     );
     expect(validateAutomationTargetCounts("linear_event", 1, 0)).toBeNull();
   });
 
-  it("allows fan-out across repositories and environments only for schedules", () => {
+  it("allows fan-out across repositories and environments only for schedule and on demand", () => {
     expect(validateAutomationTargetCounts("webhook", 2, 0)).toBe(
-      "Multi-repository selections require a schedule or GitHub event trigger"
+      "Multi-repository selections require a schedule, on demand or GitHub event trigger"
     );
     expect(validateAutomationTargetCounts("webhook", 1, 1)).toBe(
-      "Multi-target selections require a schedule trigger"
+      "Multi-target selections require a schedule or on demand trigger"
     );
     expect(validateAutomationTargetCounts("schedule", 2, 1)).toBeNull();
+    expect(validateAutomationTargetCounts("manual", 2, 1)).toBeNull();
+    expect(validateAutomationTargetCounts("manual", 0, 0)).toBeNull();
   });
 
   it("enforces the combined target cap", () => {
