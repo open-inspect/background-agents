@@ -1,7 +1,12 @@
 "use client";
 
 import { useMemo } from "react";
-import { getConditionSemanticKey, type TriggerCondition } from "@open-inspect/shared/triggers";
+import {
+  GITHUB_COMMAND_EVENT_TYPE,
+  getConditionSemanticKey,
+  getGitHubCommand,
+  type TriggerCondition,
+} from "@open-inspect/shared/triggers";
 import { useSlackChannels } from "@/hooks/use-slack-channels";
 
 /**
@@ -24,6 +29,8 @@ function formatConditionValue(
         })
         .join(", ");
     case "text_match": {
+      const command = getGitHubCommand(GITHUB_COMMAND_EVENT_TYPE, [condition]);
+      if (command !== null) return command;
       const { pattern, flags } = condition.value;
       return flags ? `${pattern} (${flags})` : pattern;
     }
@@ -34,6 +41,15 @@ function formatConditionValue(
     default:
       return Array.isArray(condition.value) ? condition.value.join(", ") : String(condition.value);
   }
+}
+
+function formatConditionLabel(
+  condition: TriggerCondition,
+  channelNameById: Map<string, string>
+): string {
+  const value = formatConditionValue(condition, channelNameById);
+  if (getGitHubCommand(GITHUB_COMMAND_EVENT_TYPE, [condition]) !== null) return `command: ${value}`;
+  return `${condition.type}: ${condition.operator} ${value}`;
 }
 
 /**
@@ -55,7 +71,7 @@ export function ConditionSummary({ conditions }: { conditions: TriggerCondition[
             key={getConditionSemanticKey(c.type)}
             className="inline-block mr-2 mb-1 px-2 py-0.5 bg-muted rounded text-xs"
           >
-            {c.type}: {c.operator} {formatConditionValue(c, channelNameById)}
+            {formatConditionLabel(c, channelNameById)}
           </span>
         ))}
       </dd>

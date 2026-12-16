@@ -49,6 +49,9 @@ export {
 // Registry
 export { conditionRegistry, triggerSources } from "./registry";
 
+// Shared text matching
+export { REGEX_PATTERN_MAX_LENGTH, ALLOWED_REGEX_FLAGS, textMatches } from "./text-match";
+
 // Glob utility
 export { matchGlob } from "./glob";
 
@@ -57,6 +60,13 @@ export {
   githubSource,
   githubConditions,
   normalizeGitHubEvent,
+  GITHUB_COMMAND_EVENT_TYPE,
+  GITHUB_COMMAND_MAX_LENGTH,
+  GITHUB_COMMENT_TEXT_MAX_LENGTH,
+  buildGitHubCommandCondition,
+  getGitHubCommand,
+  isGitHubCommandCondition,
+  parseGitHubCommand,
   DEFAULT_GITHUB_CONCLUSION,
   CHECK_SUITE_CONCLUSIONS,
   WORKFLOW_RUN_CONCLUSIONS,
@@ -67,6 +77,8 @@ export {
   GITHUB_COMMIT_STATUS_EVENT_TYPES,
   githubEventSupportsCommitStatus,
 } from "./github";
+
+export type { GitHubCommandParseResult } from "./github";
 
 // Sentry source module
 export {
@@ -106,8 +118,6 @@ export {
   buildSlackContextBlock,
   slackChannelLabel,
   SLACK_TEXT_MAX_LENGTH,
-  REGEX_PATTERN_MAX_LENGTH,
-  ALLOWED_REGEX_FLAGS,
 } from "./slack";
 export type {
   SlackMessageAuthor,

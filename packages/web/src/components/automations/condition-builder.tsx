@@ -25,13 +25,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useSlackChannels } from "@/hooks/use-slack-channels";
-import { CONDITION_LABELS } from "./condition-labels";
+import { conditionLabel } from "./condition-labels";
 
 interface ConditionBuilderProps {
   conditions: TriggerCondition[];
   onChange: (conditions: TriggerCondition[]) => void;
   triggerSource: AutomationEventSource;
   eventType?: string;
+  /** Condition types the form edits elsewhere, so the builder does not offer them. */
+  excludedTypes?: readonly string[];
 }
 
 type ConditionOperator<T extends TriggerCondition["type"]> = Extract<
@@ -66,6 +68,7 @@ export function ConditionBuilder({
   onChange,
   triggerSource,
   eventType,
+  excludedTypes = [],
 }: ConditionBuilderProps) {
   const configuredKeys = new Set(
     conditions.map((condition) => getConditionSemanticKey(condition.type))
@@ -79,7 +82,9 @@ export function ConditionBuilder({
           .filter(([_, handler]) => handler.appliesTo.includes(triggerSource))
           .map(([type]) => type);
   const unconfiguredTypes = availableTypes.filter(
-    (type) => !configuredKeys.has(getConditionSemanticKey(type as TriggerCondition["type"]))
+    (type) =>
+      !excludedTypes.includes(type) &&
+      !configuredKeys.has(getConditionSemanticKey(type as TriggerCondition["type"]))
   );
 
   const addCondition = (type: string) => {
@@ -161,10 +166,11 @@ export function ConditionBuilder({
         >
           <div className="flex-1 space-y-2">
             <div className="text-xs font-medium text-muted-foreground">
-              {CONDITION_LABELS[condition.type] || condition.type}
+              {conditionLabel(condition.type, triggerSource)}
             </div>
             <ConditionEditor
               condition={condition}
+              triggerSource={triggerSource}
               eventType={eventType}
               onChange={(c) => updateCondition(index, c)}
             />
@@ -189,7 +195,7 @@ export function ConditionBuilder({
           <SelectContent>
             {unconfiguredTypes.map((type) => (
               <SelectItem key={type} value={type}>
-                {CONDITION_LABELS[type] || type}
+                {conditionLabel(type, triggerSource)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -201,10 +207,12 @@ export function ConditionBuilder({
 
 function ConditionEditor({
   condition,
+  triggerSource,
   eventType,
   onChange,
 }: {
   condition: TriggerCondition;
+  triggerSource: AutomationEventSource;
   eventType?: string;
   onChange: (c: TriggerCondition) => void;
 }) {
@@ -349,7 +357,7 @@ function ConditionEditor({
               condition.operator === "regex"
                 ? "Regular expression, e.g. \\b(deploy|release)\\b"
                 : condition.operator === "exact"
-                  ? "Exact message text to match"
+                  ? `Exact ${triggerSource === "github" ? "comment" : "message"} text to match`
                   : "Substring to look for, e.g. deploy"
             }
             className="text-xs"

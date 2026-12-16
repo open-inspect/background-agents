@@ -12,6 +12,7 @@ import {
   buildWorkflowRunContextBlock,
 } from "./context";
 import {
+  GITHUB_COMMENT_TEXT_MAX_LENGTH,
   GITHUB_WEBHOOK_EVENT_CATALOG,
   checkSuiteEventSchema,
   issueCommentEventSchema,
@@ -64,6 +65,10 @@ function getActorKind(payload: GitHubEventBase): GitHubAutomationEvent["actorKin
     default:
       return undefined;
   }
+}
+
+function getCommentBody(comment: { body?: string }): string | undefined {
+  return comment.body?.slice(0, GITHUB_COMMENT_TEXT_MAX_LENGTH);
 }
 
 function getPRLabels(pr: PullRequestPayload["pull_request"]): string[] | undefined {
@@ -236,6 +241,7 @@ function normalizeIssueComment(
     repoName: getRepoName(payload),
     actor: getActor(payload),
     actorKind: getActorKind(payload),
+    commentBody: getCommentBody(payload.comment),
     contextBlock: buildIssueCommentContextBlock(payload),
     meta: {
       commentId,
@@ -265,6 +271,7 @@ function normalizeReviewComment(
     targetBranch,
     actor: getActor(payload),
     actorKind: getActorKind(payload),
+    commentBody: getCommentBody(payload.comment),
     contextBlock: buildReviewCommentContextBlock(payload),
     meta: {
       commentId,

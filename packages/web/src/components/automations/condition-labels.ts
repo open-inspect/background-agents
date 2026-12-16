@@ -16,3 +16,9 @@ export const CONDITION_LABELS: Record<string, string> = {
   slack_channel: "Slack Channel",
   slack_actor: "Slack User",
 };
+
+/** The label for a condition type, naming the text a `text_match` reads for the trigger's source. */
+export function conditionLabel(type: string, source?: string): string {
+  if (type === "text_match" && source === "github") return "Comment Text";
+  return CONDITION_LABELS[type] || type;
+}

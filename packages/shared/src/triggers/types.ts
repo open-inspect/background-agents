@@ -189,6 +189,11 @@ export const githubAutomationEventSchema = z.object({
   /** Compatibility field for independently deployed pre-conclusion producers and consumers. */
   checkConclusion: z.string().optional(),
   workflowName: z.string().optional(),
+  /**
+   * Comment text on comment events, truncated to GITHUB_COMMENT_TEXT_MAX_LENGTH, for `text_match`.
+   * Absent on other events and from producers that predate it.
+   */
+  commentBody: z.string().optional(),
   /** Present only on pull_request events. */
   pullRequest: z
     .object({

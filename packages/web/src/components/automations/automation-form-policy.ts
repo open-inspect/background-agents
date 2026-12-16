@@ -1,9 +1,14 @@
 import { isValidTimeZone, validateAutomationCron } from "@open-inspect/shared/cron";
 import {
+  GITHUB_COMMAND_EVENT_TYPE,
+  buildGitHubCommandCondition,
   conditionRegistry,
+  getGitHubCommand,
   githubEventSupportsCommitStatus,
   hasSlackActorIncludeList,
   hasValidSlackChannelCondition,
+  isGitHubCommandCondition,
+  parseGitHubCommand,
   triggerSources,
   validateTriggerConditions,
   type AutomationTriggerType,
@@ -66,7 +71,16 @@ export interface AutomationTriggerDraft {
   maxRetries: number;
   maxConcurrentRuns: number;
   eventType: string;
+  /**
+   * Conditions besides the command's, which `githubCommand` stands for so the form edits it as
+   * its own field.
+   */
   conditions: TriggerCondition[];
+  /**
+   * GitHub command automations only: the slash command being edited, "" until typed. Null for
+   * every other trigger, including a plain GitHub event.
+   */
+  githubCommand: string | null;
   /** Slack triggers only: let other bots' messages trigger the automation. */
   includeBotMessages: boolean;
   /** GitHub event triggers only: a new event replaces the run in progress. */
@@ -103,6 +117,7 @@ type AutomationFormInvalidReason =
   | "repository-required"
   | "event-type-required"
   | "invalid-conditions"
+  | "invalid-github-command"
   | "slack-channel-required"
   | "slack-bot-allow-list-required"
   | "sentry-secret-required";
@@ -111,7 +126,12 @@ export type AutomationFormEvaluation =
   | { valid: true; values: AutomationFormValues }
   | {
       valid: false;
-      reason: Exclude<AutomationFormInvalidReason, "invalid-conditions">;
+      reason: Exclude<AutomationFormInvalidReason, "invalid-conditions" | "invalid-github-command">;
+    }
+  | {
+      valid: false;
+      reason: "invalid-github-command";
+      commandError: string;
     }
   | {
       valid: false;
@@ -132,6 +152,11 @@ export function createAutomationFormDraft(
   initialValues: InitialAutomationFormValues = {}
 ): AutomationFormDraft {
   const harness = getValidHarnessOrDefault(initialValues.harness);
+  const storedConditions = initialValues.triggerConfig?.conditions ?? [];
+  const githubCommand =
+    initialValues.triggerType === "github_event"
+      ? getGitHubCommand(initialValues.eventType, storedConditions)
+      : null;
   return {
     name: initialValues.name ?? "",
     instructions: initialValues.instructions ?? "",
@@ -149,7 +174,11 @@ export function createAutomationFormDraft(
       maxRetries: initialValues.maxRetries ?? 0,
       maxConcurrentRuns: initialValues.maxConcurrentRuns ?? DEFAULT_AUTOMATION_MAX_CONCURRENT_RUNS,
       eventType: initialValues.eventType ?? "",
-      conditions: initialValues.triggerConfig?.conditions ?? [],
+      conditions:
+        githubCommand === null
+          ? storedConditions
+          : storedConditions.filter((condition) => !isGitHubCommandCondition(condition)),
+      githubCommand,
       includeBotMessages: initialValues.triggerConfig?.slack?.includeBotMessages === true,
       cancelInProgress: initialValues.cancelInProgress === true,
       commitStatusContext: initialValues.commitStatusContext ?? "",
@@ -316,10 +345,21 @@ export function requiresEventType(triggerType: AutomationTriggerType): boolean {
   return Boolean(source?.supportsEventTypes && source.eventTypes.length > 0);
 }
 
+/**
+ * What the trigger type selector offers. A GitHub command is a GitHub event trigger whose
+ * event and filter the form fills in from a command.
+ */
+export type AutomationTriggerChoice = AutomationTriggerType | "github_command";
+
+export function triggerChoiceOf(trigger: AutomationTriggerDraft): AutomationTriggerChoice {
+  return trigger.githubCommand === null ? trigger.type : "github_command";
+}
+
 export function transitionAutomationTriggerType(
   trigger: AutomationTriggerDraft,
-  nextType: AutomationTriggerType
+  nextChoice: AutomationTriggerChoice
 ): AutomationTriggerDraft {
+  const nextType = nextChoice === "github_command" ? "github_event" : nextChoice;
   const nextSource = triggerSources.find((candidate) => candidate.triggerType === nextType);
   const eventTypeStillValid = nextSource?.eventTypes.some(
     (eventType) => eventType.eventType === trigger.eventType
@@ -327,10 +367,25 @@ export function transitionAutomationTriggerType(
   return {
     ...trigger,
     type: nextType,
-    eventType: eventTypeStillValid ? trigger.eventType : "",
+    eventType:
+      nextChoice === "github_command"
+        ? GITHUB_COMMAND_EVENT_TYPE
+        : eventTypeStillValid
+          ? trigger.eventType
+          : "",
     conditions: [],
+    githubCommand: nextChoice === "github_command" ? "" : null,
     includeBotMessages: false,
+    cancelInProgress: nextChoice === "github_command" ? false : trigger.cancelInProgress,
   };
+}
+
+/** Every condition the trigger submits: its own filters plus the one standing for its command. */
+function triggerConditions(trigger: AutomationTriggerDraft): TriggerCondition[] {
+  const command = trigger.githubCommand === null ? null : parseGitHubCommand(trigger.githubCommand);
+  return command?.success
+    ? [buildGitHubCommandCondition(command.command), ...trigger.conditions]
+    : trigger.conditions;
 }
 
 function isValidEventType(triggerType: AutomationTriggerType, eventType: string): boolean {
@@ -408,10 +463,18 @@ function findInvalidEvaluation({
   ) {
     return { valid: false, reason: "event-type-required" };
   }
+  if (draft.trigger.githubCommand !== null) {
+    const command = parseGitHubCommand(draft.trigger.githubCommand);
+    if (!command.success) {
+      return { valid: false, reason: "invalid-github-command", commandError: command.error };
+    }
+  }
   const conditionErrors = validateTriggerConditions(
-    draft.trigger,
+    { ...draft.trigger, conditions: triggerConditions(draft.trigger) },
     conditionRegistry,
-    mode === "edit" ? originalTrigger : undefined
+    mode === "edit" && originalTrigger
+      ? { ...originalTrigger, conditions: triggerConditions(originalTrigger) }
+      : undefined
   );
   if (conditionErrors.length > 0) {
     return { valid: false, reason: "invalid-conditions", conditionErrors };
@@ -493,7 +556,7 @@ function buildSubmissionValues({
     };
   }
 
-  values.triggerConfig = { conditions: draft.trigger.conditions };
+  values.triggerConfig = { conditions: triggerConditions(draft.trigger) };
   if (draft.trigger.type === "slack_event" && draft.trigger.includeBotMessages) {
     values.triggerConfig.slack = { includeBotMessages: true };
   }
