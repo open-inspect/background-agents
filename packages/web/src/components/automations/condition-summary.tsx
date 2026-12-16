@@ -2,7 +2,6 @@
 
 import { useMemo } from "react";
 import {
-  GITHUB_COMMAND_EVENT_TYPE,
   getConditionSemanticKey,
   getGitHubCommand,
   type TriggerCondition,
@@ -18,7 +17,8 @@ import { useSlackChannels } from "@/hooks/use-slack-channels";
  */
 function formatConditionValue(
   condition: TriggerCondition,
-  channelNameById: Map<string, string>
+  channelNameById: Map<string, string>,
+  eventType?: string | null
 ): string {
   switch (condition.type) {
     case "slack_channel":
@@ -29,7 +29,7 @@ function formatConditionValue(
         })
         .join(", ");
     case "text_match": {
-      const command = getGitHubCommand(GITHUB_COMMAND_EVENT_TYPE, [condition]);
+      const command = getGitHubCommand(eventType, [condition]);
       if (command !== null) return command;
       const { pattern, flags } = condition.value;
       return flags ? `${pattern} (${flags})` : pattern;
@@ -47,10 +47,11 @@ function formatConditionValue(
 
 function formatConditionLabel(
   condition: TriggerCondition,
-  channelNameById: Map<string, string>
+  channelNameById: Map<string, string>,
+  eventType?: string | null
 ): string {
-  const value = formatConditionValue(condition, channelNameById);
-  if (getGitHubCommand(GITHUB_COMMAND_EVENT_TYPE, [condition]) !== null) return `command: ${value}`;
+  const value = formatConditionValue(condition, channelNameById, eventType);
+  if (getGitHubCommand(eventType, [condition]) !== null) return `command: ${value}`;
   return `${condition.type}: ${condition.operator} ${value}`;
 }
 
@@ -59,7 +60,13 @@ function formatConditionLabel(
  * page. Resolves Slack channel names lazily — only when a `slack_channel`
  * condition is present.
  */
-export function ConditionSummary({ conditions }: { conditions: TriggerCondition[] }) {
+export function ConditionSummary({
+  conditions,
+  eventType,
+}: {
+  conditions: TriggerCondition[];
+  eventType?: string | null;
+}) {
   const hasSlackChannel = conditions.some((c) => c.type === "slack_channel");
   const { channels } = useSlackChannels(hasSlackChannel);
   const channelNameById = useMemo(() => new Map(channels.map((c) => [c.id, c.name])), [channels]);
@@ -73,7 +80,7 @@ export function ConditionSummary({ conditions }: { conditions: TriggerCondition[
             key={getConditionSemanticKey(c.type)}
             className="inline-block mr-2 mb-1 px-2 py-0.5 bg-muted rounded text-xs"
           >
-            {formatConditionLabel(c, channelNameById)}
+            {formatConditionLabel(c, channelNameById, eventType)}
           </span>
         ))}
       </dd>

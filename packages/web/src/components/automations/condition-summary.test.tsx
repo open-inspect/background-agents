@@ -20,8 +20,11 @@ beforeEach(() => {
   slackChannelsMock = { channels: [], loading: false };
 });
 
-function renderSummary(conditions: TriggerCondition[]) {
-  render(<ConditionSummary conditions={conditions} />);
+function renderSummary(
+  conditions: TriggerCondition[],
+  eventType: string | null = "issue_comment.created"
+) {
+  render(<ConditionSummary conditions={conditions} eventType={eventType} />);
 }
 
 describe("ConditionSummary", () => {
@@ -56,6 +59,15 @@ describe("ConditionSummary", () => {
     renderSummary([buildGitHubCommandCondition("/custom-review")]);
 
     expect(screen.getByText("command: /custom-review")).toBeInTheDocument();
+  });
+
+  it("shows the regex of a command-shaped filter on a different event", () => {
+    renderSummary(
+      [buildGitHubCommandCondition("/custom-review")],
+      "pull_request_review_comment.created"
+    );
+
+    expect(screen.queryByText("command: /custom-review")).not.toBeInTheDocument();
   });
 
   it("renders a comment target readably", () => {

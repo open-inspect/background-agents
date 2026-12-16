@@ -285,7 +285,10 @@ export default function AutomationDetailPage({ params }: { params: Promise<{ id:
               )}
               {automation.triggerConfig?.conditions &&
                 automation.triggerConfig.conditions.length > 0 && (
-                  <ConditionSummary conditions={automation.triggerConfig.conditions} />
+                  <ConditionSummary
+                    conditions={automation.triggerConfig.conditions}
+                    eventType={automation.eventType}
+                  />
                 )}
               {automation.triggerType === "slack_event" && (
                 <div>

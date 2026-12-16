@@ -384,9 +384,9 @@ export function AutomationTriggerConfigurationFields({
           />
           <FieldDescription>
             A comment on a pull request or issue in a selected repository starts a run when a line
-            of it begins with this command, such as /custom-review. The comment, including anything
-            written after the command, is shown to the agent above your instructions. Commands are
-            case sensitive.
+            of it begins with this command, such as /custom-review. The first 500 characters of the
+            comment, including anything written after the command, are shown to the agent after your
+            instructions. Commands are case sensitive.
           </FieldDescription>
           {githubCommandError && (
             <p className="mt-1 text-xs text-destructive">{githubCommandError}</p>

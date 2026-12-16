@@ -16,6 +16,12 @@ export const REGEX_PATTERN_MAX_LENGTH = 200;
 /** Regex flags accepted for the `text_match` `regex` operator. */
 export const ALLOWED_REGEX_FLAGS = new Set(["i", "m"]);
 
+/**
+ * A quantified group that itself contains a quantifier, such as `(a+)+`, can backtrack
+ * exponentially on a comment or message. Such patterns are rejected.
+ */
+const NESTED_QUANTIFIER = /\([^()]*[+*}][^()]*\)[+*{]/;
+
 /** True when every flag character is on the allowlist (empty/undefined is allowed). */
 function flagsAllowed(flags: string | undefined): boolean {
   if (!flags) return true;
@@ -62,6 +68,7 @@ export function textMatches(
     return caseInsensitive ? text.toLowerCase() === pattern.toLowerCase() : text === pattern;
   }
   if (pattern.length > REGEX_PATTERN_MAX_LENGTH) return false;
+  if (NESTED_QUANTIFIER.test(pattern)) return false;
   if (!flagsAllowed(flags)) return false;
   try {
     return new RegExp(pattern, flags ?? "").test(text);
@@ -88,6 +95,9 @@ export const textMatchConditions = {
       }
       if (!flagsAllowed(flags)) return "Unsupported regex flag";
       if (c.operator === "regex") {
+        if (NESTED_QUANTIFIER.test(pattern)) {
+          return "Regex pattern must not repeat a group that already contains a repeat";
+        }
         try {
           new RegExp(pattern, flags ?? "");
         } catch {

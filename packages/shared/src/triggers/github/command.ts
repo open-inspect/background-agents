@@ -39,7 +39,8 @@ export function parseGitHubCommand(input: string): GitHubCommandParseResult {
   if (!COMMAND_SHAPE.test(command)) {
     return {
       success: false,
-      error: "Command must start with / followed by letters, numbers, or - _ . : (no spaces)",
+      error:
+        "Command must start with / and a letter or number, followed by letters, numbers, or - _ . : (no spaces)",
     };
   }
   if (command.length > GITHUB_COMMAND_MAX_LENGTH) {

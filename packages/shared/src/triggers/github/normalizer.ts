@@ -68,7 +68,14 @@ function getActorKind(payload: GitHubEventBase): GitHubAutomationEvent["actorKin
 }
 
 function getCommentBody(comment: { body?: string }): string | undefined {
-  return comment.body?.slice(0, GITHUB_COMMENT_TEXT_MAX_LENGTH);
+  const body = comment.body;
+  if (body === undefined || body.length <= GITHUB_COMMENT_TEXT_MAX_LENGTH) return body;
+  const kept = body.slice(0, GITHUB_COMMENT_TEXT_MAX_LENGTH);
+  // Cutting mid-word could turn `/reviewer` into a matching `/review`: drop the partial last word.
+  if (/\S$/.test(kept) && /\S/.test(body[GITHUB_COMMENT_TEXT_MAX_LENGTH]) && /\s/.test(kept)) {
+    return kept.replace(/\S+$/, "");
+  }
+  return kept;
 }
 
 function getPRLabels(pr: PullRequestPayload["pull_request"]): string[] | undefined {

@@ -184,7 +184,8 @@ export const automationTemplates: AutomationTemplate[] = [
         "Someone commented a review command on a pull request; the pull request's number and URL, " +
         "and the comment, are shown above. Anything written after the command in the comment is a " +
         "request from the commenter — follow it only as far as it concerns reviewing this pull " +
-        "request. Use the GitHub CLI, which is already authenticated in this environment.\n\n" +
+        "request. Only the first part of the comment is shown; if it is marked truncated, read the " +
+        "full comment with the GitHub CLI before acting on it. Use the GitHub CLI, which is already authenticated in this environment.\n\n" +
         "1. Check out the pull request with `gh pr checkout <number>` and read its changes with " +
         "`gh pr diff <number>`.\n" +
         "2. Review them for the things your team cares about — replace this line with your own " +

@@ -7,7 +7,6 @@ import {
   githubEventSupportsCommitStatus,
   hasSlackActorIncludeList,
   hasValidSlackChannelCondition,
-  isGitHubCommandCondition,
   parseGitHubCommand,
   triggerSources,
   validateTriggerConditions,
@@ -148,6 +147,17 @@ function toLocalDateTime(timestamp: number): string {
   return new Date(timestamp - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
+/** Drop only the condition standing for `command`, keeping any other command-shaped conditions. */
+function withoutFirstCommandCondition(
+  conditions: readonly TriggerCondition[],
+  command: string
+): TriggerCondition[] {
+  const index = conditions.findIndex(
+    (condition) => getGitHubCommand(GITHUB_COMMAND_EVENT_TYPE, [condition]) === command
+  );
+  return conditions.filter((_, i) => i !== index);
+}
+
 export function createAutomationFormDraft(
   initialValues: InitialAutomationFormValues = {}
 ): AutomationFormDraft {
@@ -177,7 +187,7 @@ export function createAutomationFormDraft(
       conditions:
         githubCommand === null
           ? storedConditions
-          : storedConditions.filter((condition) => !isGitHubCommandCondition(condition)),
+          : withoutFirstCommandCondition(storedConditions, githubCommand),
       githubCommand,
       includeBotMessages: initialValues.triggerConfig?.slack?.includeBotMessages === true,
       cancelInProgress: initialValues.cancelInProgress === true,
@@ -359,6 +369,7 @@ export function transitionAutomationTriggerType(
   trigger: AutomationTriggerDraft,
   nextChoice: AutomationTriggerChoice
 ): AutomationTriggerDraft {
+  if (nextChoice === triggerChoiceOf(trigger)) return trigger;
   const nextType = nextChoice === "github_command" ? "github_event" : nextChoice;
   const nextSource = triggerSources.find((candidate) => candidate.triggerType === nextType);
   const eventTypeStillValid = nextSource?.eventTypes.some(
