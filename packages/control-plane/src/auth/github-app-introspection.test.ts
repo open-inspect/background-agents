@@ -188,6 +188,54 @@ describe("introspectGitHubApp", () => {
     });
   });
 
+  it("marks a failed installation listing as unknown rather than empty", async () => {
+    stubGitHub({
+      ...healthyRoutes(),
+      "/app/installations/777": new Response("{}", { status: 404 }),
+      "/app/installations?per_page": new Response("", { status: 429 }),
+    });
+
+    const result = await run();
+
+    expect(result.ok && result.snapshot).toMatchObject({
+      installation: null,
+      otherInstallations: null,
+    });
+  });
+
+  it("keeps the deadline armed while the response body is read", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const { pathname } = new URL(String(input));
+        if (pathname === "/app/installations/777") return Response.json(INSTALLATION);
+        if (pathname === "/app/hook/config") return Response.json({ url: "" });
+        if (pathname !== "/app") return Response.json([]);
+        // Headers arrive at once; the body never finishes unless the request is aborted.
+        const body = new ReadableStream({
+          start(controller) {
+            init?.signal?.addEventListener("abort", () =>
+              controller.error(new DOMException("aborted", "AbortError"))
+            );
+          },
+        });
+        return new Response(body, { status: 200 });
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = run();
+      // The key is imported asynchronously first, so wait for the request before the clock moves.
+      await vi.waitFor(() =>
+        expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/app"))).toBe(true)
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(await pending).toEqual({ ok: false, failure: { kind: "unreachable" } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a result when only the webhook reads fail", async () => {
     stubGitHub({
       ...healthyRoutes(),

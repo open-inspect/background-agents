@@ -51,25 +51,42 @@ interface AutofixScope {
   autofix: ResolvedGitHubAutofixSettings;
 }
 
-/** The Autofix settings in force at the global level and for each repository override. */
+function resolveScope(
+  base: ResolvedGitHubAutofixSettings,
+  repo: string | null,
+  overrides: GitHubBotSettings | undefined
+): AutofixScope {
+  return {
+    repo,
+    autofix: {
+      ...base,
+      ...overrides?.autofix,
+      allowedReviewBots: overrides?.autofix?.allowedReviewBots ?? base.allowedReviewBots,
+    },
+  };
+}
+
+/**
+ * The Autofix settings that apply to some repository. An unrestricted scope applies globally, with
+ * each override on top. A finite allowlist replaces the global scope by the listed repositories,
+ * each resolved with its own override, so a global default every listed repository overrides away
+ * is not counted.
+ */
 function autofixScopes(sources: GitHubAppUsageSources): AutofixScope[] {
   const enabledRepos = sources.global?.enabledRepos;
   const base = { ...GITHUB_AUTOFIX_DEFAULTS, ...sources.global?.defaults?.autofix };
-  const scopes: AutofixScope[] = [];
-  if (!enabledRepos || enabledRepos.length > 0) {
-    scopes.push({ repo: null, autofix: base });
-  }
-  for (const { repo, settings } of sources.repoOverrides) {
-    if (enabledRepos && !enabledRepos.includes(repo.toLowerCase())) continue;
-    scopes.push({
-      repo,
-      autofix: {
-        ...base,
-        ...settings.autofix,
-        allowedReviewBots: settings.autofix?.allowedReviewBots ?? base.allowedReviewBots,
-      },
-    });
-  }
+  const overrides = new Map(
+    sources.repoOverrides.map(({ repo, settings }) => [repo.toLowerCase(), { repo, settings }])
+  );
+  const scopes: AutofixScope[] = enabledRepos
+    ? enabledRepos.map((listed) => {
+        const override = overrides.get(listed.toLowerCase());
+        return resolveScope(base, override?.repo ?? listed, override?.settings);
+      })
+    : [
+        resolveScope(base, null, undefined),
+        ...[...overrides.values()].map(({ repo, settings }) => resolveScope(base, repo, settings)),
+      ];
   return scopes.filter(({ autofix }) => autofix.enabled);
 }
 
@@ -193,16 +210,17 @@ function installationProblems(
 
   if (!installation) {
     const others = snapshot.otherInstallations;
+    const alternatives = !others
+      ? " The App's installations could not be listed."
+      : others.length > 0
+        ? ` The App is installed as: ${others
+            .map(({ id, accountLogin }) => `${accountLogin ?? "unknown account"} (${id})`)
+            .join(", ")}.`
+        : " The App has no installations; install it on the account that owns your repositories.";
     problems.push({
       code: "installation_not_found",
       severity: "error",
-      message:
-        `Installation ${input.installationId} (GITHUB_APP_INSTALLATION_ID) does not exist for this App.` +
-        (others.length > 0
-          ? ` The App is installed as: ${others
-              .map(({ id, accountLogin }) => `${accountLogin ?? "unknown account"} (${id})`)
-              .join(", ")}.`
-          : " The App has no installations; install it on the account that owns your repositories."),
+      message: `Installation ${input.installationId} (GITHUB_APP_INSTALLATION_ID) does not exist for this App.${alternatives}`,
     });
     return problems;
   }
@@ -235,11 +253,28 @@ function installationProblems(
       problems.push({
         code: "repositories_not_accessible",
         severity: "warning",
-        message: `GitHub bot settings refer to repositories the installation cannot access: ${inaccessible.join(", ")}.`,
+        message: `GitHub bot settings refer to repositories that are not in the cached repository list: ${inaccessible.join(", ")}. The list refreshes in the background and can lag recent installation changes, so if you have just added them, reload the repositories and run the check again.`,
       });
     }
   }
   return problems;
+}
+
+/** What the best-effort reads could not fetch, so a partial report is not mistaken for a clean one. */
+function incompleteReadProblem(snapshot: GitHubAppSnapshot): GitHubAppProblem | null {
+  const unread = [
+    snapshot.webhook === null && "the webhook configuration",
+    snapshot.deliveries === null && "recent webhook deliveries",
+    snapshot.installation === null &&
+      snapshot.otherInstallations === null &&
+      "the App's other installations",
+  ].filter((name): name is string => name !== false);
+  if (unread.length === 0) return null;
+  return {
+    code: "github_read_incomplete",
+    severity: "warning",
+    message: `GitHub did not return ${unread.join(", ")}, so those checks were skipped. Run the check again.`,
+  };
 }
 
 function webhookProblems(snapshot: GitHubAppSnapshot, usage: GitHubAppUsage): GitHubAppProblem[] {
@@ -308,6 +343,8 @@ export function buildGitHubAppConfigurationReport(
     ...installationProblems(input, snapshot, input.usageSources),
     ...webhookProblems(snapshot, usage),
   ];
+  const incomplete = incompleteReadProblem(snapshot);
+  if (incomplete) problems.push(incomplete);
   if (input.usageSources) {
     const botLogins = reviewBotLoginProblem(input.usageSources);
     if (botLogins) problems.push(botLogins);

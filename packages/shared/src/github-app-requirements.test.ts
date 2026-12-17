@@ -260,28 +260,44 @@ describe("evaluateGitHubAppRequirements", () => {
     expect(event(results, "pull_request")?.state).toBe("ok");
   });
 
-  it("lets a required use set the level and severity of a shared permission", () => {
-    const installation: GitHubAppGrant = {
+  it("requires Issues read for the issue_comment event and keeps Issues write a recommendation", () => {
+    const withIssues = (level: string | undefined): GitHubAppGrant => ({
       ...FULL_GRANT,
-      permissions: { ...FULL_GRANT.permissions, issues: "read" },
-    };
-    const idle = evaluateGitHubAppRequirements(IDLE, { app: installation, installation });
-    expect(permission(idle, "issues")).toMatchObject({
-      severity: "recommended",
-      requiredLevel: "write",
-      state: "insufficient",
+      permissions: { ...FULL_GRANT.permissions, issues: level },
     });
+    const evaluate = (level: string | undefined) => {
+      const installation = withIssues(level);
+      return permission(
+        evaluateGitHubAppRequirements(IDLE, { app: installation, installation }),
+        "issues"
+      );
+    };
 
-    // Issue automations require read; the bot's write stays a recommendation that read still meets
-    // because only the uses of the item's own severity set its level.
-    const inUse = evaluateGitHubAppRequirements(
-      { ...IDLE, automationEvents: ["issues"] },
-      { app: installation, installation }
-    );
-    expect(permission(inUse, "issues")).toMatchObject({
+    // issue_comment cannot be subscribed to, or delivered, without Issues read.
+    expect(evaluate(undefined)).toMatchObject({
       severity: "required",
       requiredLevel: "read",
-      state: "ok",
+      state: "missing",
+    });
+    expect(evaluate("read")).toMatchObject({ severity: "required", state: "ok" });
+    expect(evaluate("write")).toMatchObject({ severity: "required", state: "ok" });
+  });
+
+  it("requires Issues read for Autofix pull request comments even without the bot", () => {
+    const installation: GitHubAppGrant = {
+      ...FULL_GRANT,
+      permissions: { ...FULL_GRANT.permissions, issues: undefined },
+    };
+    const results = evaluateGitHubAppRequirements(
+      { ...IDLE, webhookConfigured: false, autofixPrComments: true },
+      { app: installation, installation }
+    );
+
+    expect(permission(results, "issues")).toMatchObject({
+      severity: "required",
+      requiredLevel: "read",
+      state: "missing",
+      uses: [{ feature: "autofix_pr_comments" }],
     });
   });
 

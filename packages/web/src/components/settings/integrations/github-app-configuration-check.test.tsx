@@ -244,6 +244,8 @@ describe("GitHubAppConfigurationCheck", () => {
     await runCheck();
 
     expect(await screen.findByText(/not "copilot"/)).toBeInTheDocument();
+    expect(screen.getByText("The check found issues to review.")).toBeInTheDocument();
+    expect(screen.queryByText(/recommended settings are missing/)).not.toBeInTheDocument();
     expect(screen.getByText("1 check passed")).toBeInTheDocument();
   });
 

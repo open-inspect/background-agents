@@ -178,6 +178,16 @@ export const GITHUB_APP_PERMISSION_REQUIREMENTS: readonly GitHubAppPermissionReq
     uses: [
       {
         feature: "github_bot",
+        level: "read",
+        effect: "GitHub does not deliver issue comment events to the App, so @mentions are missed.",
+      },
+      {
+        feature: "autofix_pr_comments",
+        level: "read",
+        effect: "GitHub does not deliver issue comment events to the App.",
+      },
+      {
+        feature: "github_bot",
         level: "write",
         optional: true,
         effect:

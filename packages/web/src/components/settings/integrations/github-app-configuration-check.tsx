@@ -27,7 +27,7 @@ const LEVEL_LABELS: Record<GitHubPermissionLevel, string> = {
 
 const SUMMARIES: Record<GitHubAppConfigurationReport["status"], string> = {
   ok: "The GitHub App is configured correctly.",
-  warnings: "The GitHub App works, but some recommended settings are missing.",
+  warnings: "The check found issues to review.",
   action_required: "The GitHub App needs changes before everything works.",
   unavailable: "The GitHub App could not be checked.",
 };

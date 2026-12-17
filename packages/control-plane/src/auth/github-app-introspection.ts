@@ -8,7 +8,7 @@
  */
 
 import { z } from "zod";
-import { fetchWithTimeout, generateAppJwt, type GitHubAppConfig } from "./github-app";
+import { generateAppJwt, type GitHubAppConfig } from "./github-app";
 import { GITHUB_API_BASE } from "../source-control/providers/constants";
 
 /** A diagnostic must answer while a person waits, unlike background GitHub calls. */
@@ -83,8 +83,11 @@ export interface GitHubAppSnapshot {
   app: GitHubAppRegistration;
   /** Null when the configured installation does not exist for this App. */
   installation: GitHubAppInstallationSnapshot | null;
-  /** The App's other installations, listed only to explain a missing configured one. */
-  otherInstallations: { id: string; accountLogin: string | null }[];
+  /**
+   * The App's other installations, listed only to explain a missing configured one; null when that
+   * listing failed, as opposed to an App that has none.
+   */
+  otherInstallations: { id: string; accountLogin: string | null }[] | null;
   /** Null when the webhook configuration could not be read; its URL is null when unset. */
   webhook: { url: string | null } | null;
   /** Null when the recent deliveries could not be read. */
@@ -141,44 +144,52 @@ async function appRequest<T extends z.ZodType>(
   schema: T,
   allowStatus?: number
 ): Promise<z.infer<T> | null> {
-  let response: Response;
+  // One deadline covers the headers and the body: a stalled body must not outlast the budget.
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), GITHUB_APP_INTROSPECTION_TIMEOUT_MS);
   try {
-    response = await fetchWithTimeout(
-      `${GITHUB_API_BASE}${path}`,
-      {
+    let response: Response;
+    try {
+      response = await fetch(`${GITHUB_API_BASE}${path}`, {
         headers: {
           Authorization: `Bearer ${jwt}`,
           Accept: "application/vnd.github+json",
           "X-GitHub-Api-Version": "2022-11-28",
           "User-Agent": userAgent,
         },
-      },
-      GITHUB_APP_INTROSPECTION_TIMEOUT_MS
-    );
-  } catch {
-    throw new IntrospectionFailure({ kind: "unreachable" });
-  }
+        signal: deadline.signal,
+      });
+    } catch {
+      throw new IntrospectionFailure({ kind: "unreachable" });
+    }
 
-  if (allowStatus !== undefined && response.status === allowStatus) return null;
-  if (!response.ok) {
-    const rateLimited = rateLimitFailure(response);
-    if (rateLimited) throw new IntrospectionFailure(rateLimited);
-    if (response.status === 401) throw new IntrospectionFailure({ kind: "authentication_failed" });
-    throw new IntrospectionFailure({ kind: "github_error", status: response.status });
-  }
+    if (allowStatus !== undefined && response.status === allowStatus) return null;
+    if (!response.ok) {
+      const rateLimited = rateLimitFailure(response);
+      if (rateLimited) throw new IntrospectionFailure(rateLimited);
+      if (response.status === 401) {
+        throw new IntrospectionFailure({ kind: "authentication_failed" });
+      }
+      throw new IntrospectionFailure({ kind: "github_error", status: response.status });
+    }
 
-  let raw: unknown;
-  try {
-    raw = await response.json();
-  } catch {
-    throw new IntrospectionFailure({ kind: "github_error", status: null });
+    let raw: unknown;
+    try {
+      raw = await response.json();
+    } catch {
+      throw new IntrospectionFailure(
+        deadline.signal.aborted ? { kind: "unreachable" } : { kind: "github_error", status: null }
+      );
+    }
+    const parsed = schema.safeParse(raw);
+    if (!parsed.success) throw new IntrospectionFailure({ kind: "github_error", status: null });
+    return parsed.data;
+  } finally {
+    clearTimeout(timer);
   }
-  const parsed = schema.safeParse(raw);
-  if (!parsed.success) throw new IntrospectionFailure({ kind: "github_error", status: null });
-  return parsed.data;
 }
 
-/** Best effort: the webhook readouts are context, so their failure never fails the check. */
+/** Best effort: a failed read is null, and the report says what could not be read. */
 async function optionalRequest<T extends z.ZodType>(
   path: string,
   jwt: string,
@@ -240,10 +251,11 @@ export async function introspectGitHubApp(
         userAgent,
         z.array(z.object({ id: z.number(), account: installationSchema.shape.account }))
       );
-      otherInstallations = (listed ?? []).map((candidate) => ({
-        id: String(candidate.id),
-        accountLogin: candidate.account?.login ?? candidate.account?.slug ?? null,
-      }));
+      otherInstallations =
+        listed?.map((candidate) => ({
+          id: String(candidate.id),
+          accountLogin: candidate.account?.login ?? candidate.account?.slug ?? null,
+        })) ?? null;
     }
 
     return {

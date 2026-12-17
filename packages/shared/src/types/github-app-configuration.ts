@@ -30,6 +30,7 @@ export const GITHUB_APP_PROBLEM_CODES = [
   "rate_limited",
   "github_unreachable",
   "github_error",
+  "github_read_incomplete",
   "installation_not_found",
   "installation_suspended",
   "webhook_not_configured",

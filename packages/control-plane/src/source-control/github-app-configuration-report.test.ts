@@ -138,6 +138,33 @@ describe("deriveGitHubAppUsage", () => {
     ).toMatchObject({ autofixReviews: false });
   });
 
+  it("resolves a finite allowlist per listed repository, not from the global default alone", () => {
+    const global = { enabledRepos: ["acme/web"], defaults: { autofix: { enabled: true } } };
+    const disabledHere = {
+      repo: "Acme/Web",
+      settings: { autofix: { enabled: false } },
+    };
+
+    expect(
+      deriveGitHubAppUsage(sources({ global, repoOverrides: [disabledHere] }), true)
+    ).toMatchObject({ autofixReviews: false, autofixPrComments: false });
+    // A listed repository without an override inherits the global default.
+    expect(deriveGitHubAppUsage(sources({ global }), true).autofixReviews).toBe(true);
+    // Only the listed repository's own override counts, and only the part it sets.
+    expect(
+      deriveGitHubAppUsage(
+        sources({
+          global,
+          repoOverrides: [
+            { repo: "acme/web", settings: { autofix: { reviewsEnabled: false } } },
+            { repo: "acme/unlisted", settings: { autofix: { reviewsEnabled: true } } },
+          ],
+        }),
+        true
+      )
+    ).toMatchObject({ autofixReviews: false, autofixPrComments: true });
+  });
+
   it("derives webhook event names from the automations' event types", () => {
     expect(
       deriveGitHubAppUsage(
@@ -288,6 +315,20 @@ describe("buildGitHubAppConfigurationReport", () => {
     expect(problem?.message).toContain("other-org (9)");
   });
 
+  it("does not claim the App has no installations when the listing failed", () => {
+    const result = report({
+      outcome: {
+        ok: true,
+        snapshot: snapshot({ installation: null, otherInstallations: null }),
+      },
+    });
+
+    const notFound = result.problems.find(({ code }) => code === "installation_not_found");
+    expect(notFound?.message).toContain("could not be listed");
+    expect(notFound?.message).not.toContain("no installations");
+    expect(result.problems.map(({ code }) => code)).toContain("github_read_incomplete");
+  });
+
   it("reports a suspended installation", () => {
     const base = snapshot();
     const result = report({
@@ -341,6 +382,9 @@ describe("buildGitHubAppConfigurationReport", () => {
         severity: "warning",
         message: expect.stringContaining("acme/other, acme/private"),
       });
+      expect(
+        result.problems.find(({ code }) => code === "repositories_not_accessible")?.message
+      ).toContain("not in the cached repository list");
     });
 
     it("does not guess when the repository list is unknown", () => {
@@ -414,6 +458,21 @@ describe("buildGitHubAppConfigurationReport", () => {
       expect(result.problems[0].message).toContain("pull_request_review.submitted answered 401");
     });
 
+    it("says what could not be read instead of reporting a clean check", () => {
+      const result = report({
+        outcome: { ok: true, snapshot: snapshot({ webhook: null, deliveries: null }) },
+      });
+
+      expect(result.status).toBe("warnings");
+      expect(result.problems).toEqual([
+        {
+          code: "github_read_incomplete",
+          severity: "warning",
+          message: expect.stringContaining("the webhook configuration, recent webhook deliveries"),
+        },
+      ]);
+    });
+
     it("treats an unreadable webhook as configured", () => {
       const result = report({ outcome: { ok: true, snapshot: snapshot({ webhook: null }) } });
 
@@ -449,6 +508,23 @@ describe("buildGitHubAppConfigurationReport", () => {
 
     it("stays quiet when reviews are off", () => {
       expect(report({ usageSources: withBots(["copilot"], false) }).problems).toEqual([]);
+    });
+
+    it("ignores a global list that every allowlisted repository overrides away", () => {
+      const result = report({
+        usageSources: sources({
+          global: {
+            enabledRepos: ["acme/web"],
+            defaults: { autofix: { enabled: true, allowedReviewBots: ["copilot"] } },
+          },
+          repoOverrides: [{ repo: "acme/web", settings: { autofix: { enabled: false } } }],
+        }),
+      });
+
+      expect(result.problems).toEqual([]);
+      expect(result.events.find(({ event }) => event === "pull_request_review")?.severity).toBe(
+        "recommended"
+      );
     });
 
     it("also covers repository overrides", () => {
