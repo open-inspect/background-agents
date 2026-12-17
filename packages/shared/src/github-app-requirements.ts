@@ -261,9 +261,11 @@ export function githubAppFeatureSeverity(
   usage: GitHubAppUsage
 ): GitHubAppRequirementSeverity | null {
   const webhooksOff = usage.webhookConfigured === false;
+  // Every event-driven feature is moot without a webhook URL: GitHub delivers nothing to react to.
+  // The missing URL itself is reported separately, from the usage flags.
   const optInFeature = (inUse: boolean): GitHubAppRequirementSeverity | null => {
-    if (inUse) return "required";
-    return webhooksOff ? null : "recommended";
+    if (webhooksOff) return null;
+    return inUse ? "required" : "recommended";
   };
 
   switch (feature) {
@@ -274,7 +276,7 @@ export function githubAppFeatureSeverity(
     case "autofix_reviews":
       return optInFeature(usage.autofixReviews);
     case "autofix_pr_comments":
-      return usage.autofixPrComments ? "required" : null;
+      return webhooksOff || !usage.autofixPrComments ? null : "required";
     case "check_suite_automations":
       return optInFeature(usage.automationEvents.includes("check_suite"));
     case "workflow_run_automations":
@@ -358,6 +360,8 @@ function itemSeverity(active: readonly { severity: GitHubAppRequirementSeverity 
   return active.some(({ severity }) => severity === "required") ? "required" : "recommended";
 }
 
+type PermissionUse = RequirementUse & { level: GitHubPermissionLevel };
+
 function describeUses(active: readonly ActiveUse<RequirementUse>[]): GitHubAppActiveUse[] {
   return active.map(({ use }) => ({ feature: use.feature, effect: use.effect }));
 }
@@ -394,33 +398,56 @@ export function evaluateGitHubAppRequirements(
   for (const requirement of GITHUB_APP_PERMISSION_REQUIREMENTS) {
     const active = activeUses(requirement.uses, usage);
     if (active.length === 0) continue;
-    const severity = itemSeverity(active);
-    const requiredLevel = active
-      .filter((candidate) => candidate.severity === severity)
-      .reduce<GitHubPermissionLevel>(
+    const granted = target.permissions[requirement.permission];
+
+    const pushRow = (
+      severity: GitHubAppRequirementSeverity,
+      requiredLevel: GitHubPermissionLevel,
+      rowUses: readonly ActiveUse<RequirementUse>[]
+    ) => {
+      const state: GitHubAppItemState = githubPermissionSatisfies(granted, requiredLevel)
+        ? "ok"
+        : actualLevel(granted) === null
+          ? "missing"
+          : "insufficient";
+      permissions.push({
+        permission: requirement.permission,
+        label: requirement.label,
+        severity,
+        state,
+        requiredLevel,
+        actualLevel: actualLevel(granted),
+        pendingApproval:
+          state !== "ok" &&
+          comparesInstallation &&
+          githubPermissionSatisfies(grants.app.permissions[requirement.permission], requiredLevel),
+        uses: describeUses(rowUses),
+      });
+    };
+    const highestLevel = (candidates: readonly ActiveUse<PermissionUse>[]) =>
+      candidates.reduce<GitHubPermissionLevel>(
         (highest, { use }) =>
           permissionRank(use.level) > permissionRank(highest) ? use.level : highest,
         "read"
       );
-    const granted = target.permissions[requirement.permission];
-    const state: GitHubAppItemState = githubPermissionSatisfies(granted, requiredLevel)
-      ? "ok"
-      : actualLevel(granted) === null
-        ? "missing"
-        : "insufficient";
-    permissions.push({
-      permission: requirement.permission,
-      label: requirement.label,
-      severity,
-      state,
-      requiredLevel,
-      actualLevel: actualLevel(granted),
-      pendingApproval:
-        state !== "ok" &&
-        comparesInstallation &&
-        githubPermissionSatisfies(grants.app.permissions[requirement.permission], requiredLevel),
-      uses: describeUses(active),
-    });
+
+    // The required uses set one row. Recommended uses that need a higher level than that get their
+    // own row, so meeting the requirement does not hide what the extra level would add.
+    const required = active.filter(({ severity }) => severity === "required");
+    let requiredLevel: GitHubPermissionLevel | null = null;
+    if (required.length > 0) {
+      requiredLevel = highestLevel(required);
+      const covered = active.filter(
+        ({ use }) => permissionRank(use.level) <= permissionRank(requiredLevel!)
+      );
+      pushRow("required", requiredLevel, covered);
+    }
+    const extra = active.filter(
+      ({ severity, use }) =>
+        severity === "recommended" &&
+        (requiredLevel === null || permissionRank(use.level) > permissionRank(requiredLevel))
+    );
+    if (extra.length > 0) pushRow("recommended", highestLevel(extra), extra);
   }
 
   return { events, permissions };

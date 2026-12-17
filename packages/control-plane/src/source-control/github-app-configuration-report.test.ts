@@ -49,6 +49,7 @@ function snapshot(overrides: Partial<GitHubAppSnapshot> = {}): GitHubAppSnapshot
       events: ALL_EVENTS,
       permissions: ALL_PERMISSIONS,
     },
+    installationUnreadable: false,
     otherInstallations: [],
     webhook: { url: "https://bot.example/webhooks/github" },
     deliveries: { checked: 5, failed: 0, failures: [] },
@@ -420,10 +421,8 @@ describe("buildGitHubAppConfigurationReport", () => {
       expect(result.problems).toEqual([
         expect.objectContaining({ code: "webhook_not_configured", severity: "error" }),
       ]);
-      expect(result.events.map(({ event }) => event)).toEqual([
-        "issue_comment",
-        "pull_request_review",
-      ]);
+      // Nothing is delivered without a webhook, so event rows would only restate the error.
+      expect(result.events).toEqual([]);
     });
 
     it("warns about failing deliveries", () => {
@@ -450,12 +449,58 @@ describe("buildGitHubAppConfigurationReport", () => {
       expect(result.status).toBe("warnings");
       expect(result.problems).toEqual([
         {
-          code: "webhook_deliveries_failing",
+          code: "webhook_reliability",
           severity: "warning",
-          message: expect.stringContaining("2 of the last 10"),
+          title: "Webhook Reliability",
+          message: expect.stringContaining("2 of 10 webhook deliveries failed"),
         },
       ]);
       expect(result.problems[0].message).toContain("pull_request_review.submitted answered 401");
+    });
+
+    it("reports a secret problem when every delivery failed", () => {
+      const result = report({
+        outcome: {
+          ok: true,
+          snapshot: snapshot({
+            deliveries: {
+              checked: 3,
+              failed: 3,
+              failures: [
+                {
+                  event: "pull_request",
+                  action: "opened",
+                  statusCode: 401,
+                  deliveredAt: "2026-12-17T09:00:00Z",
+                },
+              ],
+            },
+          }),
+        },
+      });
+
+      expect(result.status).toBe("action_required");
+      expect(result.problems).toEqual([
+        expect.objectContaining({
+          code: "webhook_deliveries_failing",
+          severity: "error",
+          title: "Webhook Secret",
+          message: expect.stringContaining("GITHUB_WEBHOOK_SECRET"),
+        }),
+      ]);
+    });
+
+    it("compares the App when only the installation could not be read", () => {
+      const result = report({
+        outcome: {
+          ok: true,
+          snapshot: snapshot({ installation: null, installationUnreadable: true }),
+        },
+      });
+
+      expect(result.comparedAgainst).toBe("app");
+      expect(result.problems.map(({ code }) => code)).toEqual(["github_read_incomplete"]);
+      expect(result.problems[0].message).toContain("the installation");
     });
 
     it("says what could not be read instead of reporting a clean check", () => {

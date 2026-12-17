@@ -69,19 +69,22 @@ export function GitHubIntegrationSettings() {
         title="Connection"
         description="GitHub App access used for repo discovery and scope."
       >
-        {availableRepos.length > 0 ? (
-          <p className="text-sm text-muted-foreground">
-            Repository access is available. You can limit the bot to selected repositories below.
-          </p>
-        ) : (
-          <p className="text-sm text-warning bg-warning-muted border border-warning/20 px-4 py-3 rounded-sm">
-            GitHub App is not configured or has no accessible repositories. Repository filtering is
-            currently unavailable.
-          </p>
-        )}
+        <GitHubAppConfigurationCheck
+          repositoryStatus={
+            availableRepos.length > 0 ? (
+              <p className="mb-4 text-sm text-muted-foreground">
+                Repository access is available. You can limit the bot to selected repositories
+                below.
+              </p>
+            ) : (
+              <p className="mb-4 text-sm text-warning bg-warning-muted border border-warning/20 px-4 py-3 rounded-sm">
+                GitHub App is not configured or has no accessible repositories. Repository filtering
+                is currently unavailable.
+              </p>
+            )
+          }
+        />
       </IntegrationSettingsSection>
-
-      <GitHubAppConfigurationCheck />
 
       <CommitSigningSettings />
 

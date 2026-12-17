@@ -35,6 +35,7 @@ export const GITHUB_APP_PROBLEM_CODES = [
   "installation_suspended",
   "webhook_not_configured",
   "webhook_deliveries_failing",
+  "webhook_reliability",
   "repositories_not_accessible",
   "repository_selection_limited",
   "review_bot_login_format",
@@ -44,6 +45,8 @@ export const GITHUB_APP_PROBLEM_CODES = [
 export const githubAppProblemSchema = z.object({
   code: z.enum(GITHUB_APP_PROBLEM_CODES),
   severity: z.enum(["error", "warning", "info"]),
+  /** A short heading for the problem, shown above its message. */
+  title: z.string().optional(),
   message: z.string(),
 });
 
@@ -63,6 +66,11 @@ export const githubAppConfigurationReportSchema = z.object({
         login: z.string().nullable(),
         type: z.enum(["User", "Organization", "Enterprise"]).nullable(),
       }),
+      /** The App's public page, and its avatar. */
+      htmlUrl: githubUrlSchema.nullable(),
+      iconUrl: z
+        .url({ protocol: /^https$/, hostname: /^avatars\.githubusercontent\.com$/ })
+        .nullable(),
       settingsUrl: githubUrlSchema.nullable(),
       permissionsUrl: githubUrlSchema.nullable(),
     })

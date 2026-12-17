@@ -111,9 +111,19 @@ describe("githubAppFeatureSeverity", () => {
     const off = { ...IDLE, webhookConfigured: false };
     expect(githubAppFeatureSeverity("github_bot", off)).toBeNull();
     expect(githubAppFeatureSeverity("autofix_reviews", off)).toBeNull();
-    expect(githubAppFeatureSeverity("autofix_reviews", { ...off, autofixReviews: true })).toBe(
-      "required"
-    );
+    // Autofix in use still has nothing to react to; the missing URL is reported on its own.
+    expect(
+      githubAppFeatureSeverity("autofix_reviews", { ...off, autofixReviews: true })
+    ).toBeNull();
+    expect(
+      githubAppFeatureSeverity("autofix_pr_comments", { ...off, autofixPrComments: true })
+    ).toBeNull();
+    expect(
+      githubAppFeatureSeverity("workflow_run_automations", {
+        ...off,
+        automationEvents: ["workflow_run"],
+      })
+    ).toBeNull();
   });
 
   it("treats an unreadable webhook as configured", () => {
@@ -260,32 +270,46 @@ describe("evaluateGitHubAppRequirements", () => {
     expect(event(results, "pull_request")?.state).toBe("ok");
   });
 
-  it("requires Issues read for the issue_comment event and keeps Issues write a recommendation", () => {
-    const withIssues = (level: string | undefined): GitHubAppGrant => ({
-      ...FULL_GRANT,
-      permissions: { ...FULL_GRANT.permissions, issues: level },
-    });
+  it("requires Issues read for issue_comment and reports Issues write as its own recommendation", () => {
     const evaluate = (level: string | undefined) => {
-      const installation = withIssues(level);
-      return permission(
-        evaluateGitHubAppRequirements(IDLE, { app: installation, installation }),
-        "issues"
-      );
+      const installation: GitHubAppGrant = {
+        ...FULL_GRANT,
+        permissions: { ...FULL_GRANT.permissions, issues: level },
+      };
+      return evaluateGitHubAppRequirements(IDLE, {
+        app: installation,
+        installation,
+      }).permissions.filter(({ permission: name }) => name === "issues");
     };
 
-    // issue_comment cannot be subscribed to, or delivered, without Issues read.
-    expect(evaluate(undefined)).toMatchObject({
-      severity: "required",
-      requiredLevel: "read",
-      state: "missing",
-    });
-    expect(evaluate("read")).toMatchObject({ severity: "required", state: "ok" });
-    expect(evaluate("write")).toMatchObject({ severity: "required", state: "ok" });
+    expect(evaluate(undefined)).toMatchObject([
+      { severity: "required", requiredLevel: "read", state: "missing" },
+      { severity: "recommended", requiredLevel: "write", state: "missing" },
+    ]);
+    // Granting read clears the requirement but not the recommendation.
+    expect(evaluate("read")).toMatchObject([
+      { severity: "required", requiredLevel: "read", state: "ok" },
+      {
+        severity: "recommended",
+        requiredLevel: "write",
+        state: "insufficient",
+        actualLevel: "read",
+      },
+    ]);
+    expect(evaluate("write")).toMatchObject([
+      { severity: "required", state: "ok" },
+      { severity: "recommended", state: "ok" },
+    ]);
+    // The write row lists only what write adds.
+    expect(evaluate("read")[1].uses.map(({ effect }) => effect)).toEqual([
+      expect.stringContaining("acknowledgement comments"),
+    ]);
   });
 
-  it("requires Issues read for Autofix pull request comments even without the bot", () => {
+  it("omits the Autofix pull request comment rows when the App has no webhook", () => {
     const installation: GitHubAppGrant = {
       ...FULL_GRANT,
+      events: [],
       permissions: { ...FULL_GRANT.permissions, issues: undefined },
     };
     const results = evaluateGitHubAppRequirements(
@@ -293,12 +317,8 @@ describe("evaluateGitHubAppRequirements", () => {
       { app: installation, installation }
     );
 
-    expect(permission(results, "issues")).toMatchObject({
-      severity: "required",
-      requiredLevel: "read",
-      state: "missing",
-      uses: [{ feature: "autofix_pr_comments" }],
-    });
+    expect(results.events).toEqual([]);
+    expect(permission(results, "issues")).toBeUndefined();
   });
 
   it("requires the commit status permission once an automation reports statuses", () => {

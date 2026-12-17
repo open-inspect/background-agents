@@ -33,6 +33,8 @@ function report(
       slug: "oi",
       name: "Open-Inspect",
       owner: { login: "acme", type: "Organization" },
+      htmlUrl: "https://github.com/apps/oi",
+      iconUrl: "https://avatars.githubusercontent.com/in/1?s=80",
       settingsUrl: "https://github.com/organizations/acme/settings/apps/oi",
       permissionsUrl: APP_PERMISSIONS_URL,
     },
@@ -72,8 +74,11 @@ function respondWith(body: unknown, status = 200) {
   fetchMock.mockResolvedValue({ ok: status < 400, status, json: async () => body } as Response);
 }
 
+/** The App is read on load; this waits for that, then asks for the findings. */
 async function runCheck() {
-  await userEvent.click(screen.getByRole("button", { name: "Check GitHub App configuration" }));
+  const button = await screen.findByRole("button", { name: "Check App configuration" });
+  fetchMock.mockClear();
+  await userEvent.click(button);
 }
 
 beforeEach(() => {
@@ -88,11 +93,29 @@ afterEach(() => {
 });
 
 describe("GitHubAppConfigurationCheck", () => {
-  it("shows nothing until a check is run, then posts to the BFF without a body", async () => {
+  it("lists the connected App on load, and shows findings only once a check is run", async () => {
     respondWith(report());
     render(<GitHubAppConfigurationCheck />);
 
+    expect(await screen.findByRole("link", { name: "Open-Inspect" })).toHaveAttribute(
+      "href",
+      "https://github.com/apps/oi"
+    );
+    expect(screen.getByText("App ID").nextElementSibling).toHaveTextContent("1");
+    expect(screen.getByText("Organization acme")).toBeInTheDocument();
+    expect(screen.getByText(/on acme \(Organization\)/)).toBeInTheDocument();
+    expect(screen.getByText("All repositories")).toBeInTheDocument();
+    expect(document.querySelector("img")).toHaveAttribute(
+      "src",
+      "https://avatars.githubusercontent.com/in/1?s=80"
+    );
     expect(screen.queryByText(/configured correctly/)).not.toBeInTheDocument();
+  });
+
+  it("posts to the BFF without a body when a check is run", async () => {
+    respondWith(report());
+    render(<GitHubAppConfigurationCheck />);
+
     await runCheck();
 
     expect(fetchMock).toHaveBeenCalledWith(
@@ -100,7 +123,32 @@ describe("GitHubAppConfigurationCheck", () => {
       expect.objectContaining({ method: "POST" })
     );
     expect(fetchMock.mock.calls[0][1].body).toBeUndefined();
-    expect(await screen.findByText("The GitHub App is configured correctly.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("✅ The GitHub App is configured correctly.")
+    ).toBeInTheDocument();
+  });
+
+  it("does not read the App for a viewer who cannot manage integrations", () => {
+    authorization.canManage = false;
+    render(<GitHubAppConfigurationCheck />);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("explains on load when the App cannot be read", async () => {
+    respondWith(
+      report({
+        status: "unavailable",
+        app: null,
+        installation: null,
+        webhook: null,
+        comparedAgainst: null,
+        problems: [{ code: "credentials_missing", severity: "error", message: "No credentials." }],
+      })
+    );
+    render(<GitHubAppConfigurationCheck />);
+
+    expect(await screen.findByText("No credentials.")).toBeInTheDocument();
   });
 
   it("lists a missing required event with what breaks and a link to fix it", async () => {
@@ -109,9 +157,7 @@ describe("GitHubAppConfigurationCheck", () => {
 
     await runCheck();
 
-    expect(
-      await screen.findByText("The GitHub App needs changes before everything works.")
-    ).toBeInTheDocument();
+    expect(await screen.findByText("❌ 1 issue found")).toBeInTheDocument();
     const required = screen.getByRole("heading", { name: "Required" }).parentElement!;
     expect(within(required).getByText(/Pull request reviews event/)).toBeInTheDocument();
     expect(within(required).getByText(/Not subscribed/)).toBeInTheDocument();
@@ -221,8 +267,8 @@ describe("GitHubAppConfigurationCheck", () => {
 
     await runCheck();
 
-    expect(await screen.findByText("The GitHub App could not be checked.")).toBeInTheDocument();
-    expect(screen.getByText(/must be PKCS#8/)).toBeInTheDocument();
+    expect(await screen.findByText(/could not be checked/)).toBeInTheDocument();
+    expect(screen.getAllByText(/must be PKCS#8/).length).toBeGreaterThan(0);
   });
 
   it("warns about review bot logins and counts passing checks", async () => {
@@ -244,9 +290,39 @@ describe("GitHubAppConfigurationCheck", () => {
     await runCheck();
 
     expect(await screen.findByText(/not "copilot"/)).toBeInTheDocument();
-    expect(screen.getByText("The check found issues to review.")).toBeInTheDocument();
-    expect(screen.queryByText(/recommended settings are missing/)).not.toBeInTheDocument();
+    expect(screen.getByText(/1 issue found/)).toBeInTheDocument();
     expect(screen.getByText("1 check passed")).toBeInTheDocument();
+    const passed = screen.getByRole("img", { name: "Passed" });
+    expect(passed).toHaveTextContent("✅");
+  });
+
+  it("frames partly failing webhook deliveries as a warning recommendation", async () => {
+    respondWith(
+      report({
+        status: "warnings",
+        problems: [
+          {
+            code: "webhook_reliability",
+            severity: "warning",
+            title: "Webhook Reliability",
+            message: "1 of 50 webhook deliveries failed (most recent: push answered 500).",
+          },
+        ],
+      })
+    );
+    render(<GitHubAppConfigurationCheck />);
+
+    await runCheck();
+
+    const recommended = (await screen.findByRole("heading", { name: "Recommended" }))
+      .parentElement!;
+    const card = within(recommended)
+      .getByText(/Webhook Reliability:/)
+      .closest("li")!;
+    expect(card).toHaveTextContent("1 of 50 webhook deliveries failed");
+    expect(card).toHaveClass("text-warning");
+    expect(within(card).getByRole("img", { name: "Warning" })).toHaveTextContent("⚠️");
+    expect(screen.getByText(/1 issue found/)).toBeInTheDocument();
   });
 
   it.each([
@@ -271,14 +347,14 @@ describe("GitHubAppConfigurationCheck", () => {
     expect(
       await screen.findByText("The GitHub App configuration check failed.")
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Check GitHub App configuration" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Check App configuration" })).toBeEnabled();
   });
 
   it("disables the check without integrations.manage", () => {
     authorization.canManage = false;
     render(<GitHubAppConfigurationCheck />);
 
-    expect(screen.getByRole("button", { name: "Check GitHub App configuration" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Check App configuration" })).toBeDisabled();
     expect(screen.getByText(/Managing integrations is required/)).toBeInTheDocument();
   });
 });

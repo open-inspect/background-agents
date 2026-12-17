@@ -81,8 +81,10 @@ interface GitHubAppDeliverySummary {
 
 export interface GitHubAppSnapshot {
   app: GitHubAppRegistration;
-  /** Null when the configured installation does not exist for this App. */
+  /** Null when the configured installation does not exist for this App, or could not be read. */
   installation: GitHubAppInstallationSnapshot | null;
+  /** The installation lookup failed for a reason other than the installation not existing. */
+  installationUnreadable: boolean;
   /**
    * The App's other installations, listed only to explain a missing configured one; null when that
    * listing failed, as opposed to an App that has none.
@@ -110,18 +112,38 @@ class IntrospectionFailure extends Error {
   }
 }
 
+/** Retry-After is a delay in seconds or an HTTP date; returns the moment it names, in ms. */
+function retryAfterMs(header: string | null, nowMs: number): number | null {
+  if (!header) return null;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds) && seconds >= 0) return nowMs + seconds * 1000;
+  const date = Date.parse(header);
+  return Number.isNaN(date) ? null : date;
+}
+
 function rateLimitFailure(response: Response): GitHubAppIntrospectionFailure | null {
+  const primaryExhausted = response.headers.get("x-ratelimit-remaining") === "0";
+  const retryAfter = response.headers.has("retry-after");
   const limited =
-    response.status === 429 ||
-    (response.status === 403 &&
-      (response.headers.get("x-ratelimit-remaining") === "0" ||
-        response.headers.has("retry-after")));
+    response.status === 429 || (response.status === 403 && (primaryExhausted || retryAfter));
   if (!limited) return null;
+
+  // A secondary limit is lifted by Retry-After; an exhausted primary limit by its reset time. When
+  // GitHub names both, retrying is only safe after the later one.
+  const candidates: number[] = [];
+  const retryAt = retryAfterMs(response.headers.get("retry-after"), Date.now());
+  if (retryAt !== null) candidates.push(retryAt);
   const reset = Number(response.headers.get("x-ratelimit-reset"));
+  if (primaryExhausted && Number.isFinite(reset) && reset > 0) candidates.push(reset * 1000);
   return {
     kind: "rate_limited",
-    resetAt: Number.isFinite(reset) && reset > 0 ? new Date(reset * 1000).toISOString() : null,
+    resetAt: candidates.length > 0 ? new Date(Math.max(...candidates)).toISOString() : null,
   };
+}
+
+/** Releases a response whose body is not read, so a stalled body cannot hold the connection. */
+function discardBody(response: Response): void {
+  response.body?.cancel().catch(() => undefined);
 }
 
 function ownerType(
@@ -163,8 +185,12 @@ async function appRequest<T extends z.ZodType>(
       throw new IntrospectionFailure({ kind: "unreachable" });
     }
 
-    if (allowStatus !== undefined && response.status === allowStatus) return null;
+    if (allowStatus !== undefined && response.status === allowStatus) {
+      discardBody(response);
+      return null;
+    }
     if (!response.ok) {
+      discardBody(response);
       const rateLimited = rateLimitFailure(response);
       if (rateLimited) throw new IntrospectionFailure(rateLimited);
       if (response.status === 401) {
@@ -230,9 +256,22 @@ export async function introspectGitHubApp(
 
   try {
     const installationPath = `/app/installations/${encodeURIComponent(config.installationId)}`;
-    const [app, installation, hookConfig, deliveries] = await Promise.all([
+    const [app, installationRead, hookConfig, deliveries] = await Promise.all([
       appRequest("/app", jwt, userAgent, appSchema),
-      appRequest(installationPath, jwt, userAgent, installationSchema, 404),
+      // Credentials that read /app are good, so a failure here says nothing about the App itself:
+      // it must not discard the App's own grants.
+      appRequest(installationPath, jwt, userAgent, installationSchema, 404).then(
+        (value) => ({ value, unreadable: false }),
+        (error: unknown) => {
+          if (
+            error instanceof IntrospectionFailure &&
+            error.failure.kind === "authentication_failed"
+          ) {
+            throw error;
+          }
+          return { value: null, unreadable: true };
+        }
+      ),
       optionalRequest("/app/hook/config", jwt, userAgent, hookConfigSchema),
       optionalRequest(
         `/app/hook/deliveries?per_page=${RECENT_DELIVERIES_LIMIT}`,
@@ -242,9 +281,11 @@ export async function introspectGitHubApp(
       ),
     ]);
     if (!app) throw new IntrospectionFailure({ kind: "github_error", status: null });
+    const installation = installationRead.value;
+    const installationUnreadable = installationRead.unreadable;
 
     let otherInstallations: GitHubAppSnapshot["otherInstallations"] = [];
-    if (!installation) {
+    if (!installation && !installationUnreadable) {
       const listed = await optionalRequest(
         `/app/installations?per_page=${INSTALLATION_LIST_LIMIT}`,
         jwt,
@@ -280,6 +321,7 @@ export async function introspectGitHubApp(
           events: installation.events,
           permissions: installation.permissions,
         },
+        installationUnreadable,
         otherInstallations,
         webhook: hookConfig ? { url: hookConfig.url || null } : null,
         deliveries: deliveries ? summarizeDeliveries(deliveries) : null,

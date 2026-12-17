@@ -112,6 +112,7 @@ describe("introspectGitHubApp", () => {
           events: ["pull_request", "issue_comment"],
           permissions: { contents: "write", metadata: "read", issues: "write" },
         },
+        installationUnreadable: false,
         otherInstallations: [],
         webhook: { url: "https://bot.example/webhooks/github" },
         deliveries: {
@@ -282,7 +283,24 @@ describe("introspectGitHubApp", () => {
   });
 
   it.each([
-    ["a secondary 429", new Response("", { status: 429, headers: { "retry-after": "30" } }), null],
+    [
+      "a secondary 429",
+      new Response("", { status: 429, headers: { "retry-after": "600" } }),
+      "2026-12-17T12:10:00.000Z",
+    ],
+    ["a 429 with no delay", new Response("", { status: 429 }), null],
+    [
+      "a secondary limit that outlasts the primary reset",
+      new Response("", {
+        status: 429,
+        headers: {
+          "retry-after": "600",
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": String(Date.parse("2026-12-17T12:01:00Z") / 1000),
+        },
+      }),
+      "2026-12-17T12:10:00.000Z",
+    ],
     [
       "an exhausted primary limit",
       new Response("", {
@@ -293,13 +311,49 @@ describe("introspectGitHubApp", () => {
     ],
     [
       "a 403 with retry-after",
-      new Response("", { status: 403, headers: { "retry-after": "5" } }),
-      null,
+      new Response("", { status: 403, headers: { "retry-after": "30" } }),
+      "2026-12-17T12:00:30.000Z",
     ],
   ])("classifies %s as a rate limit", async (_name, response, resetAt) => {
-    stubGitHub({ ...healthyRoutes(), "/app": response });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-17T12:00:00Z"));
+    try {
+      stubGitHub({ ...healthyRoutes(), "/app": response });
 
-    expect(await run()).toEqual({ ok: false, failure: { kind: "rate_limited", resetAt } });
+      expect(await run()).toEqual({ ok: false, failure: { kind: "rate_limited", resetAt } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the App's grants when only the installation read fails", async () => {
+    stubGitHub({
+      ...healthyRoutes(),
+      "/app/installations/777": new Response("", { status: 503 }),
+    });
+
+    const result = await run();
+
+    expect(result).toMatchObject({
+      ok: true,
+      snapshot: {
+        app: { id: "12345" },
+        installation: null,
+        installationUnreadable: true,
+      },
+    });
+  });
+
+  it("does not mistake a 404 installation for an unreadable one", async () => {
+    stubGitHub({
+      ...healthyRoutes(),
+      "/app/installations/777": new Response("", { status: 404 }),
+    });
+
+    expect(await run()).toMatchObject({
+      ok: true,
+      snapshot: { installation: null, installationUnreadable: false },
+    });
   });
 
   it("does not mistake an ordinary 403 for a rate limit", async () => {

@@ -208,6 +208,11 @@ function installationProblems(
   const problems: GitHubAppProblem[] = [];
   const { installation } = snapshot;
 
+  if (!installation && snapshot.installationUnreadable) {
+    // Not a missing installation: GitHub failed to answer, which incompleteReadProblem reports.
+    return problems;
+  }
+
   if (!installation) {
     const others = snapshot.otherInstallations;
     const alternatives = !others
@@ -263,17 +268,22 @@ function installationProblems(
 /** What the best-effort reads could not fetch, so a partial report is not mistaken for a clean one. */
 function incompleteReadProblem(snapshot: GitHubAppSnapshot): GitHubAppProblem | null {
   const unread = [
+    snapshot.installationUnreadable && "the installation",
     snapshot.webhook === null && "the webhook configuration",
     snapshot.deliveries === null && "recent webhook deliveries",
     snapshot.installation === null &&
       snapshot.otherInstallations === null &&
       "the App's other installations",
-  ].filter((name): name is string => name !== false);
+  ].filter((name): name is string => typeof name === "string");
   if (unread.length === 0) return null;
   return {
     code: "github_read_incomplete",
     severity: "warning",
-    message: `GitHub did not return ${unread.join(", ")}, so those checks were skipped. Run the check again.`,
+    message: `GitHub did not return ${unread.join(", ")}, so those checks were skipped${
+      snapshot.installationUnreadable
+        ? " and the App's own events and permissions were compared instead of the installation's"
+        : ""
+    }. Run the check again.`,
   };
 }
 
@@ -304,11 +314,22 @@ function webhookProblems(snapshot: GitHubAppSnapshot, usage: GitHubAppUsage): Gi
   const deliveries = snapshot.deliveries;
   if (deliveries && deliveries.failed > 0) {
     const recent = deliveries.failures[0];
-    problems.push({
-      code: "webhook_deliveries_failing",
-      severity: "warning",
-      message: `${deliveries.failed} of the last ${deliveries.checked} webhook deliveries failed (most recent: ${recent.event}${recent.action ? `.${recent.action}` : ""} answered ${recent.statusCode || "no response"}). Check the webhook secret and that the GitHub bot is deployed.`,
-    });
+    const latest = `most recent: ${recent.event}${recent.action ? `.${recent.action}` : ""} answered ${recent.statusCode || "no response"}`;
+    problems.push(
+      deliveries.failed === deliveries.checked
+        ? {
+            code: "webhook_deliveries_failing",
+            severity: "error",
+            title: "Webhook Secret",
+            message: `Every one of the last ${deliveries.checked} webhook deliveries failed (${latest}). The webhook secret configured on the App most likely does not match the GitHub bot's GITHUB_WEBHOOK_SECRET; if it does, check that the GitHub bot is deployed.`,
+          }
+        : {
+            code: "webhook_reliability",
+            severity: "warning",
+            title: "Webhook Reliability",
+            message: `${deliveries.failed} of ${deliveries.checked} webhook deliveries failed (${latest}). Review the App's recent deliveries in its Advanced settings.`,
+          }
+    );
   }
   return problems;
 }
@@ -381,6 +402,9 @@ export function buildGitHubAppConfigurationReport(
       slug: app.slug,
       name: app.name,
       owner: { login: app.ownerLogin, type: app.ownerType },
+      htmlUrl:
+        app.slug && SLUG_PATTERN.test(app.slug) ? `https://github.com/apps/${app.slug}` : null,
+      iconUrl: `https://avatars.githubusercontent.com/in/${encodeURIComponent(app.id)}?s=80`,
       settingsUrl,
       permissionsUrl: settingsUrl && `${settingsUrl}/permissions`,
     },
