@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { controlPlaneUserFetch } from "@/lib/control-plane";
+import { fetchPublicSessionMedia, isGitHubImageProxyRequest } from "@/lib/public-media";
 
 const ARTIFACT_ID_PATTERN = /^[A-Za-z0-9-]+$/;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9-]+$/;
@@ -19,19 +20,53 @@ export async function GET(
   try {
     const range = request.headers.get("Range");
     const mediaPath = `/sessions/${sessionId}/media/${artifactId}`;
-    const response = range
-      ? await controlPlaneUserFetch(mediaPath, { headers: { Range: range } })
-      : await controlPlaneUserFetch(mediaPath);
+    let response: Response;
+    let servedWithoutSession = false;
+    if (isGitHubImageProxyRequest(request.headers)) {
+      response = await fetchPublicSessionMedia(mediaPath, {
+        audience: "github-image-proxy",
+        range,
+      });
+      servedWithoutSession = true;
+    } else {
+      response = range
+        ? await controlPlaneUserFetch(mediaPath, { headers: { Range: range } })
+        : await controlPlaneUserFetch(mediaPath);
+      if (response.status === 401 || response.status === 403) {
+        // No usable session: serve the media only if the workspace makes it public. Otherwise the
+        // refusal above stands.
+        const publicResponse = await fetchPublicSessionMedia(mediaPath, {
+          audience: "anonymous",
+          range,
+        });
+        if (publicResponse.ok) {
+          response = publicResponse;
+          servedWithoutSession = true;
+        } else {
+          await publicResponse.body?.cancel();
+        }
+      }
+    }
     if (!response.ok) {
       const errorText = await response.text();
       console.error(`Failed to fetch media: ${errorText}`);
-      return NextResponse.json({ error: "Failed to fetch media" }, { status: response.status });
+      const errorHeaders = new Headers();
+      const contentRange = response.headers.get("Content-Range");
+      // A 416 reports the object size here, which the caller needs to retry with a valid range.
+      if (contentRange) errorHeaders.set("Content-Range", contentRange);
+      return NextResponse.json(
+        { error: "Failed to fetch media" },
+        { status: response.status, headers: errorHeaders }
+      );
     }
 
-    const headers = new Headers({
-      "Cache-Control": "private, no-store",
-      Vary: "Cookie",
-    });
+    // A copy served without a session may be shared, so it must not be stored: tightening the
+    // setting takes effect on the next fetch.
+    const headers = new Headers(
+      servedWithoutSession
+        ? { "Cache-Control": "no-store" }
+        : { "Cache-Control": "private, no-store", Vary: "Cookie" }
+    );
 
     for (const headerName of ["Content-Type", "Content-Range", "Accept-Ranges", "ETag"]) {
       const headerValue = response.headers.get(headerName);

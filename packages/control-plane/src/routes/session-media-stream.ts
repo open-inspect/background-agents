@@ -1,6 +1,12 @@
+import {
+  mediaAccessPermits,
+  PUBLIC_MEDIA_AUDIENCES,
+} from "@open-inspect/shared/types/security-settings";
 import { Hono } from "hono";
+import { z } from "zod";
 import { admit } from "../routing/admit";
 import type { ControlPlaneHonoEnv } from "../routing/hono-env";
+import { SecuritySettingsStore } from "../db/security-settings";
 import { createLogger } from "../logger";
 import { isSupportedScreenshotMimeType, isSupportedVideoMimeType } from "../media";
 import type { NormalizedArtifactResponse } from "../session/artifacts";
@@ -13,7 +19,13 @@ import {
   createStoredObjectResponse,
 } from "./responses/stored-object-response";
 import { getSessionArtifactFromRuntime } from "./session-media-artifacts";
-import { error, GITHUB_USER_OR_SERVICE_ROUTE, requireSession } from "./shared";
+import {
+  error,
+  GITHUB_USER_OR_SERVICE_ROUTE,
+  NO_AUTHORIZATION,
+  requireSession,
+  SCM_AGNOSTIC_WEB_SERVICE_ROUTE,
+} from "./shared";
 import { type SessionRouteContext, dispatchSession } from "./session-route";
 const logger = createLogger("router:session-media");
 
@@ -149,4 +161,37 @@ sessionMediaStreamRoutes.get(
     }),
   }),
   (c) => dispatchSession(c, handleMediaGet)
+);
+
+const publicMediaAudienceSchema = z.enum(PUBLIC_MEDIA_AUDIENCES);
+
+async function handlePublicMediaGet(
+  request: Request,
+  env: Env,
+  params: { audience: string; id: string; artifactId: string },
+  ctx: SessionRouteContext
+): Promise<Response> {
+  const audience = publicMediaAudienceSchema.safeParse(params.audience);
+  const settings = await new SecuritySettingsStore(ctx.db).get();
+  if (!audience.success || !mediaAccessPermits(settings.mediaAccess, audience.data)) {
+    // Indistinguishable from a missing artifact, so the setting never reveals which media exists.
+    return error("Media artifact not found", 404);
+  }
+  return handleMediaGet(request, env, params, ctx);
+}
+
+/**
+ * Session media for a caller without a browser session. The web app calls this for a request it
+ * recognized as GitHub's image proxy, or for one with no usable session, naming which in
+ * `:audience`; whether the workspace serves that audience is decided here, from the stored
+ * security setting.
+ */
+sessionMediaStreamRoutes.get(
+  "/internal/public-media/:audience/sessions/:id/media/:artifactId",
+  admit({
+    ...SCM_AGNOSTIC_WEB_SERVICE_ROUTE,
+    authorization: NO_AUTHORIZATION,
+    cacheControl: "no-store",
+  }),
+  (c) => dispatchSession(c, handlePublicMediaGet)
 );
