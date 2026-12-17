@@ -708,6 +708,12 @@ describe("GITHUB_AUTOFIX_KNOWN_REVIEW_BOTS", () => {
     });
   });
 
+  it("includes CodeRabbit Code Review", () => {
+    expect(GITHUB_AUTOFIX_KNOWN_REVIEW_BOTS.map((bot) => bot.login)).toEqual(
+      expect.arrayContaining(["coderabbitai[bot]"])
+    );
+  });
+
   it("lists unique, normalized bot logins that match how Autofix compares them", () => {
     const logins = GITHUB_AUTOFIX_KNOWN_REVIEW_BOTS.map((bot) => bot.login);
 

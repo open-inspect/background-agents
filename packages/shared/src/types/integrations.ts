@@ -71,6 +71,7 @@ export const GITHUB_AUTOFIX_DEFAULTS: ResolvedGitHubAutofixSettings = {
  */
 export const GITHUB_AUTOFIX_KNOWN_REVIEW_BOTS = [
   { name: "GitHub Copilot code review", login: "copilot-pull-request-reviewer[bot]" },
+  { name: "CodeRabbit", login: "coderabbitai[bot]" },
 ] as const;
 
 /** Overridable behavior settings for the GitHub bot. Used at both global and repo levels. */
