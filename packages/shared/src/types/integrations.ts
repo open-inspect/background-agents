@@ -64,6 +64,110 @@ export const GITHUB_AUTOFIX_DEFAULTS: ResolvedGitHubAutofixSettings = {
   maxAttemptsPerPrPer24Hours: GITHUB_AUTOFIX_DEFAULT_ATTEMPT_LIMIT,
 };
 
+/**
+ * When the GitHub bot reviews a pull request on its own, without a review request:
+ * - `on_open`: once, when a non-draft pull request is opened.
+ * - `every_commit`: when a pull request is opened and on every push to it, drafts included.
+ * - `every_commit_when_ready`: on open and every push while the pull request is not a draft,
+ *   and when a draft is marked ready for review.
+ */
+export const GITHUB_REVIEW_TIMINGS = [
+  "on_open",
+  "every_commit",
+  "every_commit_when_ready",
+] as const;
+export type GitHubReviewTiming = (typeof GITHUB_REVIEW_TIMINGS)[number];
+
+/** Most skipped-branch patterns one settings level may hold. */
+export const MAX_GITHUB_REVIEW_SKIPPED_BRANCH_PATTERNS = 20;
+/** Longest skipped-branch pattern, in characters. */
+export const MAX_GITHUB_REVIEW_SKIPPED_BRANCH_PATTERN_LENGTH = 200;
+
+/** Compiles a skipped-branch pattern, or returns null when it is not a valid regular expression. */
+export function compileGitHubReviewBranchPattern(pattern: string): RegExp | null {
+  try {
+    return new RegExp(pattern);
+  } catch {
+    return null;
+  }
+}
+
+const githubReviewBranchPatternSchema = z
+  .string()
+  .trim()
+  .min(1, "Skipped branch patterns must not be empty")
+  .max(
+    MAX_GITHUB_REVIEW_SKIPPED_BRANCH_PATTERN_LENGTH,
+    `Skipped branch patterns must be at most ${MAX_GITHUB_REVIEW_SKIPPED_BRANCH_PATTERN_LENGTH} characters`
+  )
+  .refine((pattern) => compileGitHubReviewBranchPattern(pattern) !== null, {
+    message: "Skipped branch patterns must be valid regular expressions",
+  });
+
+/** Overridable settings for GitHub bot reviews. */
+export const githubReviewSettingsSchema = z.strictObject({
+  timing: z.enum(GITHUB_REVIEW_TIMINGS).optional(),
+  /**
+   * Spend, in US dollars, across a pull request's GitHub bot reviews after which the bot stops
+   * starting automated reviews of it. Null for no limit. Requested reviews still run.
+   */
+  costLimitUsd: z.number().positive().finite().nullable().optional(),
+  /**
+   * Regular expressions matched against a branch name. Automated reviews skip pull requests
+   * from a matching branch, and merge queue commits on a matching branch get a passing
+   * `open-inspect/review` status, so the check can stay required in a merge queue.
+   */
+  skippedBranchPatterns: z
+    .array(githubReviewBranchPatternSchema)
+    .max(MAX_GITHUB_REVIEW_SKIPPED_BRANCH_PATTERNS)
+    .optional(),
+});
+
+export type GitHubReviewSettings = z.infer<typeof githubReviewSettingsSchema>;
+
+export interface ResolvedGitHubReviewSettings {
+  timing: GitHubReviewTiming;
+  /** A positive spend limit in US dollars, or null for no limit. */
+  costLimitUsd: number | null;
+  skippedBranchPatterns: string[];
+}
+
+export const GITHUB_REVIEW_DEFAULTS: ResolvedGitHubReviewSettings = {
+  timing: "on_open",
+  costLimitUsd: null,
+  skippedBranchPatterns: [],
+};
+
+/** Fills unset review settings from `GITHUB_REVIEW_DEFAULTS`. */
+export function resolveGitHubReviewSettings(
+  settings: GitHubReviewSettings | undefined
+): ResolvedGitHubReviewSettings {
+  return {
+    timing: settings?.timing ?? GITHUB_REVIEW_DEFAULTS.timing,
+    costLimitUsd:
+      settings?.costLimitUsd !== undefined
+        ? settings.costLimitUsd
+        : GITHUB_REVIEW_DEFAULTS.costLimitUsd,
+    skippedBranchPatterns:
+      settings?.skippedBranchPatterns ?? GITHUB_REVIEW_DEFAULTS.skippedBranchPatterns,
+  };
+}
+
+/**
+ * Returns the first pattern that matches `branch`, or null. `branch` is a branch name, not a ref:
+ * a leading `refs/heads/` is removed first. Patterns that do not compile never match.
+ */
+export function matchGitHubReviewSkippedBranch(
+  branch: string,
+  patterns: readonly string[]
+): string | null {
+  const name = branch.startsWith("refs/heads/") ? branch.slice("refs/heads/".length) : branch;
+  for (const pattern of patterns) {
+    if (compileGitHubReviewBranchPattern(pattern)?.test(name)) return pattern;
+  }
+  return null;
+}
+
 /** Overridable behavior settings for the GitHub bot. Used at both global and repo levels. */
 export const githubBotSettingsSchema = z.strictObject({
   autoReviewOnOpen: z.boolean().optional(),
@@ -87,6 +191,7 @@ export const githubBotSettingsSchema = z.strictObject({
   codeReviewInstructions: z.string().optional(),
   commentActionInstructions: z.string().optional(),
   autofix: githubAutofixSettingsSchema.optional(),
+  reviews: githubReviewSettingsSchema.optional(),
 });
 
 export type GitHubBotSettings = z.infer<typeof githubBotSettingsSchema>;

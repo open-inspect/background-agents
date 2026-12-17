@@ -6,6 +6,7 @@ import {
   DEFAULT_MAX_CONCURRENT_CHILD_SESSIONS,
   DEFAULT_MAX_TOTAL_CHILD_SESSIONS,
   DEFAULT_LINEAR_UNBOUND_CHANNELS,
+  resolveGitHubReviewSettings,
   type EnvironmentSettingsIntegrationId,
   type IntegrationConfigurationStatus,
   type IntegrationId,
@@ -503,6 +504,7 @@ async function handleGetResolvedConfig(
         additionalTriggerUsers: githubSettings.additionalTriggerUsers ?? [],
         codeReviewInstructions: githubSettings.codeReviewInstructions ?? null,
         commentActionInstructions: githubSettings.commentActionInstructions ?? null,
+        reviews: resolveGitHubReviewSettings(githubSettings.reviews),
       },
     });
   }

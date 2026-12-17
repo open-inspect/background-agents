@@ -1,8 +1,11 @@
 import { TEST_MODELS } from "@open-inspect/shared/models";
+import { GITHUB_REVIEW_DEFAULTS } from "@open-inspect/shared/types/integrations";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type {
   Env,
+  MergeGroupChecksRequestedPayload,
   PullRequestOpenedPayload,
+  PullRequestUpdatedPayload,
   ReviewRequestedPayload,
   IssueCommentPayload,
   ReviewCommentPayload,
@@ -44,10 +47,13 @@ const defaultConfig: ResolvedGitHubConfig = {
   additionalTriggerUsers: [],
   codeReviewInstructions: null,
   commentActionInstructions: null,
+  reviews: GITHUB_REVIEW_DEFAULTS,
 };
 
 import {
-  handlePullRequestOpened,
+  handlePullRequestAutoReview,
+  handleMergeGroupChecksRequested,
+  MERGE_QUEUE_SKIPPED_DESCRIPTION,
   handleReviewRequested,
   handleIssueComment,
   handleReviewComment,
@@ -380,7 +386,12 @@ describe("GitHub routing", () => {
 
   it("keeps auto-review workspace-level without a routing lookup", async () => {
     const env = createMockEnv();
-    await handlePullRequestOpened(env, createMockLogger(), pullRequestOpenedPayload, "trace-auto");
+    await handlePullRequestAutoReview(
+      env,
+      createMockLogger(),
+      pullRequestOpenedPayload,
+      "trace-auto"
+    );
 
     const cpFetch = getControlPlaneFetch(env);
     expect(cpFetch.mock.calls.some(([url]) => String(url).includes("/github/route?"))).toBe(false);
@@ -396,7 +407,12 @@ describe("GitHub routing", () => {
     const env = createMockEnv();
     mockControlPlaneResponse(env, /\/github\/route\?/, respond);
     expect(
-      await handlePullRequestOpened(env, createMockLogger(), pullRequestOpenedPayload, "trace-auto")
+      await handlePullRequestAutoReview(
+        env,
+        createMockLogger(),
+        pullRequestOpenedPayload,
+        "trace-auto"
+      )
     ).toMatchObject({ outcome: "processed", handler_action: "auto_review" });
     const cpFetch = getControlPlaneFetch(env);
     expect(cpFetch.mock.calls.some(([url]) => String(url).includes("/github/route?"))).toBe(false);
@@ -410,7 +426,7 @@ describe.each([
   {
     name: "auto-review",
     run: (env: Env, log: Logger) =>
-      handlePullRequestOpened(env, log, pullRequestOpenedPayload, "trace-denial"),
+      handlePullRequestAutoReview(env, log, pullRequestOpenedPayload, "trace-denial"),
   },
 ])("session creation refusals: $name", ({ run }) => {
   it.each([
@@ -896,12 +912,12 @@ describe.each([
   });
 });
 
-describe("handlePullRequestOpened", () => {
+describe("handlePullRequestAutoReview (opened)", () => {
   it("creates session, posts reaction, and sends code review prompt", async () => {
     const env = createMockEnv();
     const log = createMockLogger();
 
-    const result = await handlePullRequestOpened(env, log, pullRequestOpenedPayload, "trace-0");
+    const result = await handlePullRequestAutoReview(env, log, pullRequestOpenedPayload, "trace-0");
 
     expect(result).toEqual({
       outcome: "processed",
@@ -961,7 +977,7 @@ describe("handlePullRequestOpened", () => {
     const log = createMockLogger();
 
     await expect(
-      handlePullRequestOpened(env, log, pullRequestOpenedPayload, "trace-0")
+      handlePullRequestAutoReview(env, log, pullRequestOpenedPayload, "trace-0")
     ).rejects.toThrow("Session creation failed: invalid response");
 
     expect(sessionFlowCalls(env)).toHaveLength(2);
@@ -975,7 +991,7 @@ describe("handlePullRequestOpened", () => {
       pull_request: { ...pullRequestOpenedPayload.pull_request, draft: true },
     };
 
-    const result = await handlePullRequestOpened(env, log, payload, "trace-0");
+    const result = await handlePullRequestAutoReview(env, log, payload, "trace-0");
 
     expect(result).toEqual({ outcome: "skipped", skip_reason: "draft_pr" });
     expect(generateInstallationToken).not.toHaveBeenCalled();
@@ -1003,7 +1019,7 @@ describe("handlePullRequestOpened", () => {
       },
     };
 
-    const result = await handlePullRequestOpened(env, log, payload, "trace-0");
+    const result = await handlePullRequestAutoReview(env, log, payload, "trace-0");
 
     expect(result).toEqual({
       outcome: "processed",
@@ -1035,7 +1051,7 @@ describe("handlePullRequestOpened", () => {
       },
     };
 
-    await handlePullRequestOpened(env, log, payload, "trace-0");
+    await handlePullRequestAutoReview(env, log, payload, "trace-0");
 
     const content = promptSendBody(getControlPlaneFetch(env)).content;
     // The reviewer App is not the PR's author, so GitHub accepts an approval.
@@ -1063,7 +1079,7 @@ describe("handlePullRequestOpened", () => {
       },
     };
 
-    await handlePullRequestOpened(env, log, payload, "trace-0");
+    await handlePullRequestAutoReview(env, log, payload, "trace-0");
 
     expect(promptSendBody(getControlPlaneFetch(env)).content).toContain('"event": "COMMENT"');
   });
@@ -1072,7 +1088,7 @@ describe("handlePullRequestOpened", () => {
     const env = createMockEnv();
     const log = createMockLogger();
 
-    await handlePullRequestOpened(env, log, pullRequestOpenedPayload, "trace-0");
+    await handlePullRequestAutoReview(env, log, pullRequestOpenedPayload, "trace-0");
 
     expect(promptSendBody(getControlPlaneFetch(env)).content).not.toContain("review-token");
   });
@@ -1097,7 +1113,7 @@ describe("handlePullRequestOpened", () => {
       },
     };
 
-    const result = await handlePullRequestOpened(env, log, payload, "trace-0");
+    const result = await handlePullRequestAutoReview(env, log, payload, "trace-0");
 
     expect(result).toEqual({ outcome: "skipped", skip_reason: "sender_not_allowed" });
     expect(generateInstallationToken).not.toHaveBeenCalled();
@@ -1112,7 +1128,7 @@ describe("handlePullRequestOpened", () => {
     const env = createMockEnv();
     const log = createMockLogger();
 
-    const result = await handlePullRequestOpened(env, log, pullRequestOpenedPayload, "trace-0");
+    const result = await handlePullRequestAutoReview(env, log, pullRequestOpenedPayload, "trace-0");
 
     expect(result).toEqual({ outcome: "skipped", skip_reason: "auto_review_disabled" });
     expect(generateInstallationToken).not.toHaveBeenCalled();
@@ -1128,7 +1144,7 @@ describe("handlePullRequestOpened", () => {
     const env = createMockEnv();
     const log = createMockLogger();
 
-    const result = await handlePullRequestOpened(env, log, pullRequestOpenedPayload, "trace-0");
+    const result = await handlePullRequestAutoReview(env, log, pullRequestOpenedPayload, "trace-0");
 
     expect(result).toEqual({ outcome: "skipped", skip_reason: "repo_not_enabled" });
     expect(generateInstallationToken).not.toHaveBeenCalled();
@@ -1145,7 +1161,7 @@ describe("handlePullRequestOpened", () => {
     const env = createMockEnv();
     const log = createMockLogger();
 
-    const result = await handlePullRequestOpened(
+    const result = await handlePullRequestAutoReview(
       env,
       log,
       pullRequestOpenedPayload,
@@ -1165,7 +1181,7 @@ describe("handlePullRequestOpened", () => {
     const env = createMockEnv();
     const log = createMockLogger();
 
-    await handlePullRequestOpened(env, log, pullRequestOpenedPayload, "trace-0");
+    await handlePullRequestAutoReview(env, log, pullRequestOpenedPayload, "trace-0");
 
     const cpFetch = getControlPlaneFetch(env);
     const sessionBody = sessionCreateBody(cpFetch);
@@ -1181,7 +1197,7 @@ describe("handlePullRequestOpened", () => {
     const env = createMockEnv();
     const log = createMockLogger();
 
-    await handlePullRequestOpened(env, log, pullRequestOpenedPayload, "trace-0");
+    await handlePullRequestAutoReview(env, log, pullRequestOpenedPayload, "trace-0");
 
     const cpFetch = getControlPlaneFetch(env);
     const sessionBody = sessionCreateBody(cpFetch);
@@ -1468,7 +1484,12 @@ describe("review session marking", () => {
       action: "auto_review",
       githubReview: true,
       run: (env: Env) =>
-        handlePullRequestOpened(env, createMockLogger(), pullRequestOpenedPayload, "trace-mark"),
+        handlePullRequestAutoReview(
+          env,
+          createMockLogger(),
+          pullRequestOpenedPayload,
+          "trace-mark"
+        ),
     },
     {
       action: "review command",
@@ -1548,7 +1569,7 @@ describe("bot login matching", () => {
       },
     };
 
-    await handlePullRequestOpened(env, createMockLogger(), payload, "trace-case");
+    await handlePullRequestAutoReview(env, createMockLogger(), payload, "trace-case");
 
     expect(promptSendBody(getControlPlaneFetch(env)).content).toContain('"event": "COMMENT"');
   });
@@ -2038,7 +2059,7 @@ describe("integration config", () => {
     expect(sessionCreateBody(getControlPlaneFetch(env)).harness).toBe("claude");
 
     const env2 = createMockEnv();
-    await handlePullRequestOpened(
+    await handlePullRequestAutoReview(
       env2,
       createMockLogger(),
       pullRequestOpenedPayload,
@@ -2126,7 +2147,7 @@ describe("integration config", () => {
     {
       name: "pull request opened",
       run: (env: Env, log: Logger) =>
-        handlePullRequestOpened(env, log, pullRequestOpenedPayload, "trace-mismatch"),
+        handlePullRequestAutoReview(env, log, pullRequestOpenedPayload, "trace-mismatch"),
     },
   ])("refuses a harness/model mismatch for $name", async ({ run }) => {
     vi.mocked(getGitHubConfig).mockResolvedValue({
@@ -2313,7 +2334,12 @@ describe("integration config", () => {
     const env = createMockEnv();
     const log = createMockLogger();
 
-    const result = await handlePullRequestOpened(env, log, appOpenedPayload, "trace-app-unlisted");
+    const result = await handlePullRequestAutoReview(
+      env,
+      log,
+      appOpenedPayload,
+      "trace-app-unlisted"
+    );
 
     expect(result).toEqual({ outcome: "skipped", skip_reason: "sender_insufficient_permission" });
     expect(getControlPlaneFetch(env)).not.toHaveBeenCalled();
@@ -2328,7 +2354,12 @@ describe("integration config", () => {
     const env = createMockEnv();
     const log = createMockLogger();
 
-    const result = await handlePullRequestOpened(env, log, appOpenedPayload, "trace-app-listed");
+    const result = await handlePullRequestAutoReview(
+      env,
+      log,
+      appOpenedPayload,
+      "trace-app-listed"
+    );
 
     expect(result).toMatchObject({ outcome: "processed", handler_action: "auto_review" });
     expect(checkSenderPermission).not.toHaveBeenCalled();
@@ -2364,13 +2395,13 @@ describe("integration config", () => {
     const env = createMockEnv();
     const log = createMockLogger();
 
-    const result = await handlePullRequestOpened(env, log, appOpenedPayload, "trace-add-al");
+    const result = await handlePullRequestAutoReview(env, log, appOpenedPayload, "trace-add-al");
 
     expect(result).toEqual({ outcome: "skipped", skip_reason: "sender_not_allowed" });
     expect(getControlPlaneFetch(env)).not.toHaveBeenCalled();
   });
 
-  it("handlePullRequestOpened rejects sender not in allowedTriggerUsers", async () => {
+  it("handlePullRequestAutoReview rejects sender not in allowedTriggerUsers", async () => {
     vi.mocked(getGitHubConfig).mockResolvedValue({
       ...defaultConfig,
       allowedTriggerUsers: ["someone-else"],
@@ -2378,7 +2409,7 @@ describe("integration config", () => {
     const env = createMockEnv();
     const log = createMockLogger();
 
-    const result = await handlePullRequestOpened(
+    const result = await handlePullRequestAutoReview(
       env,
       log,
       pullRequestOpenedPayload,
@@ -2438,7 +2469,7 @@ describe("integration config", () => {
     expect(promptBody.content).toContain("Run tests first.");
   });
 
-  it("codeReviewInstructions flows into review prompt (handlePullRequestOpened)", async () => {
+  it("codeReviewInstructions flows into review prompt (handlePullRequestAutoReview)", async () => {
     vi.mocked(getGitHubConfig).mockResolvedValue({
       ...defaultConfig,
       codeReviewInstructions: "Check for SQL injection.",
@@ -2446,7 +2477,7 @@ describe("integration config", () => {
     const env = createMockEnv();
     const log = createMockLogger();
 
-    await handlePullRequestOpened(env, log, pullRequestOpenedPayload, "trace-pr-instr");
+    await handlePullRequestAutoReview(env, log, pullRequestOpenedPayload, "trace-pr-instr");
 
     const cpFetch = getControlPlaneFetch(env);
     const promptBody = promptSendBody(cpFetch);
@@ -2855,7 +2886,7 @@ describe("default environment targets", () => {
       },
     });
 
-    const result = await handlePullRequestOpened(
+    const result = await handlePullRequestAutoReview(
       env,
       log,
       pullRequestOpenedPayload,
@@ -2966,7 +2997,7 @@ describe("review commit status", () => {
       },
     };
 
-    await handlePullRequestOpened(env, createMockLogger(), payload, "trace-auto");
+    await handlePullRequestAutoReview(env, createMockLogger(), payload, "trace-auto");
 
     expect(postCommitStatus).toHaveBeenCalledWith(
       expect.any(String),
@@ -3112,4 +3143,305 @@ describe("review commit status", () => {
 
     expect(postCommitStatus).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("review settings", () => {
+  const COST_URL = "https://internal/github/reviews/cost";
+
+  function withReviews(reviews: Partial<ResolvedGitHubConfig["reviews"]>) {
+    vi.mocked(getGitHubConfig).mockResolvedValue({
+      ...defaultConfig,
+      reviews: { ...GITHUB_REVIEW_DEFAULTS, ...reviews },
+    });
+  }
+
+  function updated(
+    action: PullRequestUpdatedPayload["action"],
+    draft = false
+  ): PullRequestUpdatedPayload {
+    return {
+      ...pullRequestOpenedPayload,
+      action,
+      pull_request: { ...pullRequestOpenedPayload.pull_request, draft },
+    };
+  }
+
+  function opened(draft: boolean): PullRequestOpenedPayload {
+    return {
+      ...pullRequestOpenedPayload,
+      pull_request: { ...pullRequestOpenedPayload.pull_request, draft },
+    };
+  }
+
+  describe.each([
+    {
+      timing: "on_open",
+      cases: [
+        { payload: opened(false), outcome: "processed" },
+        { payload: opened(true), outcome: "draft_pr" },
+        { payload: updated("synchronize"), outcome: "auto_review_timing" },
+        { payload: updated("ready_for_review"), outcome: "auto_review_timing" },
+      ],
+    },
+    {
+      timing: "every_commit",
+      cases: [
+        { payload: opened(false), outcome: "processed" },
+        { payload: opened(true), outcome: "processed" },
+        { payload: updated("synchronize"), outcome: "processed" },
+        { payload: updated("synchronize", true), outcome: "processed" },
+        { payload: updated("ready_for_review"), outcome: "auto_review_timing" },
+      ],
+    },
+    {
+      timing: "every_commit_when_ready",
+      cases: [
+        { payload: opened(false), outcome: "processed" },
+        { payload: opened(true), outcome: "draft_pr" },
+        { payload: updated("synchronize"), outcome: "processed" },
+        { payload: updated("synchronize", true), outcome: "draft_pr" },
+        { payload: updated("ready_for_review"), outcome: "processed" },
+      ],
+    },
+  ] as const)("timing $timing", ({ timing, cases }) => {
+    it.each(cases)(
+      "$payload.action (draft: $payload.pull_request.draft) → $outcome",
+      async ({ payload, outcome }) => {
+        withReviews({ timing });
+        const env = createMockEnv();
+
+        const result = await handlePullRequestAutoReview(
+          env,
+          createMockLogger(),
+          payload,
+          "trace-timing"
+        );
+
+        if (outcome === "processed") {
+          expect(result).toMatchObject({ outcome: "processed", handler_action: "auto_review" });
+          expect(promptSendBody(getControlPlaneFetch(env)).content).toContain("Pull Request #42");
+        } else {
+          expect(result).toEqual({ outcome: "skipped", skip_reason: outcome });
+          expect(getControlPlaneFetch(env)).not.toHaveBeenCalled();
+          expect(postReaction).not.toHaveBeenCalled();
+        }
+      }
+    );
+  });
+
+  it("still needs auto-review enabled for timing to review a push", async () => {
+    vi.mocked(getGitHubConfig).mockResolvedValue({
+      ...defaultConfig,
+      autoReviewOnOpen: false,
+      reviews: { ...GITHUB_REVIEW_DEFAULTS, timing: "every_commit" },
+    });
+
+    const result = await handlePullRequestAutoReview(
+      createMockEnv(),
+      createMockLogger(),
+      updated("synchronize"),
+      "trace-disabled"
+    );
+
+    expect(result).toEqual({ outcome: "skipped", skip_reason: "auto_review_disabled" });
+  });
+
+  it("skips an automated review of a pull request from a skipped branch without a status", async () => {
+    withReviews({ skippedBranchPatterns: ["^release/", "^feature/"] });
+    const env = createMockEnv();
+    const log = createMockLogger();
+
+    const result = await handlePullRequestAutoReview(env, log, opened(false), "trace-branch");
+
+    expect(result).toEqual({ outcome: "skipped", skip_reason: "branch_skipped" });
+    expect(postCommitStatus).not.toHaveBeenCalled();
+    expect(getControlPlaneFetch(env)).not.toHaveBeenCalled();
+    expect(log.debug).toHaveBeenCalledWith(
+      "handler.auto_review_skipped",
+      expect.objectContaining({ pattern: "^feature/" })
+    );
+  });
+
+  it("still runs a requested review of a pull request from a skipped branch", async () => {
+    withReviews({ skippedBranchPatterns: ["^feature/"], costLimitUsd: 1 });
+    const env = createMockEnv();
+
+    const result = await handleReviewRequested(
+      env,
+      createMockLogger(),
+      reviewRequestedPayload,
+      "trace-requested"
+    );
+
+    expect(result).toMatchObject({ outcome: "processed", handler_action: "review" });
+    expect(getControlPlaneFetch(env).mock.calls.some(([url]) => url === COST_URL)).toBe(false);
+  });
+
+  it("pauses automated reviews once the pull request's review spend reaches the limit", async () => {
+    withReviews({ costLimitUsd: 10 });
+    const env = createMockEnv();
+    mockControlPlaneResponse(env, /\/github\/reviews\/cost$/, () =>
+      Response.json({ totalCostUsd: 10 })
+    );
+    const log = createMockLogger();
+
+    const result = await handlePullRequestAutoReview(env, log, opened(false), "trace-cost");
+
+    expect(result).toEqual({ outcome: "skipped", skip_reason: "review_cost_limit_reached" });
+    const costCall = getControlPlaneFetch(env).mock.calls.find(([url]) => url === COST_URL)!;
+    expect(JSON.parse(costCall[1].body)).toEqual({ repositoryId: 99, pullNumber: 42 });
+    expect(costCall[1].signal).toBeInstanceOf(AbortSignal);
+    expect(new Headers(costCall[1].headers).has("X-OpenInspect-Actor")).toBe(false);
+    expect(
+      getControlPlaneFetch(env).mock.calls.some(([url]) => url === "https://internal/sessions")
+    ).toBe(false);
+    expect(log.info).toHaveBeenCalledWith(
+      "handler.review_cost_limit_reached",
+      expect.objectContaining({ spent_usd: 10, cost_limit_usd: 10 })
+    );
+  });
+
+  it("reviews while the pull request's review spend is under the limit", async () => {
+    withReviews({ costLimitUsd: 10 });
+    const env = createMockEnv();
+    mockControlPlaneResponse(env, /\/github\/reviews\/cost$/, () =>
+      Response.json({ totalCostUsd: 9.99 })
+    );
+
+    const result = await handlePullRequestAutoReview(
+      env,
+      createMockLogger(),
+      opened(false),
+      "trace-cost"
+    );
+
+    expect(result).toMatchObject({ outcome: "processed" });
+  });
+
+  it("reviews when the spend lookup fails", async () => {
+    withReviews({ costLimitUsd: 10 });
+    const env = createMockEnv();
+    mockControlPlaneResponse(
+      env,
+      /\/github\/reviews\/cost$/,
+      () => new Response("unavailable", { status: 503 })
+    );
+    const log = createMockLogger();
+
+    const result = await handlePullRequestAutoReview(env, log, opened(false), "trace-cost");
+
+    expect(result).toMatchObject({ outcome: "processed" });
+    expect(log.warn).toHaveBeenCalledWith("handler.review_cost_lookup_failed", expect.anything());
+  });
+
+  it("makes no spend lookup without a limit", async () => {
+    const env = createMockEnv();
+
+    await handlePullRequestAutoReview(env, createMockLogger(), opened(false), "trace-cost");
+
+    expect(getControlPlaneFetch(env).mock.calls.some(([url]) => url === COST_URL)).toBe(false);
+  });
+});
+
+describe("handleMergeGroupChecksRequested", () => {
+  const mergeGroupPayload: MergeGroupChecksRequestedPayload = {
+    action: "checks_requested",
+    merge_group: {
+      head_sha: "def456",
+      head_ref: "refs/heads/gh-readonly-queue/main/pr-42-abc123",
+    },
+    repository: { id: 99, owner: { login: "acme" }, name: "widgets", private: false },
+  };
+
+  it("passes the review check on a merge queue branch that matches a skipped pattern", async () => {
+    vi.mocked(getGitHubConfig).mockResolvedValue({
+      ...defaultConfig,
+      reviews: { ...GITHUB_REVIEW_DEFAULTS, skippedBranchPatterns: ["^gh-readonly-queue/"] },
+    });
+
+    const result = await handleMergeGroupChecksRequested(
+      createMockEnv(),
+      createMockLogger(),
+      mergeGroupPayload,
+      "trace-mq"
+    );
+
+    expect(result).toEqual({ outcome: "skipped", skip_reason: "merge_queue_branch_skipped" });
+    // A failed config lookup must stay retryable, not read as a disabled repository.
+    expect(getGitHubConfig).toHaveBeenCalledWith(
+      expect.anything(),
+      "acme/widgets",
+      expect.anything(),
+      {
+        throwOnLookupFailure: true,
+      }
+    );
+    expect(postCommitStatus).toHaveBeenCalledWith(
+      "test-installation-token",
+      {
+        repositoryPath: "acme/widgets",
+        sha: "def456",
+        state: "success",
+        context: "open-inspect/review",
+        description: MERGE_QUEUE_SKIPPED_DESCRIPTION,
+      },
+      "Open-Inspect"
+    );
+  });
+
+  it("writes nothing when no pattern matches", async () => {
+    vi.mocked(getGitHubConfig).mockResolvedValue({
+      ...defaultConfig,
+      reviews: { ...GITHUB_REVIEW_DEFAULTS, skippedBranchPatterns: ["^release/"] },
+    });
+
+    const result = await handleMergeGroupChecksRequested(
+      createMockEnv(),
+      createMockLogger(),
+      mergeGroupPayload,
+      "trace-mq"
+    );
+
+    expect(result).toEqual({ outcome: "skipped", skip_reason: "branch_not_skipped" });
+    expect(generateInstallationToken).not.toHaveBeenCalled();
+    expect(postCommitStatus).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing for a repository outside the bot's scope", async () => {
+    vi.mocked(getGitHubConfig).mockResolvedValue({
+      ...defaultConfig,
+      enabledRepos: ["acme/other"],
+      reviews: { ...GITHUB_REVIEW_DEFAULTS, skippedBranchPatterns: ["^gh-readonly-queue/"] },
+    });
+
+    const result = await handleMergeGroupChecksRequested(
+      createMockEnv(),
+      createMockLogger(),
+      mergeGroupPayload,
+      "trace-mq"
+    );
+
+    expect(result).toEqual({ outcome: "skipped", skip_reason: "repo_not_enabled" });
+    expect(postCommitStatus).not.toHaveBeenCalled();
+  });
+
+  it.each([500, 429, 403, null])(
+    "throws on a status write answered %s so the delivery stays redeliverable",
+    async (status) => {
+      vi.mocked(getGitHubConfig).mockResolvedValue({
+        ...defaultConfig,
+        reviews: { ...GITHUB_REVIEW_DEFAULTS, skippedBranchPatterns: ["^gh-readonly-queue/"] },
+      });
+      vi.mocked(postCommitStatus).mockResolvedValue(status);
+
+      await expect(
+        handleMergeGroupChecksRequested(
+          createMockEnv(),
+          createMockLogger(),
+          mergeGroupPayload,
+          "trace-mq"
+        )
+      ).rejects.toThrow("Merge queue skip status failed");
+    }
+  );
 });

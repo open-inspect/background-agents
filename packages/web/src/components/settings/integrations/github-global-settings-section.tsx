@@ -204,6 +204,10 @@ export function GlobalSettingsSection({
         ...(codeReviewInstructions ? { codeReviewInstructions } : {}),
         ...(commentActionInstructions ? { commentActionInstructions } : {}),
         ...(settings?.defaults?.autofix !== undefined || autofixTouched ? { autofix } : {}),
+        // Edited on the Reviews & Approvals page; saving this section keeps them.
+        ...(settings?.defaults?.reviews !== undefined
+          ? { reviews: settings.defaults.reviews }
+          : {}),
       },
     };
 

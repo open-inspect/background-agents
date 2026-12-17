@@ -46,6 +46,18 @@ export const pullRequestOpenedPayloadSchema = z.object({
   sender: githubSenderSchema,
 });
 
+/** A push to a pull request, or a draft marked ready: the events review timing can act on. */
+export const pullRequestUpdatedPayloadSchema = pullRequestOpenedPayloadSchema.extend({
+  action: z.enum(["synchronize", "ready_for_review"]),
+});
+
+/** A merge queue asking for checks on the commit it built. */
+export const mergeGroupChecksRequestedPayloadSchema = z.object({
+  action: z.literal("checks_requested"),
+  merge_group: z.object({ head_sha: z.string().min(1), head_ref: z.string().min(1) }),
+  repository: repositorySchema,
+});
+
 export const reviewRequestedPayloadSchema = z.object({
   action: z.literal("review_requested"),
   pull_request: pullRequestSchema,
@@ -109,6 +121,10 @@ export const webhookActionPayloadSchema = z
   .passthrough();
 
 export type PullRequestOpenedPayload = z.infer<typeof pullRequestOpenedPayloadSchema>;
+export type PullRequestUpdatedPayload = z.infer<typeof pullRequestUpdatedPayloadSchema>;
+export type MergeGroupChecksRequestedPayload = z.infer<
+  typeof mergeGroupChecksRequestedPayloadSchema
+>;
 export type ReviewRequestedPayload = z.infer<typeof reviewRequestedPayloadSchema>;
 export type IssueCommentPayload = z.infer<typeof issueCommentPayloadSchema>;
 export type ReviewCommentPayload = z.infer<typeof reviewCommentPayloadSchema>;

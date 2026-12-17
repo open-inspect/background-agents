@@ -369,6 +369,36 @@ describe("IntegrationSettingsStore", () => {
       }
     );
 
+    it("stores review settings and drops duplicate branch patterns", async () => {
+      await store.setGlobal("github", {
+        defaults: {
+          reviews: {
+            timing: "every_commit_when_ready",
+            costLimitUsd: 10,
+            skippedBranchPatterns: ["^gh-readonly-queue/", " ^gh-readonly-queue/ "],
+          },
+        },
+      });
+
+      const result = await store.getGlobal("github");
+      expect(result?.defaults?.reviews).toEqual({
+        timing: "every_commit_when_ready",
+        costLimitUsd: 10,
+        skippedBranchPatterns: ["^gh-readonly-queue/"],
+      });
+    });
+
+    it.each([{ timing: "hourly" }, { costLimitUsd: 0 }, { skippedBranchPatterns: ["("] }])(
+      "rejects invalid review settings %o",
+      async (reviews) => {
+        await expect(
+          store.setGlobal("github", {
+            defaults: { reviews: reviews as never },
+          })
+        ).rejects.toThrow(IntegrationSettingsValidationError);
+      }
+    );
+
     it("rejects non-array defaults.allowedTriggerUsers", async () => {
       await expect(
         store.setGlobal("github", {
@@ -666,6 +696,24 @@ describe("IntegrationSettingsStore", () => {
         reviewsEnabled: false,
         allowedReviewBots: ["trusted[bot]"],
         maxAttemptsPerPrPer24Hours: 5,
+      });
+    });
+
+    it("merges repository review fields over the global review settings", async () => {
+      await store.setGlobal("github", {
+        defaults: {
+          reviews: { timing: "every_commit", costLimitUsd: 10, skippedBranchPatterns: ["^a/"] },
+        },
+      });
+      await store.setRepoSettings("github", "acme/widgets", {
+        reviews: { costLimitUsd: null },
+      });
+
+      const config = await store.getResolvedConfig("github", "acme/widgets");
+      expect(config.settings.reviews).toEqual({
+        timing: "every_commit",
+        costLimitUsd: null,
+        skippedBranchPatterns: ["^a/"],
       });
     });
 

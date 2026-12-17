@@ -373,6 +373,26 @@ export const githubReviewSupersedeResponseSchema = z.object({
 
 export type GitHubReviewSupersedeResponse = z.infer<typeof githubReviewSupersedeResponseSchema>;
 
+/**
+ * Control-plane path the github-bot calls, actorless, before an automated review: it returns what
+ * the pull request's GitHub bot reviews have cost so far, for the per-PR review cost limit.
+ */
+export const GITHUB_REVIEW_COST_PATH = "/github/reviews/cost";
+
+export const githubReviewCostRequestSchema = z.strictObject({
+  repositoryId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  pullNumber: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+});
+
+export type GitHubReviewCostRequest = z.infer<typeof githubReviewCostRequestSchema>;
+
+export const githubReviewCostResponseSchema = z.object({
+  /** Total cost in US dollars of every GitHub bot review session of the pull request. */
+  totalCostUsd: z.number().nonnegative(),
+});
+
+export type GitHubReviewCostResponse = z.infer<typeof githubReviewCostResponseSchema>;
+
 /** Error code of the 409 the control plane returns for a github-bot prompt to a displaced review. */
 export const REVIEW_SUPERSEDED_CODE = "review_superseded";
 

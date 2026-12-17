@@ -17,6 +17,8 @@ import {
   type IntegrationSettingsMap,
   type GitHubAutofixSettings,
   type GitHubBotSettings,
+  type GitHubReviewSettings,
+  githubReviewSettingsSchema,
   type LinearBotSettings,
   type CodeServerSettings,
   type VncSettings,
@@ -68,6 +70,9 @@ const SLACK_MENTIONS_POLICIES = ["allow", "escape", "strip"] as const;
 /** Codes of settings rejections a client should recognize. */
 export type IntegrationSettingsValidationCode =
   "provider_not_connected" | "classification_model_required" | "classification_model_unsupported";
+
+/** GitHub settings groups whose repository overrides merge field by field into the global group. */
+const GITHUB_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set(["autofix", "reviews"]);
 
 export class IntegrationSettingsValidationError extends Error {
   constructor(
@@ -420,7 +425,7 @@ export class IntegrationSettingsStore {
         if (value !== undefined) {
           settings[key] =
             integrationId === "github" &&
-            key === "autofix" &&
+            GITHUB_NESTED_SETTINGS_KEYS.has(key) &&
             typeof settings[key] === "object" &&
             settings[key] !== null &&
             !Array.isArray(settings[key]) &&
@@ -746,7 +751,33 @@ export class IntegrationSettingsStore {
       };
     }
 
+    if (settings.reviews !== undefined) {
+      normalized = {
+        ...normalized,
+        reviews: this.validateAndNormalizeGitHubReviewSettings(settings.reviews),
+      };
+    }
+
     return normalized;
+  }
+
+  private validateAndNormalizeGitHubReviewSettings(value: unknown): GitHubReviewSettings {
+    const parsed = githubReviewSettingsSchema.safeParse(value);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const path = ["reviews", ...(issue?.path ?? [])].join(".");
+      throw new IntegrationSettingsValidationError(
+        `${path}: ${issue?.message ?? "invalid review settings"}`
+      );
+    }
+    const { timing, costLimitUsd, skippedBranchPatterns } = parsed.data;
+    return {
+      ...(timing !== undefined ? { timing } : {}),
+      ...(costLimitUsd !== undefined ? { costLimitUsd } : {}),
+      ...(skippedBranchPatterns !== undefined
+        ? { skippedBranchPatterns: Array.from(new Set(skippedBranchPatterns)) }
+        : {}),
+    };
   }
 
   private validateAndNormalizeGitHubAutofixSettings(value: unknown): GitHubAutofixSettings {

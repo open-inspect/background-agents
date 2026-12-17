@@ -256,7 +256,8 @@ export async function postCommitStatus(
     state: CommitStatusState;
     context: string;
     description: string;
-    targetUrl: string;
+    /** Omitted when the status has nothing to link to. */
+    targetUrl?: string;
   },
   userAgent: string = DEFAULT_APP_NAME
 ): Promise<number | null> {
@@ -270,7 +271,7 @@ export async function postCommitStatus(
           state: params.state,
           context: params.context,
           description: params.description,
-          target_url: params.targetUrl,
+          ...(params.targetUrl !== undefined ? { target_url: params.targetUrl } : {}),
         }),
         signal: AbortSignal.timeout(GITHUB_API_REQUEST_TIMEOUT_MS),
       }
