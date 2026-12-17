@@ -296,6 +296,17 @@ describe("GitHubIntegrationSettings", () => {
     expect(screen.getByRole("heading", { name: "Connection", level: 3 })).toBeInTheDocument();
   });
 
+  it("offers the GitHub App configuration check beside the connection status", () => {
+    setupSWR({ global: null });
+
+    render(<GitHubIntegrationSettings />);
+
+    expect(
+      screen.getByRole("heading", { name: "App configuration", level: 3 })
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check GitHub App configuration" })).toBeEnabled();
+  });
+
   it("saves the selected repository allowlist", async () => {
     const user = userEvent.setup();
     setupSWR({ global: null, availableRepos: [repo("Group/Subgroup/Repository")] });

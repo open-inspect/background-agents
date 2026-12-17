@@ -9,6 +9,7 @@ import type { EnrichedRepository } from "@open-inspect/shared/types/repository-c
 import { useEnabledModels } from "@/hooks/use-enabled-models";
 import { IntegrationSettingsSkeleton } from "./integration-settings-skeleton";
 import { CommitSigningSettings } from "./commit-signing-settings";
+import { GitHubAppConfigurationCheck } from "./github-app-configuration-check";
 import { GlobalSettingsSection } from "./github-global-settings-section";
 import { RepoOverridesSection, type RepoSettingsEntry } from "./github-repo-overrides-section";
 import { IntegrationSettingsSection } from "./integration-settings-section";
@@ -79,6 +80,8 @@ export function GitHubIntegrationSettings() {
           </p>
         )}
       </IntegrationSettingsSection>
+
+      <GitHubAppConfigurationCheck />
 
       <CommitSigningSettings />
 
