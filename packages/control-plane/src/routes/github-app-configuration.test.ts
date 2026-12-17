@@ -105,6 +105,7 @@ function snapshot(overrides: Partial<GitHubAppSnapshot> = {}): GitHubAppSnapshot
       suspendedAt: null,
       ...GRANTED,
     },
+    installationUnreadable: false,
     otherInstallations: [],
     webhook: { url: "https://bot.example/webhooks/github" },
     deliveries: { checked: 3, failed: 0, failures: [] },
