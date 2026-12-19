@@ -1,6 +1,7 @@
 import { ManagedMcpGatewayFixture } from "./test/fixtures/managed-mcp-gateway";
 import { OAuthClientMetadataFixture } from "./test/fixtures/oauth-client-metadata";
-import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
+import { loadD1MigrationSnapshot } from "./test/support/d1-snapshot";
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import path from "path";
 import { webcrypto } from "node:crypto";
@@ -40,7 +41,7 @@ export default defineConfig({
   },
   plugins: [
     cloudflareTest(async () => {
-      const migrations = await readD1Migrations(migrationsPath);
+      const { migrations, snapshotSql } = await loadD1MigrationSnapshot(migrationsPath);
       const mcpFixture = new ManagedMcpGatewayFixture();
       const oauthClients = new OAuthClientMetadataFixture();
       let mcpExchangeStarted = false;
@@ -220,6 +221,7 @@ export default defineConfig({
             // TEST_MODELS run on the noop provider; the test setup connects it.
             ENABLE_NOOP_PROVIDER: "true",
             TEST_MIGRATIONS: migrations,
+            TEST_DB_SNAPSHOT: snapshotSql,
           },
         },
       };
