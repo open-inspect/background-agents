@@ -188,6 +188,61 @@ class TestBindRecovery:
 
 class TestStaleSendRecovery:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("buffered_first", [False, True], ids=["direct", "flush"])
+    @pytest.mark.parametrize("early_ack", [False, True], ids=["pending", "acked"])
+    async def test_successful_stale_write_replays_only_unacknowledged_critical(
+        self, buffered_first, early_ack
+    ):
+        forwarder = make_forwarder()
+        original = GatedWs()
+        event = {"type": "execution_complete", "messageId": "msg-late"}
+        if buffered_first:
+            await forwarder.send(event)
+            writing = asyncio.create_task(forwarder.bind(original))
+        else:
+            await forwarder.bind(original)
+            writing = asyncio.create_task(forwarder.send(event))
+        await settle()
+        assert original.message_ids() == ["msg-late"]
+
+        forwarder.unbind()
+        replacement = open_ws()
+        binding = asyncio.create_task(forwarder.bind(replacement))
+        await settle()
+        assert sent_events(replacement) == []
+
+        if early_ack:
+            assert forwarder.acknowledge("execution_complete:msg-late")
+
+        # A local write completing on the old socket does not imply a remote ACK.
+        original.release(0)
+        await asyncio.gather(writing, binding)
+        assert sent_events(replacement) == ([] if early_ack else original.calls)
+        if not early_ack:
+            assert forwarder.acknowledge("execution_complete:msg-late")
+        next_ws = open_ws()
+        await forwarder.bind(next_ws)
+        assert sent_events(next_ws) == []
+
+    @pytest.mark.asyncio
+    async def test_stale_success_does_not_replay_a_newer_event_with_the_same_ack_id(self):
+        forwarder = make_forwarder()
+        original = GatedWs()
+        await forwarder.bind(original)
+        writing = asyncio.create_task(
+            forwarder.send({"type": "error", "messageId": "msg-1", "error": "first"})
+        )
+        await settle()
+        forwarder.unbind()
+        replacement = open_ws()
+        await forwarder.bind(replacement)
+        await forwarder.send({"type": "error", "messageId": "msg-1", "error": "second"})
+        original.release(0)
+        assert await writing is True
+        assert [e["error"] for e in sent_events(replacement)] == ["second"]
+        assert forwarder.acknowledge("error:msg-1")
+
+    @pytest.mark.asyncio
     async def test_send_failure_after_rebind_drains_through_new_connection(self):
         """A wedged send can fail only after the watchdog already bound and
         flushed a replacement connection; the event must be delivered on the
