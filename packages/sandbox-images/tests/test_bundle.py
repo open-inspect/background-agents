@@ -243,6 +243,9 @@ def test_one_hash_covers_payload_builder_and_deployment(checkout, source):
         "package-lock.json",
         "packages/control-plane/src/logger.ts",
         "packages/control-plane/src/sandbox/request-deadline.ts",
+        "packages/control-plane/src/sandbox/runtime-manifest.ts",
+        "packages/control-plane/src/sandbox/providers/vercel/bootstrap.ts",
+        "packages/control-plane/src/sandbox/providers/vercel/client.ts",
         "packages/shared/src/logger.ts",
     ],
 )
@@ -251,6 +254,13 @@ def test_vercel_transitive_build_inputs_are_covered(checkout, source):
     path = checkout / source
     path.write_text(path.read_text() + "\n")
     assert plan_image(checkout, "vercel")["buildHash"] != before
+
+
+def test_vercel_hash_ignores_control_plane_provider_adapter(checkout):
+    before = plan_image(checkout, "vercel")["buildHash"]
+    path = checkout / "packages/control-plane/src/sandbox/providers/vercel/provider.ts"
+    path.write_text(path.read_text() + "\n")
+    assert plan_image(checkout, "vercel")["buildHash"] == before
 
 
 @pytest.mark.parametrize(
