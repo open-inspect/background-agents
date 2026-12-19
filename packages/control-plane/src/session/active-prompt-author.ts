@@ -20,6 +20,11 @@ export const activePromptAuthorSchema = z.object({
    * for an Autofix turn or an author without an account.
    */
   promptAccountUserId: z.string().nullable().optional(),
+  /**
+   * The automation whose run queued the active prompt; null for any other prompt. Only the
+   * scheduler can attach the callback context it comes from, so a caller cannot claim it.
+   */
+  automationId: z.string().nullable().optional(),
 });
 
 export type ActivePromptAuthor = z.infer<typeof activePromptAuthorSchema>;

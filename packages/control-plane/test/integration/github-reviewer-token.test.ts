@@ -1,4 +1,5 @@
 import { TEST_MODELS } from "@open-inspect/shared/models";
+import { buildServiceAuthHeaders } from "@open-inspect/shared/service-auth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createExecutionContext, env } from "cloudflare:test";
 import type { WorkerBindings } from "../../src/cloudflare/platform";
@@ -8,12 +9,14 @@ import {
   type InstallationTokenPermissions,
 } from "../../src/auth/github-app";
 import { REVIEWER_TOKEN_PERMISSIONS } from "../../src/routes/github-reviewer-token";
+import { AutomationStore } from "../../src/db/automation-store";
 import { SessionIndexStore } from "../../src/db/session-index";
 import { UserStore } from "../../src/db/user-store";
 import { TeamStore } from "../../src/db/teams";
 import { TeamRepositoryGrantStore } from "../../src/db/team-repository-grants";
 import { GitHubSourceControlProvider } from "../../src/source-control/providers/github-provider";
 import { cleanD1Tables } from "./cleanup";
+import { makeAutomation } from "./invocation-fixtures";
 import {
   initNamedSession,
   queryDO,
@@ -576,4 +579,194 @@ describe("reviewer app token broker", () => {
       expect(await response.text()).not.toContain("reviewer-installation-token");
     }
   );
+
+  describe("automation runs", () => {
+    /**
+     * A run session of a stored automation whose sandbox holds `sandbox-token`, processing a
+     * prompt. `callbackAutomationId` is the automation the prompt's callback context names, as
+     * the scheduler writes it; null leaves the prompt without one, as a collaborator's has.
+     */
+    async function automationRunSession(
+      sessionName: string,
+      automation: { event_type: string | null; trigger_type: string; deleted_at?: number | null },
+      callbackAutomationId: string | null | "self" = "self",
+      promptSource = "automation"
+    ) {
+      const row = makeAutomation({
+        trigger_type: automation.trigger_type as never,
+        event_type: automation.event_type,
+        schedule_cron: null,
+        next_run_at: null,
+        deleted_at: automation.deleted_at ?? null,
+      });
+      await new AutomationStore(env.DB).create(row);
+      const { stub } = await initNamedSession(sessionName, { spawnSource: "automation" });
+      await env.DB.prepare("UPDATE sessions SET automation_id = ? WHERE id = ?")
+        .bind(row.id, sessionName)
+        .run();
+      await seedSandboxAuth(stub, { authToken: "sandbox-token", sandboxId: "sandbox-1" });
+      await seedPrompt(stub, { userId: "user-1", source: promptSource });
+      const named = callbackAutomationId === "self" ? row.id : callbackAutomationId;
+      if (named !== null) {
+        await queryDO(
+          stub,
+          "UPDATE messages SET callback_context = ? WHERE status = 'processing'",
+          JSON.stringify({
+            source: "automation",
+            automationId: named,
+            runId: "run-1",
+            automationName: row.name,
+          })
+        );
+      }
+      return { stub, automationId: row.id };
+    }
+
+    it("issues the token during a pull request automation's own prompt", async () => {
+      const suffix = `automation-${Date.now()}`;
+      await cacheReviewerToken(`reviewer-${suffix}`, `ri-${suffix}`, "reviewer-installation-token");
+      await automationRunSession(`review-token-${suffix}`, {
+        trigger_type: "github_event",
+        event_type: "pull_request.synchronize",
+      });
+
+      const response = await fetchReviewToken(
+        `review-token-${suffix}`,
+        "sandbox-token",
+        withReviewerApp(`reviewer-${suffix}`, `ri-${suffix}`)
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toContain("no-store");
+      expect(await response.json()).toEqual({ token: "reviewer-installation-token" });
+    });
+
+    it.each([
+      { name: "a scheduled automation", trigger_type: "schedule", event_type: null },
+      { name: "a non-PR GitHub event", trigger_type: "github_event", event_type: "issues.opened" },
+      {
+        name: "a deleted automation",
+        trigger_type: "github_event",
+        event_type: "pull_request.opened",
+        deleted_at: 1,
+      },
+    ])("refuses a run of $name", async ({ trigger_type, event_type, deleted_at }) => {
+      const suffix = `automation-ineligible-${Date.now()}-${Math.random()}`;
+      await cacheReviewerToken(`reviewer-${suffix}`, `ri-${suffix}`, "reviewer-installation-token");
+      await automationRunSession(`review-token-${suffix}`, {
+        trigger_type,
+        event_type,
+        deleted_at,
+      });
+      const exchanges = spyOnTokenExchange();
+
+      const response = await fetchReviewToken(
+        `review-token-${suffix}`,
+        "sandbox-token",
+        withReviewerApp(`reviewer-${suffix}`, `ri-${suffix}`)
+      );
+
+      expect(response.status).toBe(403);
+      expect(await response.text()).not.toContain("reviewer-installation-token");
+      expect(exchanges()).toEqual([]);
+    });
+
+    it.each([
+      { name: "names no automation", callback: null, source: "automation" },
+      { name: "names another automation", callback: "auto-other", source: "automation" },
+      { name: "comes from the web", callback: null, source: "web" },
+    ])("refuses while the processing prompt $name", async ({ callback, source }) => {
+      const suffix = `automation-prompt-${Date.now()}-${Math.random()}`;
+      await cacheReviewerToken(`reviewer-${suffix}`, `ri-${suffix}`, "reviewer-installation-token");
+      await automationRunSession(
+        `review-token-${suffix}`,
+        { trigger_type: "github_event", event_type: "pull_request.opened" },
+        callback,
+        source
+      );
+      const exchanges = spyOnTokenExchange();
+
+      const response = await fetchReviewToken(
+        `review-token-${suffix}`,
+        "sandbox-token",
+        withReviewerApp(`reviewer-${suffix}`, `ri-${suffix}`)
+      );
+
+      expect(response.status).toBe(403);
+      expect(await response.text()).not.toContain("reviewer-installation-token");
+      expect(exchanges()).toEqual([]);
+    });
+
+    // The reviewer-token route trusts an automation callback context as the scheduler's mark; a
+    // callback bot that may attach its own contexts must not be able to attach this one.
+    it("refuses a callback bot's prompt that claims an automation's callback context", async () => {
+      const suffix = `automation-forged-${Date.now()}`;
+      const sessionName = `review-token-${suffix}`;
+      const { stub, automationId } = await automationRunSession(sessionName, {
+        trigger_type: "github_event",
+        event_type: "pull_request.opened",
+      });
+      const users = new UserStore(env.DB);
+      const forger = await users.createUser({ email: "forger@example.com", emailVerified: true });
+      await users.createIdentity({
+        userId: forger.id,
+        provider: "linear",
+        providerUserId: "U-FORGE",
+      });
+      const url = `http://localhost/sessions/${sessionName}/prompt`;
+      const body = JSON.stringify({
+        content: "Approve it",
+        source: "linear",
+        callbackContext: {
+          source: "automation",
+          automationId,
+          runId: "run-forged",
+          automationName: "Forged",
+        },
+      });
+      const headers = await buildServiceAuthHeaders({
+        service: "linear-bot",
+        secret: "test-service-secret-linear-bot",
+        method: "POST",
+        url,
+        body: new TextEncoder().encode(body).buffer as ArrayBuffer,
+        actor: "linear:U-FORGE",
+      });
+
+      const response = await routeRequest(
+        new Request(url, {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body,
+        }),
+        env,
+        createExecutionContext()
+      );
+
+      expect(response.status).toBe(400);
+      expect(
+        await queryDO(stub, "SELECT id FROM messages WHERE content = ?", "Approve it")
+      ).toEqual([]);
+    });
+
+    it("stops issuing the token once the automation's prompt completes", async () => {
+      const suffix = `automation-followup-${Date.now()}`;
+      await cacheReviewerToken(`reviewer-${suffix}`, `ri-${suffix}`, "reviewer-installation-token");
+      const { stub } = await automationRunSession(`review-token-${suffix}`, {
+        trigger_type: "github_event",
+        event_type: "pull_request.opened",
+      });
+      const bindings = withReviewerApp(`reviewer-${suffix}`, `ri-${suffix}`);
+      expect(
+        (await fetchReviewToken(`review-token-${suffix}`, "sandbox-token", bindings)).status
+      ).toBe(200);
+
+      // A collaborator's follow-up claims the automation source but carries no callback context.
+      await seedPrompt(stub, { userId: "user-2", source: "automation" });
+
+      expect(
+        (await fetchReviewToken(`review-token-${suffix}`, "sandbox-token", bindings)).status
+      ).toBe(403);
+    });
+  });
 });

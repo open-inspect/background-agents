@@ -150,18 +150,37 @@ The agent fetches a short-lived installation token from
 `GET /sessions/:id/review-token?repository=<owner>/<name>` using its sandbox token immediately
 before submitting the review, naming the repository it is about to review. The route authenticates
 the caller against that session, issues the token only to sessions the GitHub bot created for a
-review request or auto-review (an `@mention` session, or any other session's sandbox, gets 403),
-issues it only while that session is processing the GitHub bot's own review prompt (a follow-up
-prompt from a collaborator, whether from the web, a personal access token, Slack or Linear, cannot
-mint it, and neither can a session with no prompt in progress), and scopes it to the repository
-under review, which must be a member of the session (otherwise 403) within the owner team's
-repository grants. The token is minted with only the `pull_requests: write` permission, and
-responses carry `Cache-Control: no-store`. Only the review POST of an auto-review or a review
-request uses this credential; `@mention` responses and every other GitHub call keep their existing
-credential. With no reviewer App configured, the endpoint returns 404 and the prompt omits the token
-fetch. When the GitHub bot has a reviewer login, any token-fetch failure, including that 404 from
-missing or partial reviewer credentials, stops the review: the agent does not retry the POST with
-any other credential and instead reports the failure in its final response.
+review request or auto-review, or to a pull request automation's run (described below; an `@mention`
+session, or any other session's sandbox, gets 403), issues it only while that session is processing
+the GitHub bot's own review prompt or the automation's own prompt (a follow-up prompt from a
+collaborator, whether from the web, a personal access token, Slack or Linear, cannot mint it, and
+neither can a session with no prompt in progress), and scopes it to the repository under review,
+which must be a member of the session (otherwise 403) within the owner team's repository grants. The
+token is minted with only the `pull_requests: write` permission, and responses carry
+`Cache-Control: no-store`. Only the review POST of an auto-review, a review request or a pull
+request automation's review uses this credential; `@mention` responses and every other GitHub call
+keep their existing credential. With no reviewer App configured, the endpoint returns 404 and the
+prompt omits the token fetch. When the GitHub bot has a reviewer login, any token-fetch failure,
+including that 404 from missing or partial reviewer credentials, stops the review: the agent does
+not retry the POST with any other credential and instead reports the failure in its final response.
+
+Runs of a GitHub Event automation on a pull request event (`pull_request.*`) can use the same route,
+so a review automation can submit its review as the reviewer App. The route issues the token only
+while the run's session is processing a prompt the scheduler queued for that automation; a
+collaborator's follow-up prompt in the run's session cannot mint it. Scheduled automations and
+automations on other events get 403. The automation's instructions fetch the token themselves, as
+the GitHub bot's review prompt does:
+
+```bash
+session_id="$(printf '%s' "$SESSION_CONFIG" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session_id"])')"
+review_token="$(curl -fsS -H "Authorization: Bearer $SANDBOX_AUTH_TOKEN" \
+  "$CONTROL_PLANE_URL/sessions/$session_id/review-token?repository=<owner>/<name>" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+GH_TOKEN="$review_token" gh api repos/<owner>/<name>/pulls/<number>/reviews --input review.json
+```
+
+Anyone who can create a pull request event automation can then have its runs approve PRs as the
+reviewer App, so weigh this with the first consequence below.
 
 Before enabling a reviewer App, consider two consequences:
 
