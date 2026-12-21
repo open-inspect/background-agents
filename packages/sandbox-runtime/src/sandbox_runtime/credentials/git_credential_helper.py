@@ -292,7 +292,8 @@ def _print_gh_token() -> int:
         _log(f"failed to obtain gh token: {e}")
         return 0
     # The gh wrapper reads the token from stdout; this is its intended output, not a log.
-    sys.stdout.write(str(credentials["password"]))  # codeql[py/clear-text-logging-sensitive-data]
+    # codeql[py/clear-text-logging-sensitive-data]
+    sys.stdout.write(str(credentials["password"]))
     sys.stdout.flush()
     return 0
 
