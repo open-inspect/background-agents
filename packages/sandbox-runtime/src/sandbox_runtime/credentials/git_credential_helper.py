@@ -291,8 +291,8 @@ def _print_gh_token() -> int:
     except Exception as e:
         _log(f"failed to obtain gh token: {e}")
         return 0
-    token_field = "password"
-    sys.stdout.write(str(credentials[token_field]))
+    # The gh wrapper reads the token from stdout; this is its intended output, not a log.
+    sys.stdout.write(str(credentials["password"]))  # codeql[py/clear-text-logging-sensitive-data]
     sys.stdout.flush()
     return 0
 
