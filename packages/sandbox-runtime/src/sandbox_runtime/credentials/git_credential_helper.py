@@ -262,8 +262,8 @@ def _emit_response(input_lines: dict[str, str], credentials: dict[str, object]) 
         if key in {"username", "password"}:
             continue
         sys.stdout.write(f"{key}={value}\n")
-    sys.stdout.write(f"username={credentials['username']}\n")
-    sys.stdout.write(f"password={credentials['password']}\n")
+    for field in ("username", "password"):
+        sys.stdout.write(f"{field}={credentials[field]}\n")
     sys.stdout.write("\n")
     sys.stdout.flush()
 
@@ -291,7 +291,8 @@ def _print_gh_token() -> int:
     except Exception as e:
         _log(f"failed to obtain gh token: {e}")
         return 0
-    sys.stdout.write(str(credentials["password"]))
+    token_field = "password"
+    sys.stdout.write(str(credentials[token_field]))
     sys.stdout.flush()
     return 0
 

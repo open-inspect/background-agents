@@ -20,9 +20,11 @@ export interface SanitizeResult {
 
 const TRUNCATION_MARKER = "… (truncated)";
 
-const BROADCAST_MENTION_RE = /<!(?:channel|here|everyone|subteam\^[A-Za-z0-9]+)(?:\|[^>]*)?>/g;
-const URL_LINK_RE = /<(https?:\/\/[^|>\s]+|mailto:[^|>\s]+)(?:\|[^>]*)?>/g;
-const USER_MENTION_RE = /<@([A-Z0-9]+)(?:\|[^>]*)?>/g;
+// Labels exclude `<` so a run of unclosed prefixes (`<!here|<!here|…`) cannot make each
+// start rescan the rest of the input.
+const BROADCAST_MENTION_RE = /<!(?:channel|here|everyone|subteam\^[A-Za-z0-9]+)(?:\|[^<>]*)?>/g;
+const USER_MENTION_RE = /<@([A-Z0-9]+)(?:\|[^<>]*)?>/g;
+const LINK_SCHEMES = ["http://", "https://", "mailto:"];
 
 /**
  * Remove Slack broadcast tokens, including labelled forms (`<!here|here>`). Repeats
@@ -48,8 +50,45 @@ export function escapeMrkdwnText(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/**
+ * Unwrap the leftmost `<url>` or `<url|label>` token that ends at the end of `segment`
+ * (the text between two `>` characters), or return null when there is none. The URL runs
+ * from just after a `<` up to the first `|`, whitespace, or end of segment, so every `<`
+ * before that terminator shares it and the segment is scanned once.
+ */
+function unwrapSegmentLink(segment: string): string | null {
+  let from = 0;
+  while (from <= segment.length) {
+    let end = from;
+    while (end < segment.length && segment[end] !== "|" && !/\s/.test(segment[end])) end++;
+    const hasLabel = segment[end] === "|";
+    if (end < segment.length && !hasLabel) {
+      from = end + 1;
+      continue;
+    }
+    for (let start = segment.indexOf("<", from); start !== -1 && start < end;) {
+      const scheme = LINK_SCHEMES.find((candidate) => segment.startsWith(candidate, start + 1));
+      if (scheme && end > start + 1 + scheme.length) {
+        return segment.slice(0, start) + segment.slice(start + 1, end);
+      }
+      start = segment.indexOf("<", start + 1);
+    }
+    if (!hasLabel) return null;
+    from = end + 1;
+  }
+  return null;
+}
+
+/** Replace `<url|label>` links with the bare URL, so the label cannot disguise the target. */
 export function sanitizeLinks(text: string): string {
-  return text.replace(URL_LINK_RE, "$1");
+  let result = "";
+  let start = 0;
+  for (let end = text.indexOf(">"); end !== -1; end = text.indexOf(">", start)) {
+    const segment = text.slice(start, end);
+    result += unwrapSegmentLink(segment) ?? `${segment}>`;
+    start = end + 1;
+  }
+  return result + text.slice(start);
 }
 
 export function applyMentionPolicy(text: string, policy: MentionPolicy): string {

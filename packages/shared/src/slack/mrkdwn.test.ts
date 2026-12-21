@@ -113,6 +113,34 @@ describe("sanitizeLinks", () => {
   it("handles http (non-https)", () => {
     expect(sanitizeLinks("<http://internal.example|click>")).toBe("http://internal.example");
   });
+
+  it("leaves unclosed or whitespace-broken links alone", () => {
+    expect(sanitizeLinks("<https://a.example b>")).toBe("<https://a.example b>");
+    expect(sanitizeLinks("<https://a.example|label")).toBe("<https://a.example|label");
+    expect(sanitizeLinks("<https://>")).toBe("<https://>");
+  });
+
+  it("unwraps the leftmost link when a label swallows a later prefix", () => {
+    expect(sanitizeLinks("<http://a.example|x <http://b.example>")).toBe("http://a.example");
+  });
+
+  it("scans repeated unclosed prefixes in linear time", () => {
+    for (const unit of ["<http://", "<http://x ", "<mailto:", "<http://x|"]) {
+      const started = Date.now();
+      sanitizeLinks(`${unit.repeat(50_000)}>`);
+      sanitizeLinks(unit.repeat(50_000));
+      expect(Date.now() - started).toBeLessThan(1000);
+    }
+  });
+});
+
+describe("mention patterns on repeated unclosed prefixes", () => {
+  it("run in linear time", () => {
+    const started = Date.now();
+    stripBroadcastMentions(`${"<!here|".repeat(50_000)}>`);
+    applyMentionPolicy(`${"<@U0|".repeat(50_000)}>`, "strip");
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
 });
 
 describe("applyMentionPolicy", () => {
