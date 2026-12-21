@@ -20,25 +20,62 @@ export interface SanitizeResult {
 
 const TRUNCATION_MARKER = "… (truncated)";
 
-// Sticky heads of `<!broadcast>` and `<@ID>` tokens, matched at one `<` inside a `>`-delimited
-// segment. The token continues to the end of the segment, so the head must be followed by
-// `|label` or the segment end. See `replaceSegmentTokens`.
-const BROADCAST_MENTION_HEAD_RE = /<!(?:channel|here|everyone|subteam\^[A-Za-z0-9]+)(?=\||$)/y;
+// Sticky head of a `<@ID>` token, matched at one `<` inside a `>`-delimited segment. The token
+// continues to the end of the segment, so the head must be followed by `|label` or the segment
+// end. See `replaceSegmentTokens`.
 const USER_MENTION_HEAD_RE = /<@([A-Z0-9]+)(?=\||$)/y;
 const LINK_SCHEMES = ["http://", "https://", "mailto:"];
 
+const BROADCAST_NAMES = ["channel", "here", "everyone"];
+const SUBTEAM_PREFIX = "<!subteam^";
+
 /**
- * Remove Slack broadcast tokens, including labelled forms (`<!here|here>`). Repeats
- * until nothing changes: removing one token can join its neighbours into a new one
- * (`<!<!here>here>` becomes `<!here>` after a single pass).
+ * Start of the `<!channel`, `<!here`, `<!everyone` or `<!subteam^ID` head that ends exactly at
+ * the end of `out`, searching no earlier than `floor`; -1 if there is none.
+ */
+function broadcastHeadEndingHere(out: string[], floor: number): number {
+  const end = out.length;
+  let found = -1;
+  for (const name of BROADCAST_NAMES) {
+    const at = end - name.length - 2;
+    if (at >= floor && out.slice(at, end).join("") === `<!${name}`) found = at;
+  }
+  let run = end;
+  while (run > floor && /[A-Za-z0-9]/.test(out[run - 1])) run--;
+  const at = run - SUBTEAM_PREFIX.length;
+  if (run < end && at >= floor && out.slice(at, run).join("") === SUBTEAM_PREFIX) {
+    found = found === -1 ? at : Math.min(found, at);
+  }
+  return found;
+}
+
+/**
+ * Remove Slack broadcast tokens, including labelled forms (`<!here|here>`). Removing one
+ * token can join its neighbours into a new one (`<!<!here>here>` leaves `<!here>`), so the
+ * text is rebuilt left to right and each `>` closes whatever the output so far has open.
+ * That reaches the fixed point in one pass, however deeply tokens nest.
  */
 export function stripBroadcastMentions(text: string): string {
-  let current = text;
-  for (;;) {
-    const next = replaceSegmentTokens(current, BROADCAST_MENTION_HEAD_RE, () => "");
-    if (next === current) return current;
-    current = next;
+  const out: string[] = [];
+  let segmentStart = 0; // index in `out` just after its last `>`
+  let labelledHead = -1; // leftmost head in the open segment already followed by `|`
+  for (const char of text) {
+    if (char === "|" && labelledHead === -1) {
+      labelledHead = broadcastHeadEndingHere(out, segmentStart);
+    } else if (char === ">") {
+      const bare = broadcastHeadEndingHere(out, segmentStart);
+      const head =
+        labelledHead === -1 ? bare : bare === -1 ? labelledHead : Math.min(bare, labelledHead);
+      labelledHead = -1;
+      if (head !== -1) {
+        out.length = head;
+        continue;
+      }
+      segmentStart = out.length + 1;
+    }
+    out.push(char);
   }
+  return out.join("");
 }
 
 /**

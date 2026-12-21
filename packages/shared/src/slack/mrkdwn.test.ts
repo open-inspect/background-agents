@@ -150,6 +150,7 @@ describe("mention patterns on repeated prefixes", () => {
     expect(stripBroadcastMentions(`${"<!here|".repeat(n)}${">".repeat(n)}`)).toBe(
       ">".repeat(n - 1)
     );
+    expect(stripBroadcastMentions(`${"<!".repeat(n)}${"here>".repeat(n)}`)).toBe("");
     applyMentionPolicy("<@U0|".repeat(n), "strip");
     applyMentionPolicy(`${"<@U0|".repeat(n)}${">".repeat(n)}`, "strip");
     expect(Date.now() - started).toBeLessThan(1000);
