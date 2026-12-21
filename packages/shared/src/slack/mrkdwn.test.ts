@@ -167,6 +167,28 @@ describe("mention patterns on repeated prefixes", () => {
   });
 });
 
+describe("alternating mention and broadcast layers", () => {
+  const nest = (depth: number) => {
+    let text = "";
+    for (let i = 0; i < depth; i++) text = i % 2 === 0 ? `<!here${text}>` : `<@U1${text}>`;
+    return text;
+  };
+
+  it("are removed in one scan, in linear time", () => {
+    const started = Date.now();
+    const result = sanitizeAgentText(nest(20_000), { mentionsPolicy: "strip", maxLength: 100 });
+    expect(result.text).toBe("");
+    expect(result.strippedBroadcasts).toBe(true);
+    expect(result.mentionsModified).toBe(true);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("escape policy leaves no broadcast behind", () => {
+    const result = sanitizeAgentText(`x${nest(5)}y`, { mentionsPolicy: "escape", maxLength: 100 });
+    expect(stripBroadcastMentions(result.text)).toBe(result.text);
+  });
+});
+
 describe("applyMentionPolicy", () => {
   it("allow keeps user mentions", () => {
     expect(applyMentionPolicy("hi <@U123>", "allow")).toBe("hi <@U123>");

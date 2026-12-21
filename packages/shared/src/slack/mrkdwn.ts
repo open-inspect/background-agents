@@ -30,12 +30,19 @@ const BROADCAST_NAMES = ["channel", "here", "everyone"];
 const SUBTEAM_PREFIX = "<!subteam^";
 
 /**
- * Start of the `<!channel`, `<!here`, `<!everyone` or `<!subteam^ID` head that ends exactly at
- * the end of `out`, searching no earlier than `floor`; -1 if there is none.
+ * Start of the `<!channel`, `<!here`, `<!everyone` or `<!subteam^ID` head (and, when
+ * `mentions` is set, the `<@ID` head) that ends exactly at the end of `out`, searching no
+ * earlier than `floor`; -1 if there is none.
  */
-function broadcastHeadEndingHere(out: string[], floor: number): number {
+function broadcastHeadEndingHere(out: string[], floor: number, mentions: boolean): number {
   const end = out.length;
   let found = -1;
+  if (mentions) {
+    let id = end;
+    while (id > floor && /[A-Z0-9]/.test(out[id - 1])) id--;
+    const at = id - 2;
+    if (id < end && at >= floor && out[at] === "<" && out[at + 1] === "@") found = at;
+  }
   for (const name of BROADCAST_NAMES) {
     const at = end - name.length - 2;
     if (at >= floor && out.slice(at, end).join("") === `<!${name}`) found = at;
@@ -60,6 +67,24 @@ function broadcastHeadEndingHere(out: string[], floor: number): number {
  * first and falls back to the rebuilt one only when there is none.
  */
 export function stripBroadcastMentions(text: string): string {
+  return stripTokens(text, null).text;
+}
+
+interface StripResult {
+  text: string;
+  broadcasts: boolean;
+  mentions: boolean;
+}
+
+/**
+ * The scan behind {@link stripBroadcastMentions}. A non-null `policy` ("escape" or "strip")
+ * also rewrites `<@ID>` user mentions in the same scan, so a mention wrapping a broadcast
+ * (or the reverse) is handled however deeply they alternate.
+ */
+function stripTokens(text: string, policy: "escape" | "strip" | null): StripResult {
+  const mentions = policy !== null;
+  let removedBroadcast = false;
+  let rewroteMention = false;
   const out: string[] = [];
   let segmentStart = 0; // index in `out` just after its last `>`
   let wholeFrom = 0; // heads starting here or later contain no removal
@@ -67,11 +92,11 @@ export function stripBroadcastMentions(text: string): string {
   let wholeLabelledHead = -1; // the same, among heads starting at or after `wholeFrom`
   for (const char of text) {
     if (char === "|" && (labelledHead === -1 || wholeLabelledHead === -1)) {
-      const head = broadcastHeadEndingHere(out, segmentStart);
+      const head = broadcastHeadEndingHere(out, segmentStart, mentions);
       if (head !== -1 && labelledHead === -1) labelledHead = head;
       if (head >= wholeFrom && wholeLabelledHead === -1) wholeLabelledHead = head;
     } else if (char === ">") {
-      const bare = broadcastHeadEndingHere(out, segmentStart);
+      const bare = broadcastHeadEndingHere(out, segmentStart, mentions);
       let head = bare >= wholeFrom ? bare : -1;
       if (wholeLabelledHead !== -1 && (head === -1 || wholeLabelledHead < head)) {
         head = wholeLabelledHead;
@@ -81,7 +106,20 @@ export function stripBroadcastMentions(text: string): string {
           labelledHead === -1 ? bare : bare === -1 ? labelledHead : Math.min(bare, labelledHead);
       }
       if (head !== -1) {
+        const isMention = out[head + 1] === "@";
+        const id = isMention
+          ? out
+              .slice(head + 2)
+              .join("")
+              .match(/^[A-Z0-9]+/)![0]
+          : "";
         out.length = head;
+        if (isMention) {
+          rewroteMention = true;
+          if (policy === "escape") out.push("@", ...id);
+        } else {
+          removedBroadcast = true;
+        }
         wholeFrom = head;
         wholeLabelledHead = -1;
         if (labelledHead >= head) labelledHead = -1;
@@ -94,7 +132,7 @@ export function stripBroadcastMentions(text: string): string {
     }
     out.push(char);
   }
-  return out.join("");
+  return { text: out.join(""), broadcasts: removedBroadcast, mentions: rewroteMention };
 }
 
 /**
@@ -208,18 +246,17 @@ export function sanitizeAgentText(text: string, opts: SanitizeOptions): Sanitize
   let current = text;
   let strippedBroadcasts = false;
   let mentionsModified = false;
+  const policy = opts.mentionsPolicy === "allow" ? null : opts.mentionsPolicy;
 
-  // Repeat until nothing changes: each removal can join its neighbours into a new
-  // token of another kind (`<!<@U1>here>` becomes `<!here>`, `<@<!here>U1>` becomes
-  // `<@U1>`). Every step only shortens the text, so this terminates.
+  // Repeat until nothing changes: unwrapping a link can expose a token for the scan, and
+  // a scan can expose a link. Mentions and broadcasts nest freely inside one scan.
   for (;;) {
     const afterLinks = sanitizeLinks(current);
-    const afterMentions = applyMentionPolicy(afterLinks, opts.mentionsPolicy);
-    const afterBroadcasts = stripBroadcastMentions(afterMentions);
-    mentionsModified ||= afterMentions !== afterLinks;
-    strippedBroadcasts ||= afterBroadcasts !== afterMentions;
-    if (afterBroadcasts === current) break;
-    current = afterBroadcasts;
+    const scanned = stripTokens(afterLinks, policy);
+    mentionsModified ||= scanned.mentions;
+    strippedBroadcasts ||= scanned.broadcasts;
+    if (scanned.text === current) break;
+    current = scanned.text;
   }
 
   const truncated = truncateForSlack(current, opts.maxLength);
