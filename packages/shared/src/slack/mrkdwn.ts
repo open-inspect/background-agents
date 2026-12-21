@@ -20,10 +20,11 @@ export interface SanitizeResult {
 
 const TRUNCATION_MARKER = "… (truncated)";
 
-// Labels exclude `<` so a run of unclosed prefixes (`<!here|<!here|…`) cannot make each
-// start rescan the rest of the input.
-const BROADCAST_MENTION_RE = /<!(?:channel|here|everyone|subteam\^[A-Za-z0-9]+)(?:\|[^<>]*)?>/g;
-const USER_MENTION_RE = /<@([A-Z0-9]+)(?:\|[^<>]*)?>/g;
+// Sticky heads of `<!broadcast>` and `<@ID>` tokens, matched at one `<` inside a `>`-delimited
+// segment. The token continues to the end of the segment, so the head must be followed by
+// `|label` or the segment end. See `replaceSegmentTokens`.
+const BROADCAST_MENTION_HEAD_RE = /<!(?:channel|here|everyone|subteam\^[A-Za-z0-9]+)(?=\||$)/y;
+const USER_MENTION_HEAD_RE = /<@([A-Z0-9]+)(?=\||$)/y;
 const LINK_SCHEMES = ["http://", "https://", "mailto:"];
 
 /**
@@ -34,7 +35,7 @@ const LINK_SCHEMES = ["http://", "https://", "mailto:"];
 export function stripBroadcastMentions(text: string): string {
   let current = text;
   for (;;) {
-    const next = current.replace(BROADCAST_MENTION_RE, "");
+    const next = replaceSegmentTokens(current, BROADCAST_MENTION_HEAD_RE, () => "");
     if (next === current) return current;
     current = next;
   }
@@ -51,6 +52,42 @@ export function escapeMrkdwnText(text: string): string {
 }
 
 /**
+ * Rewrite `>`-terminated tokens by scanning each `>`-delimited segment once. `rewrite`
+ * gets a segment and returns its replacement (without the `>`), or null to keep it. This
+ * stays linear where a regex with an open-ended label rescans the rest of the input from
+ * every unclosed prefix, or one pass per token when balanced tokens nest.
+ */
+function mapSegments(text: string, rewrite: (segment: string) => string | null): string {
+  let result = "";
+  let start = 0;
+  for (let end = text.indexOf(">"); end !== -1; end = text.indexOf(">", start)) {
+    const segment = text.slice(start, end);
+    result += rewrite(segment) ?? `${segment}>`;
+    start = end + 1;
+  }
+  return result + text.slice(start);
+}
+
+/**
+ * Replace the leftmost token in each segment whose head (a sticky pattern) matches at a
+ * `<`. The label may contain `<`, so `<!here|<x>` is still one token ending at the first `>`.
+ */
+function replaceSegmentTokens(
+  text: string,
+  head: RegExp,
+  replacement: (match: RegExpExecArray) => string
+): string {
+  return mapSegments(text, (segment) => {
+    for (let at = segment.indexOf("<"); at !== -1; at = segment.indexOf("<", at + 1)) {
+      head.lastIndex = at;
+      const match = head.exec(segment);
+      if (match) return segment.slice(0, at) + replacement(match);
+    }
+    return null;
+  });
+}
+
+/**
  * Unwrap the leftmost `<url>` or `<url|label>` token that ends at the end of `segment`
  * (the text between two `>` characters), or return null when there is none. The URL runs
  * from just after a `<` up to the first `|`, whitespace, or end of segment, so every `<`
@@ -58,21 +95,26 @@ export function escapeMrkdwnText(text: string): string {
  */
 function unwrapSegmentLink(segment: string): string | null {
   let from = 0;
+  // First `<` at or after `from`, kept across fields so no stretch is searched twice.
+  let open = segment.indexOf("<");
   while (from <= segment.length) {
     let end = from;
     while (end < segment.length && segment[end] !== "|" && !/\s/.test(segment[end])) end++;
     const hasLabel = segment[end] === "|";
+    let start = open;
     if (end < segment.length && !hasLabel) {
+      // Whitespace ends every candidate in this field.
       from = end + 1;
+      if (start !== -1 && start < from) open = segment.indexOf("<", from);
       continue;
     }
-    for (let start = segment.indexOf("<", from); start !== -1 && start < end;) {
+    for (; start !== -1 && start < end; start = segment.indexOf("<", start + 1)) {
       const scheme = LINK_SCHEMES.find((candidate) => segment.startsWith(candidate, start + 1));
       if (scheme && end > start + 1 + scheme.length) {
         return segment.slice(0, start) + segment.slice(start + 1, end);
       }
-      start = segment.indexOf("<", start + 1);
     }
+    open = start;
     if (!hasLabel) return null;
     from = end + 1;
   }
@@ -81,20 +123,15 @@ function unwrapSegmentLink(segment: string): string | null {
 
 /** Replace `<url|label>` links with the bare URL, so the label cannot disguise the target. */
 export function sanitizeLinks(text: string): string {
-  let result = "";
-  let start = 0;
-  for (let end = text.indexOf(">"); end !== -1; end = text.indexOf(">", start)) {
-    const segment = text.slice(start, end);
-    result += unwrapSegmentLink(segment) ?? `${segment}>`;
-    start = end + 1;
-  }
-  return result + text.slice(start);
+  return mapSegments(text, unwrapSegmentLink);
 }
 
 export function applyMentionPolicy(text: string, policy: MentionPolicy): string {
   if (policy === "allow") return text;
-  if (policy === "escape") return text.replace(USER_MENTION_RE, "@$1");
-  return text.replace(USER_MENTION_RE, "");
+  if (policy === "escape") {
+    return replaceSegmentTokens(text, USER_MENTION_HEAD_RE, (match) => `@${match[1]}`);
+  }
+  return replaceSegmentTokens(text, USER_MENTION_HEAD_RE, () => "");
 }
 
 export function truncateForSlack(

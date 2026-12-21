@@ -125,7 +125,7 @@ describe("sanitizeLinks", () => {
   });
 
   it("scans repeated unclosed prefixes in linear time", () => {
-    for (const unit of ["<http://", "<http://x ", "<mailto:", "<http://x|"]) {
+    for (const unit of ["<http://", "<http://x ", "<mailto:", "<http://x|", "|", "| "]) {
       const started = Date.now();
       sanitizeLinks(`${unit.repeat(50_000)}>`);
       sanitizeLinks(unit.repeat(50_000));
@@ -134,11 +134,24 @@ describe("sanitizeLinks", () => {
   });
 });
 
-describe("mention patterns on repeated unclosed prefixes", () => {
-  it("run in linear time", () => {
+describe("mention tokens with `<` in the label", () => {
+  it("still strips broadcasts and user mentions", () => {
+    expect(stripBroadcastMentions("a <!here|<x> b")).toBe("a  b");
+    expect(applyMentionPolicy("a <@U1|<x> b", "strip")).toBe("a  b");
+    expect(applyMentionPolicy("a <@U1|<x> b", "escape")).toBe("a @U1 b");
+  });
+});
+
+describe("mention patterns on repeated prefixes", () => {
+  it("run in linear time, unclosed or balanced", () => {
+    const n = 50_000;
     const started = Date.now();
-    stripBroadcastMentions(`${"<!here|".repeat(50_000)}>`);
-    applyMentionPolicy(`${"<@U0|".repeat(50_000)}>`, "strip");
+    stripBroadcastMentions("<!here|".repeat(n));
+    expect(stripBroadcastMentions(`${"<!here|".repeat(n)}${">".repeat(n)}`)).toBe(
+      ">".repeat(n - 1)
+    );
+    applyMentionPolicy("<@U0|".repeat(n), "strip");
+    applyMentionPolicy(`${"<@U0|".repeat(n)}${">".repeat(n)}`, "strip");
     expect(Date.now() - started).toBeLessThan(1000);
   });
 });
