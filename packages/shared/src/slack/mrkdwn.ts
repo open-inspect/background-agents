@@ -52,26 +52,45 @@ function broadcastHeadEndingHere(out: string[], floor: number): number {
 /**
  * Remove Slack broadcast tokens, including labelled forms (`<!here|here>`). Removing one
  * token can join its neighbours into a new one (`<!<!here>here>` leaves `<!here>`), so the
- * text is rebuilt left to right and each `>` closes whatever the output so far has open.
- * That reaches the fixed point in one pass, however deeply tokens nest.
+ * text is rebuilt left to right and each `>` closes what the output so far has open. That
+ * reaches the fixed point in one pass, however deeply tokens nest.
+ *
+ * A head spanning an earlier removal only forms once that removal is done, so it must not
+ * claim a `>` ahead of a head that was already whole there: such a `>` takes the whole head
+ * first and falls back to the rebuilt one only when there is none.
  */
 export function stripBroadcastMentions(text: string): string {
   const out: string[] = [];
   let segmentStart = 0; // index in `out` just after its last `>`
+  let wholeFrom = 0; // heads starting here or later contain no removal
   let labelledHead = -1; // leftmost head in the open segment already followed by `|`
+  let wholeLabelledHead = -1; // the same, among heads starting at or after `wholeFrom`
   for (const char of text) {
-    if (char === "|" && labelledHead === -1) {
-      labelledHead = broadcastHeadEndingHere(out, segmentStart);
+    if (char === "|" && (labelledHead === -1 || wholeLabelledHead === -1)) {
+      const head = broadcastHeadEndingHere(out, segmentStart);
+      if (head !== -1 && labelledHead === -1) labelledHead = head;
+      if (head >= wholeFrom && wholeLabelledHead === -1) wholeLabelledHead = head;
     } else if (char === ">") {
       const bare = broadcastHeadEndingHere(out, segmentStart);
-      const head =
-        labelledHead === -1 ? bare : bare === -1 ? labelledHead : Math.min(bare, labelledHead);
-      labelledHead = -1;
+      let head = bare >= wholeFrom ? bare : -1;
+      if (wholeLabelledHead !== -1 && (head === -1 || wholeLabelledHead < head)) {
+        head = wholeLabelledHead;
+      }
+      if (head === -1) {
+        head =
+          labelledHead === -1 ? bare : bare === -1 ? labelledHead : Math.min(bare, labelledHead);
+      }
       if (head !== -1) {
         out.length = head;
+        wholeFrom = head;
+        wholeLabelledHead = -1;
+        if (labelledHead >= head) labelledHead = -1;
         continue;
       }
       segmentStart = out.length + 1;
+      wholeFrom = segmentStart;
+      labelledHead = -1;
+      wholeLabelledHead = -1;
     }
     out.push(char);
   }

@@ -142,6 +142,16 @@ describe("mention tokens with `<` in the label", () => {
   });
 });
 
+describe("nested broadcasts that rebuild a labelled head", () => {
+  it.each([
+    ["<!<!here>here|<!channel> tail>", ""],
+    ["<!here|<!channel> tail>", " tail>"],
+    ["<!here|<!channel>", ""],
+  ])("strips %j", (input, expected) => {
+    expect(stripBroadcastMentions(input)).toBe(expected);
+  });
+});
+
 describe("mention patterns on repeated prefixes", () => {
   it("run in linear time, unclosed or balanced", () => {
     const n = 50_000;
