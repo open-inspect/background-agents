@@ -218,6 +218,8 @@ Reply concisely on the originating pull request when an outcome response is warr
 
 Answer each review comment in its own thread, not in a summary comment. Find its thread in the pull request's GraphQL `reviewThreads` by the comment whose `databaseId` matches the comment URL's `#discussion_r{id}` fragment, then reply with the `addPullRequestReviewThreadReply` mutation. Once a comment is fully addressed, resolve that thread with `resolveReviewThread`. Leave the thread unresolved if you made no change or asked a question.
 
+Send review thread replies one at a time: wait for each `addPullRequestReviewThreadReply` mutation to return before you send the next, and never send them in parallel. Replies sent at the same time can be left in an unsubmitted review that nobody can see.
+
 <github_feedback_data>
 …the review or comment, serialized…
 </github_feedback_data>

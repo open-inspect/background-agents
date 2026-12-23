@@ -791,6 +791,7 @@ describe("AutofixService", () => {
     expect(prompt).toContain("`reviewThreads`");
     expect(prompt).toContain("`addPullRequestReviewThreadReply`");
     expect(prompt).toContain("`resolveReviewThread`");
+    expect(prompt).toContain("never send them in parallel");
     expect(prompt).not.toContain("/replies");
   });
 
