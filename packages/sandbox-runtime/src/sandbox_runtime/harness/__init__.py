@@ -13,6 +13,7 @@ from ..credentials.provider_credential_client import RuntimeCredentialClient
 from ..managed_mcp import ManagedMcpHarness, personal_names
 from ..memories import append_memory
 from ..model_prices import ModelPriceCatalog, default_catalog_path
+from ..omp_stager import OmpHarnessHandoff
 from ..opencode_auth import OPENCODE_PASSWORD_ENV_VAR
 from .base import (
     DEFAULT_HARNESS_ID,
@@ -31,6 +32,7 @@ from .base import (
 )
 from .claude_env import OAUTH_MANAGED_ENV_VAR
 from .codex import CodexHarness, CodexHarnessConfig
+from .omp import OmpHarness, OmpHarnessConfig
 from .opencode import OpencodeHarness
 from .opencode_client import OpenCodeClient
 from .tools import ToolServerConfig
@@ -176,6 +178,30 @@ def build_agent_harness(
                 credential_client=token_client,
                 prices=ModelPriceCatalog(default_catalog_path(os.environ), log),
             )
+        case HarnessId.OMP:
+            omp_handoff = OmpHarnessHandoff.read()
+            session_config = _session_config_from_env()
+            return OmpHarness(
+                config=OmpHarnessConfig(
+                    workdir=omp_handoff.workdir,
+                    state_dir=omp_handoff.config_dir,
+                    default_model=_qualified_model(session_config),
+                    mcp_servers=_mcp_servers_from(session_config),
+                    tools=ToolServerConfig(
+                        control_plane_url=identity.control_plane_url,
+                        session_id=identity.session_id,
+                        auth_token=identity.auth_token,
+                        repo_manifest_path=identity.repo_manifest_path,
+                        has_repository=omp_handoff.has_repository,
+                        slack_notify_enabled=os.environ.get(
+                            "AGENT_SLACK_NOTIFY_ENABLED", ""
+                        ).lower()
+                        == "true",
+                    ),
+                ),
+                log=log,
+                limits=limits,
+            )
     raise ValueError(f"Unsupported harness: {harness_id}")
 
 
@@ -188,6 +214,13 @@ def _session_config_from_env() -> dict[str, object]:
     except json.JSONDecodeError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def _qualified_model(session_config: dict[str, object]) -> str:
+    """The session's ``provider/model``; SESSION_CONFIG carries the two apart."""
+    provider = str(session_config.get("provider") or "anthropic")
+    model = str(session_config.get("model") or "claude-sonnet-5-5")
+    return f"{provider}/{model}"
 
 
 def _mcp_servers_from(session_config: dict[str, object]) -> tuple[dict[str, object], ...]:

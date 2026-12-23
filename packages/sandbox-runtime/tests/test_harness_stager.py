@@ -13,10 +13,12 @@ from sandbox_runtime.constants import (
     BIN_INSTALL_DIR_ENV_VAR,
     CLAUDE_HARNESS_FILE_PATH,
     CODEX_HARNESS_FILE_PATH,
+    OMP_HARNESS_FILE_PATH,
 )
 from sandbox_runtime.harness.base import HarnessProcessOwner
 from sandbox_runtime.harness_stager import HarnessStager
-from sandbox_runtime.runtime_config import ClaudeStagerConfig, CodexStagerConfig
+from sandbox_runtime.omp_stager import OmpHarnessHandoff, OmpStager
+from sandbox_runtime.runtime_config import ClaudeStagerConfig, CodexStagerConfig, OmpStagerConfig
 
 
 @pytest.mark.parametrize(
@@ -24,6 +26,7 @@ from sandbox_runtime.runtime_config import ClaudeStagerConfig, CodexStagerConfig
     [
         (ClaudeHarnessHandoff, CLAUDE_HARNESS_FILE_PATH),
         (CodexHarnessHandoff, CODEX_HARNESS_FILE_PATH),
+        (OmpHarnessHandoff, OMP_HARNESS_FILE_PATH),
     ],
 )
 @pytest.mark.parametrize("has_repository", [True, False])
@@ -49,8 +52,12 @@ def test_handoff_round_trip_with_vendor_default_path(
 
 
 @pytest.fixture(
-    params=[(ClaudeStager, ClaudeStagerConfig), (CodexStager, CodexStagerConfig)],
-    ids=["claude", "codex"],
+    params=[
+        (ClaudeStager, ClaudeStagerConfig),
+        (CodexStager, CodexStagerConfig),
+        (OmpStager, OmpStagerConfig),
+    ],
+    ids=["claude", "codex", "omp"],
 )
 def stager(request, tmp_path, monkeypatch) -> HarnessStager:
     monkeypatch.setenv(BIN_INSTALL_DIR_ENV_VAR, str(tmp_path / "bin"))
@@ -106,7 +113,7 @@ async def test_missing_skills_and_failed_mcp_preinstall_do_not_block_staging(sta
     assert stager.started is True
     assert stager.config_dir.is_dir()
     assert not stager.skills_dir.exists()
-    prefix = "claude" if isinstance(stager, ClaudeStager) else "codex"
+    prefix = {ClaudeStager: "claude", CodexStager: "codex", OmpStager: "omp"}[type(stager)]
     stager.log.warn.assert_called_once_with(f"{prefix}.mcp_preinstall_failed", exc=error)
     assert json.loads(stager.handoff_path.read_text())["hasRepository"] is False
     assert stager.exit_code() is None

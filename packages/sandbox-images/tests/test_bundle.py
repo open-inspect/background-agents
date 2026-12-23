@@ -48,6 +48,7 @@ def test_image_bin_directory_heads_the_launch_path(provider):
         "rg",
         "google-chrome",
         "codex",
+        "omp",
         "opencode",
     ):
         assert f"/opt/openinspect/bin/{command}" in tools
@@ -168,6 +169,17 @@ def test_codex_pin_matches_protocol_and_requires_checksum():
     ).read_text()
     assert f'CODEX_VERSION = "{tools["codex"]["version"]}"' in source
     tools["codex"]["sha256"] = "invalid"
+    with pytest.raises(ValueError, match="SHA-256"):
+        validate_toolchain(tools)
+
+
+def test_omp_pin_matches_runtime_and_requires_checksum():
+    tools = json.loads((REPO_ROOT / "packages/sandbox-images/toolchain.json").read_text())
+    source = (
+        REPO_ROOT / "packages/sandbox-runtime/src/sandbox_runtime/harness/omp/env.py"
+    ).read_text()
+    assert f'OMP_VERSION = "{tools["omp"]["version"]}"' in source
+    tools["omp"]["sha256"] = "invalid"
     with pytest.raises(ValueError, match="SHA-256"):
         validate_toolchain(tools)
 

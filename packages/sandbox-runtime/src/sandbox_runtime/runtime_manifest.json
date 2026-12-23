@@ -1,12 +1,13 @@
 {
-  "runtimeVersion": "v84-opencode-2-5-1",
-  "generation": 84,
+  "runtimeVersion": "v85-omp-19-8-11",
+  "generation": 85,
   "minimumCompatibleGeneration": 62,
   "minimumPreservationGeneration": 71,
   "minimumRebuildGeneration": 84,
   "harnessMinimumGeneration": {
     "claude": 76,
     "opencode": 76,
-    "codex": 79
+    "codex": 79,
+    "omp": 85
   }
 }

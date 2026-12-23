@@ -69,7 +69,7 @@ describe("provider credentials", () => {
   it("lists harnesses served by some connected credential", () => {
     expect(
       harnessesWithCredentials([status("anthropic", 0, true), status("openai", 0, false)], [])
-    ).toEqual(["opencode", "claude"]);
+    ).toEqual(["opencode", "claude", "omp"]);
     expect(
       harnessesWithCredentials(
         [status("anthropic", 1, false), status("openai", 0, false)],

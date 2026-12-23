@@ -266,6 +266,27 @@ export function OpenAIIcon({ className, ...props }: IconProps) {
   );
 }
 
+/** A plain pi: OMP is short for "oh my pi". */
+export function OmpIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      role="img"
+      className={className}
+      viewBox="0 0 24 24"
+      xmlns="http://www.w3.org/2000/svg"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
+      <title>OMP</title>
+      <path d="M3 7.5C4 5.7 5.2 5 7 5h14M9 5v8c0 3-1 5-3 6M16 5v11c0 2 1 3 3 3" />
+    </svg>
+  );
+}
+
 export function GrokIcon({ className, ...props }: IconProps) {
   return (
     <svg

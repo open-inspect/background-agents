@@ -10,7 +10,6 @@ import os
 import sys
 import uuid
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ...credentials.openai_access_token_client import (
@@ -28,6 +27,7 @@ from ..base import (
     PromptLimits,
     TurnOutcome,
 )
+from ..jsonl_process import SUBREAPER_PATH
 from ..tools import ControlPlaneToolClient, ToolServerConfig
 from .client import RPC_TIMEOUT_SECONDS, CodexClient, CodexRpcError, CodexTransportError
 from .env import (
@@ -45,6 +45,7 @@ from .tools import CodexTools
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+    from pathlib import Path
 
     from ...model_prices import ModelPriceCatalog
 
@@ -167,11 +168,9 @@ class CodexHarness:
                     )
                 raise
 
-        # The subreaper script is executed directly, without importing the
-        # harness registry into the small process owner.
         command = (
             sys.executable,
-            str(Path(__file__).with_name("process.py")),
+            SUBREAPER_PATH,
             CODEX_BINARY,
             *launch_arguments(self.config.state_dir),
             "app-server",

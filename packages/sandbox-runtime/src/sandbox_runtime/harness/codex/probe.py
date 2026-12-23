@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from ..jsonl_process import SUBREAPER_PATH
 from .client import CodexClient
 from .env import CODEX_BINARY, clean_codex_env, launch_arguments
 
@@ -29,7 +30,7 @@ async def probe() -> None:
         client = ProbeClient(
             command=(
                 sys.executable,
-                str(Path(__file__).with_name("process.py")),
+                SUBREAPER_PATH,
                 CODEX_BINARY,
                 *launch_arguments(state),
                 "app-server",

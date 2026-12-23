@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from sandbox_runtime.harness.codex import process as codex_process
+from sandbox_runtime.harness import subreaper
 from sandbox_runtime.harness.codex.client import CodexClient
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux subreaper contract")
@@ -25,7 +25,7 @@ async def test_owned_detached_writer_stops_and_unrelated_process_survives(tmp_pa
         sys.executable, "-c", "import time;time.sleep(60)"
     )
     client = CodexClient(
-        command=(sys.executable, codex_process.__file__, sys.executable, str(script)),
+        command=(sys.executable, subreaper.__file__, sys.executable, str(script)),
         cwd=tmp_path,
         env={"PATH": os.environ["PATH"]},
         containment_owner=True,
