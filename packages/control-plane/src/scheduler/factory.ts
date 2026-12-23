@@ -36,6 +36,7 @@ import {
   AutomationSessionService,
   type AutomationSessionServiceDeps,
 } from "./automation-session-service";
+import { resolveQuotaFallbackAuth } from "../model-provider-accounts/quota-fallback";
 import { resolveAutomationProviderAuth } from "./launch-admission";
 import { AutomationLaunchAdmissionService } from "./launch-admission-service";
 import { executionDeadlineMs } from "./launch-policy";
@@ -134,8 +135,16 @@ export function createScheduler(
     resolveTarget: (automation, run) =>
       resolveAutomationSessionTarget(env, run, createRequestContext(automation, run), log),
     grants: new TeamRepositoryGrantStore(db),
-    resolveProviderAuth: (automationId, harness) =>
-      resolveAutomationProviderAuth(db, automationId, harness),
+    resolveProviderAuth: (automationId, harness, fallback) =>
+      fallback
+        ? resolveQuotaFallbackAuth(db, fallback, true).then((rows) =>
+            rows.map((row) =>
+              row.authMode === "provider_account" && row.providerAccountId === fallback.accountId
+                ? { ...row, selectionSource: "automation_pin" }
+                : row
+            )
+          )
+        : resolveAutomationProviderAuth(db, automationId, harness),
     // A saved model whose provider has since been disconnected fails the run with a
     // configuration error naming the provider; it never falls back to another model.
     validateHarness: async (input, modes) =>
@@ -143,11 +152,20 @@ export function createScheduler(
   });
   const attribution = new AutomationAttributionService({ users, scmProvider, db, env, log });
   const failures = new AutomationFailureService(store, log);
+  let commitStatusProvider: ReturnType<typeof createSourceControlProviderFromEnv> | undefined;
+  const commitStatus = new AutomationCommitStatusService({
+    provider: () => (commitStatusProvider ??= createSourceControlProviderFromEnv(env)),
+    store,
+    webAppUrl: env.WEB_APP_URL,
+    log,
+  });
   const invocations = new AutomationInvocationService({
     store,
     teams,
     admission,
     launcher,
+    commitStatus,
+    slack,
     failures,
     attribution,
     isAuthorized: (request) => isAutomationExecutionAuthorized(db, request),
@@ -156,13 +174,6 @@ export function createScheduler(
       cancelSupersededSession(env, sessionId, `automation:${automationId}`),
     clock: Date,
     crypto: schedulerCrypto,
-    log,
-  });
-  let commitStatusProvider: ReturnType<typeof createSourceControlProviderFromEnv> | undefined;
-  const commitStatus = new AutomationCommitStatusService({
-    provider: () => (commitStatusProvider ??= createSourceControlProviderFromEnv(env)),
-    store,
-    webAppUrl: env.WEB_APP_URL,
     log,
   });
   const recovery = new AutomationRecoveryService({
