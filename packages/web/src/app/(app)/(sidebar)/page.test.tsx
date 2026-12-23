@@ -848,7 +848,7 @@ describe("Home", () => {
       mocks.modelProvidersValue = [apiKeyOnly("anthropic"), disconnected("openai")];
       render(<Home />);
       const trigger = await screen.findByRole("button", { name: /Agent, model and effort/ });
-      expect(trigger).toHaveAttribute("data-available-harnesses", "opencode,claude");
+      expect(trigger).toHaveAttribute("data-available-harnesses", "opencode,claude,omp");
     });
 
     it("falls back to the first available agent without overwriting the stored choice", async () => {

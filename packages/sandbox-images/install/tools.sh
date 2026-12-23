@@ -55,3 +55,11 @@ mkdir -p /opt/openinspect/codex
 tar -xzf "$download_dir/codex.tar.gz" -C /opt/openinspect/codex
 ln -sf /opt/openinspect/codex/bin/codex /usr/local/bin/codex
 ln -sf /opt/openinspect/codex/bin/codex /opt/openinspect/bin/codex
+
+# OMP ships one self-contained executable. It is linked rather than copied into
+# each bin directory, because it is far larger than the other pinned tools.
+download_checked "https://github.com/can1357/oh-my-pi/releases/download/v$OMP_VERSION/omp-linux-x64" "$OMP_SHA256" "$download_dir/omp"
+mkdir -p /opt/openinspect/omp
+install -m 0755 "$download_dir/omp" /opt/openinspect/omp/omp
+ln -sf /opt/openinspect/omp/omp /usr/local/bin/omp
+ln -sf /opt/openinspect/omp/omp /opt/openinspect/bin/omp

@@ -81,6 +81,10 @@
     "version": "0.179.0",
     "sha256": "415bdd1152999b6d54c36986fb8f0b6fcf0ed6dfd1fdeab6f3137273cf1eb3cf"
   },
+  "omp": {
+    "version": "19.8.11",
+    "sha256": "9cd33b371410ebbffb362b85fe7243161371a7c3810ce663a2216bc57e8e1936"
+  },
   "references": {
     "docker": "https://download.docker.com/linux/debian/dists/bookworm/pool/stable/amd64/",
     "chrome": "https://googlechromelabs.github.io/chrome-for-testing/",
@@ -101,6 +105,7 @@
     "libvncserver": "https://github.com/LibVNC/libvncserver/releases",
     "x11vnc": "https://github.com/LibVNC/x11vnc/releases",
     "novnc": "https://github.com/novnc/noVNC/releases",
-    "codex": "https://github.com/openai/codex/releases"
+    "codex": "https://github.com/openai/codex/releases",
+    "omp": "https://github.com/can1357/oh-my-pi/releases"
   }
 }

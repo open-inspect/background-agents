@@ -2,6 +2,14 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## December 23, 2026
+
+**OMP agent harness.** Run sessions, automations, and integrations on
+[oh-my-pi](https://github.com/can1357/oh-my-pi) by choosing **OMP** as the agent. It runs Anthropic,
+OpenAI, xAI, OpenCode Zen, and OpenCode Go models on their API keys, with background sub-agents.
+OpenCode stays the default. Rebuild the sandbox image before using it. See
+[OMP sessions](packages/docs/content/docs/models/agent-harnesses.mdx#omp-sessions).
+
 ## December 21, 2026
 
 **Updated sandbox toolchain.** Prebuilt sandboxes update pinned tools including OpenCode 2.6.6,

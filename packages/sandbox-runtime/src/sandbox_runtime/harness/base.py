@@ -33,6 +33,7 @@ class HarnessId(StrEnum):
     OPENCODE = "opencode"
     CLAUDE = "claude"
     CODEX = "codex"
+    OMP = "omp"
 
 
 DEFAULT_HARNESS_ID = HarnessId.OPENCODE

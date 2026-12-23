@@ -38,6 +38,7 @@ REFERENCED_TOOLS = (
     "x11vnc",
     "novnc",
     "codex",
+    "omp",
 )
 PROVIDERS = ("modal", "daytona", "e2b", "vercel", "boat", "ec2")
 EXCLUDED = {
@@ -117,6 +118,7 @@ def validate_toolchain(tools: dict[str, Any]) -> None:
         for name in (
             "uv",
             "codex",
+            "omp",
             "codeServer",
             "ripgrep",
             "ttyd",
@@ -254,6 +256,7 @@ def pack_bundle(root: Path, provider: str, output_root: Path) -> PackedBundle:
             ("UV", "uv"),
             ("CODE_SERVER", "codeServer"),
             ("CODEX", "codex"),
+            ("OMP", "omp"),
             ("RIPGREP", "ripgrep"),
             ("TTYD", "ttyd"),
             ("FLUXBOX", "fluxbox"),

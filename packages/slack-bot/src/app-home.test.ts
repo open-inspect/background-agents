@@ -160,6 +160,7 @@ describe("buildAppHomeView", () => {
         "OpenCode",
         "Claude Agent",
         "Codex",
+        "OMP",
       ]);
       expect(harness?.initial_option?.value).toBe("__workspace__");
     });

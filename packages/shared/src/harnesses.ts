@@ -22,6 +22,7 @@ import {
   getValidModelOrReplacement,
   isValidModel,
   type ModelCategory,
+  type ModelReasoningConfig,
   normalizeModelId,
   normalizeValidModels,
   VALID_MODELS,
@@ -37,7 +38,7 @@ import {
 } from "./model-providers";
 import type { ModelProviderSelections, ProviderAuthMode } from "./types/provider-accounts";
 
-export const HARNESS_IDS = ["opencode", "claude", "codex"] as const;
+export const HARNESS_IDS = ["opencode", "claude", "codex", "omp"] as const;
 export type HarnessId = (typeof HARNESS_IDS)[number];
 export const DEFAULT_HARNESS: HarnessId = "opencode";
 export const harnessIdSchema = z.enum(HARNESS_IDS);
@@ -91,6 +92,16 @@ export const HARNESS_CATALOG = {
     providerAuth: { openai: ["api_key", "provider_account"] },
     resume: "session_id",
     // MCP servers bind once per thread, so a personal grant could outlive its turn.
+    personalMcp: false,
+  },
+  omp: {
+    label: "OMP",
+    selectionPolicy: "strict",
+    modelFamilies: ["anthropic", "openai", "xai", "opencode", "opencode-go"],
+    // Connected accounts are reached through runtime credentials OMP has no source for.
+    providerAuth: { anthropic: ["api_key"], openai: ["api_key"], xai: ["api_key"] },
+    resume: "session_id",
+    // MCP servers bind when the process starts, so a personal grant could outlive its turn.
     personalMcp: false,
   },
 } as const satisfies Record<HarnessId, HarnessCapabilities>;
@@ -151,8 +162,8 @@ export function selectHarnessProviderSelections(
 /** Whether the harness can run a model (by its catalog provider prefix). */
 export function harnessSupportsModel(harness: HarnessId, model: string): boolean {
   if (harness === "codex") return getCodexReasoningConfig(model) !== undefined;
-  // The noop test provider runs on every harness (codex via the noop/codex marker above).
-  if (getModelProviderId(model) === "noop") return true;
+  // The noop test provider runs on every harness but OMP (codex via the noop/codex marker above).
+  if (getModelProviderId(model) === "noop") return harness !== "omp";
   const families = getHarnessCapabilities(harness).modelFamilies;
   if (families === "any") return true;
   const { provider } = extractProviderAndModel(model);
@@ -436,8 +447,15 @@ export function checkHarnessCompatibility(
   return null;
 }
 
-export function getHarnessReasoningConfig(harness: HarnessId, model: string) {
-  return harness === "codex" ? getCodexReasoningConfig(model) : getReasoningConfig(model);
+export function getHarnessReasoningConfig(
+  harness: HarnessId,
+  model: string
+): ModelReasoningConfig | undefined {
+  if (harness === "codex") return getCodexReasoningConfig(model);
+  const config = getReasoningConfig(model);
+  if (harness !== "omp" || !config) return config;
+  // OMP raises "none" to the lowest effort for several models, so it is not offered.
+  return { ...config, efforts: config.efforts.filter((effort) => effort !== "none") };
 }
 
 export function isValidHarnessReasoningEffort(

@@ -54,7 +54,7 @@ describe("harness selection policy", () => {
 
 describe("harness catalog", () => {
   it("lists only harnesses the runtime can boot, built-in first", () => {
-    expect(HARNESS_IDS).toEqual(["opencode", "claude", "codex"]);
+    expect(HARNESS_IDS).toEqual(["opencode", "claude", "codex", "omp"]);
     expect(DEFAULT_HARNESS).toBe("opencode");
   });
 
@@ -246,15 +246,53 @@ describe("Codex pinned native compatibility", () => {
   });
 });
 
+describe("OMP compatibility", () => {
+  it("runs its model families and nothing else", () => {
+    for (const model of [
+      "anthropic/claude-sonnet-5-5",
+      "openai/gpt-6-sol",
+      "xai/grok-4.7",
+      "opencode/kimi-k3",
+      "opencode-go/glm-5.4",
+    ]) {
+      expect(checkHarnessCompatibility("omp", model)).toBeNull();
+    }
+    for (const model of ["deepseek/deepseek-v4-pro", "noop/noop"]) {
+      expect(checkHarnessCompatibility("omp", model)?.code).toBe("model");
+    }
+  });
+
+  it("selects API keys only", () => {
+    for (const [provider, model] of [
+      ["anthropic", "anthropic/claude-sonnet-5-5"],
+      ["openai", "openai/gpt-6-sol"],
+      ["xai", "xai/grok-4.7"],
+    ]) {
+      expect(checkHarnessCompatibility("omp", model, { [provider]: "api_key" })).toBeNull();
+      expect(
+        checkHarnessCompatibility("omp", model, { [provider]: "provider_account" })?.code
+      ).toBe("provider_auth");
+    }
+  });
+
+  it("offers every catalog effort but none", () => {
+    expect(checkHarnessCompatibility("omp", "openai/gpt-6-sol", undefined, "none")?.code).toBe(
+      "reasoning_effort"
+    );
+    expect(checkHarnessCompatibility("omp", "openai/gpt-6-sol", undefined, "max")).toBeNull();
+    expect(getHarnessReasoningConfig("opencode", "openai/gpt-6-sol")?.efforts).toContain("none");
+  });
+});
+
 describe("getHarnessesForProvider", () => {
-  it("runs the hidden noop provider on every harness", () => {
-    expect(getHarnessesForProvider("noop")).toEqual([...HARNESS_IDS]);
+  it("runs the hidden noop provider on every harness but OMP", () => {
+    expect(getHarnessesForProvider("noop")).toEqual(["opencode", "claude", "codex"]);
   });
 
   it("derives harnesses from the catalog in HARNESS_IDS order", () => {
-    expect(getHarnessesForProvider("anthropic")).toEqual(["opencode", "claude"]);
-    expect(getHarnessesForProvider("openai")).toEqual(["opencode", "codex"]);
-    expect(getHarnessesForProvider("xai")).toEqual(["opencode"]);
+    expect(getHarnessesForProvider("anthropic")).toEqual(["opencode", "claude", "omp"]);
+    expect(getHarnessesForProvider("openai")).toEqual(["opencode", "codex", "omp"]);
+    expect(getHarnessesForProvider("xai")).toEqual(["opencode", "omp"]);
     expect(getHarnessesForProvider("deepseek")).toEqual(["opencode"]);
   });
 });
@@ -262,17 +300,21 @@ describe("getHarnessesForProvider", () => {
 describe("getHarnessesForProviderAuth", () => {
   it("separates subscription from API key support per harness", () => {
     expect(getHarnessesForProviderAuth("anthropic", "provider_account")).toEqual(["claude"]);
-    expect(getHarnessesForProviderAuth("anthropic", "api_key")).toEqual(["opencode", "claude"]);
+    expect(getHarnessesForProviderAuth("anthropic", "api_key")).toEqual([
+      "opencode",
+      "claude",
+      "omp",
+    ]);
     expect(getHarnessesForProviderAuth("openai", "provider_account")).toEqual([
       "opencode",
       "codex",
     ]);
-    expect(getHarnessesForProviderAuth("xai", "api_key")).toEqual(["opencode"]);
+    expect(getHarnessesForProviderAuth("xai", "api_key")).toEqual(["opencode", "omp"]);
   });
 
   it("runs unlisted providers on their API key under every harness that can run them", () => {
     expect(getHarnessesForProviderAuth("deepseek", "api_key")).toEqual(["opencode"]);
     expect(getHarnessesForProviderAuth("deepseek", "provider_account")).toEqual([]);
-    expect(getHarnessesForProviderAuth("noop", "api_key")).toEqual([...HARNESS_IDS]);
+    expect(getHarnessesForProviderAuth("noop", "api_key")).toEqual(["opencode", "claude", "codex"]);
   });
 });

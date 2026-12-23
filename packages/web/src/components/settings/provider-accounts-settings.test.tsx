@@ -1013,7 +1013,7 @@ describe("ProviderAccountsSettings", () => {
         "noopener noreferrer"
       );
       expect(openai.getByText("Connected")).toBeInTheDocument();
-      expect(openai.getByText("API key works with OpenCode, Codex")).toBeInTheDocument();
+      expect(openai.getByText("API key works with OpenCode, Codex, OMP")).toBeInTheDocument();
       expect(openai.getByText("Subscription works with OpenCode, Codex")).toBeInTheDocument();
 
       const deepseek = within(screen.getByRole("region", { name: "DeepSeek" }));

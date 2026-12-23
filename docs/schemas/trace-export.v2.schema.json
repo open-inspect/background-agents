@@ -23,7 +23,7 @@
         "parentSessionId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
         "rootSessionId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
         "spawnDepth": { "type": "number" },
-        "harness": { "type": "string", "enum": ["opencode", "claude", "codex"] },
+        "harness": { "type": "string", "enum": ["opencode", "claude", "codex", "omp"] },
         "repoOwner": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
         "repoName": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
         "baseBranch": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
@@ -207,7 +207,7 @@
               "model": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
               "harness": {
                 "anyOf": [
-                  { "type": "string", "enum": ["opencode", "claude", "codex"] },
+                  { "type": "string", "enum": ["opencode", "claude", "codex", "omp"] },
                   { "type": "null" }
                 ]
               },
