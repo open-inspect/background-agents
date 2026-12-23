@@ -58,19 +58,14 @@ _DROPPED_ENV_PREFIXES: Final = ("OMP_", "PI_", "OTEL_", MCP_SECRET_ENV_PREFIX)
 class OmpProvider:
     id: str
     api_key_env: str
-    # Endpoint override variable and its default, for providers OMP lets the
-    # environment redirect.
-    base_url: tuple[str, str] | None = None
 
 
 # Session model provider -> OMP provider. Mirrors ``modelFamilies`` of the
 # ``omp`` entry in packages/shared/src/harnesses.ts.
 PROVIDERS: Final[Mapping[str, OmpProvider]] = {
-    "anthropic": OmpProvider(
-        "anthropic", "ANTHROPIC_API_KEY", ("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
-    ),
+    "anthropic": OmpProvider("anthropic", "ANTHROPIC_API_KEY"),
     "openai": OmpProvider("openai", "OPENAI_API_KEY"),
-    "xai": OmpProvider("xai", "XAI_API_KEY", ("XAI_BASE_URL", "https://api.x.ai/v1")),
+    "xai": OmpProvider("xai", "XAI_API_KEY"),
     "opencode": OmpProvider("opencode-zen", "OPENCODE_API_KEY"),
     "opencode-go": OmpProvider("opencode-go", "OPENCODE_API_KEY"),
 }
@@ -105,7 +100,6 @@ def thinking_level(reasoning_effort: str) -> str:
 def omp_env(
     parent: Mapping[str, str],
     state_dir: Path,
-    provider: OmpProvider,
     mcp_secrets: Mapping[str, str],
 ) -> dict[str, str]:
     # Sandbox helpers need SESSION_CONFIG, just as they do for the other harnesses.
@@ -114,11 +108,6 @@ def omp_env(
         for key, value in parent.items()
         if key not in _DROPPED_ENV_NAMES and not key.startswith(_DROPPED_ENV_PREFIXES)
     }
-    if provider.base_url is not None:
-        # OMP also reads the checkout's ``.env``, where an application may set
-        # its own endpoint. The process environment wins, so set it there.
-        name, default_url = provider.base_url
-        env[name] = env.get(name) or default_url
     env["PI_CODING_AGENT_DIR"] = str(state_dir)
     env["OMP_MCP_STARTUP_TIMEOUT_MS"] = str(MCP_STARTUP_TIMEOUT_MS)
     env.update(mcp_secrets)
@@ -148,7 +137,12 @@ def settings_overlay(model: OmpModel) -> dict[str, Any]:
 
 
 def launch_arguments(
-    *, model: OmpModel, sessions_dir: Path, overlay_path: Path, system_prompt_path: Path | None
+    *,
+    model: OmpModel,
+    workdir: Path,
+    sessions_dir: Path,
+    overlay_path: Path,
+    system_prompt_path: Path | None,
 ) -> tuple[str, ...]:
     arguments = [
         "--mode",
@@ -159,6 +153,8 @@ def launch_arguments(
         # agent process at startup.
         "--no-extensions",
         "--no-title",
+        "--cwd",
+        str(workdir),
         # Auxiliary services stay with the session model's provider.
         "--offline",
         "--session-dir",

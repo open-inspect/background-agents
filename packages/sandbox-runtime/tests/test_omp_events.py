@@ -1,7 +1,10 @@
 """Projection of OMP frames onto session events."""
 
+from unittest.mock import MagicMock
+
 import pytest
 
+from sandbox_runtime.harness.omp import events
 from sandbox_runtime.harness.omp.events import OmpTurnEvents, session_cost_usd
 
 
@@ -60,7 +63,8 @@ def _nested(event, agent_id="A"):
     return {"type": "subagent_event", "payload": {"id": agent_id, "event": event}}
 
 
-def test_text_is_cumulative_across_messages():
+def test_text_is_cumulative_across_messages(monkeypatch):
+    monkeypatch.setattr(events, "time", MagicMock(monotonic=lambda: 1.0))
     turn = _turn()
     assert turn.accept(_delta("a", "Hel"))[0]["content"] == "Hel"
     # Throttled, then sent in full with the finished message.
@@ -151,6 +155,7 @@ def test_subagent_activity_is_nested_under_one_task_call():
     assert step["type"] == "step_start"
     call = turn.accept(_nested(_start("b", "bash", command="ls")))[0]
     assert (call["isSubtask"], call["taskCallId"]) == (True, task["callId"])
+    turn.accept(_nested(_end("b", "bash")))
     turn.accept(_nested(_message("n", "found")))
     finish, done = turn.accept(_lifecycle("completed"))
     assert finish["messageCostUsd"] == turn.message_cost_usd == 0.5
@@ -195,6 +200,44 @@ def test_prompt_settles_with_its_own_result(settled):
     assert turn.settled is settled
     turn.accept({"type": "session_settled"})
     assert turn.settled
+
+
+def _settle(turn, *frames):
+    turn.accept({"type": "prompt_result", "id": "p1", "status": "completed"})
+    return [e for f in (*frames, {"type": "session_settled"}) for e in turn.accept(f)]
+
+
+def test_failed_continuation_fails_the_turn():
+    turn = _turn()
+    failed = _message("b", "", stop_reason="error")
+    failed["message"]["errorMessage"] = "503 sk-abcdefgh12345678"
+    assert _settle(turn, failed)[-1]["type"] == "error"
+    assert turn.status == "error"
+    assert "503" in turn.error and "sk-abcdefgh12345678" not in turn.error
+
+
+def test_retried_continuation_succeeds():
+    turn = _turn()
+    _settle(turn, _message("b", "", stop_reason="error"), _message("c", "done"))
+    assert (turn.status, turn.error) == ("completed", None)
+
+
+def test_finish_closes_running_tool_calls_once():
+    turn = _turn()
+    turn.accept(_start("t", "bash", command="ls"))
+    turn.accept(_start("spawn", "task", tasks=[]))
+    turn.accept(_start("plan", "todo", ops=[]))
+    turn.accept(_start("ended", "read", path="a"))
+    turn.accept(_end("ended", "read"))
+    turn.accept(_lifecycle("started"))
+    turn.accept(_nested(_start("n", "bash", command="pwd")))
+    calls = [e for e in turn.finish() if e["type"] == "tool_call"]
+    assert [(c["tool"], c["args"], c["status"]) for c in calls[:2]] == [
+        ("bash", {"command": "ls"}, "error"),
+        ("bash", {"command": "pwd"}, "error"),
+    ]
+    assert calls[1]["isSubtask"]
+    assert [c["tool"] for c in calls[2:]] == ["task"]
 
 
 def test_failure_is_redacted():

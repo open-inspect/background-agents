@@ -55,6 +55,9 @@ ABORT_SETTLE_TIMEOUT_SECONDS: Final = 5.0
 # OMP acknowledges a prompt after preparing its images.
 PROMPT_ACK_TIMEOUT_SECONDS: Final = 60.0
 CONTAINMENT_FAILED_MESSAGE: Final = "OMP process containment could not be confirmed"
+HISTORY_LOST_MESSAGE: Final = (
+    "OMP could not restore this conversation and continues without its earlier messages"
+)
 INTERRUPTED_MESSAGE: Final = "OMP turn interrupted"
 
 
@@ -93,6 +96,9 @@ class OmpHarness:
         self._mcp_names: tuple[str, ...] = ()
         # OMP's own level for the model, restored when a prompt names none.
         self._default_thinking: str | None = None
+        # Whether the session holds a conversation, and whether a replacement
+        # process failed to restore it.
+        self._has_history = self._history_lost = False
         self._lock = asyncio.Lock()
         # One prompt at a time: the notification stream belongs to the process.
         self._turn_lock = asyncio.Lock()
@@ -141,6 +147,8 @@ class OmpHarness:
                     await client.request("set_host_tools", tools=self._tools.specs())
                 if self.session_id and not await self._adopt(client, self.session_id):
                     # OMP opened an empty session under the same id.
+                    if self._has_history:
+                        self._history_lost = True
                     self.log.warn("omp.session.history_unavailable")
                 state = await client.request("get_state")
                 level = state.get("thinkingLevel")
@@ -173,13 +181,16 @@ class OmpHarness:
                 self.config.binary,
                 *launch_arguments(
                     model=model,
+                    workdir=self.config.workdir,
                     sessions_dir=self._sessions_dir,
                     overlay_path=overlay_path,
                     system_prompt_path=memory if memory.is_file() else None,
                 ),
             ),
-            cwd=self.config.workdir,
-            env=omp_env(self._environ, state_dir, model.provider, mcp_secrets),
+            # OMP loads the ``.env`` of the directory it starts in, credentials and
+            # endpoints included. Started here, it never reads the checkout's.
+            cwd=state_dir,
+            env=omp_env(self._environ, state_dir, mcp_secrets),
             containment_owner=True,
             on_tool_call=self._tools.call if self._tools else None,
         )
@@ -212,6 +223,7 @@ class OmpHarness:
             self.log.warn("omp.session.history_unavailable")
             return False
         self.session_id = persisted_id
+        self._has_history = True
         return True
 
     async def create_session(self) -> None:
@@ -266,6 +278,11 @@ class OmpHarness:
                 await emit(turn.start())
                 for event in turn.warning(warning) if warning else ():
                     await emit(event)
+                if self._history_lost:
+                    self._history_lost = False
+                    for event in turn.warning(HISTORY_LOST_MESSAGE):
+                        await emit(event)
+                self._has_history = True
                 acknowledgement = await client.submit(
                     prompt_id,
                     "prompt",

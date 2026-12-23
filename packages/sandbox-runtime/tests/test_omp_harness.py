@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from sandbox_runtime.harness.base import HarnessPrompt, HarnessStartError, PromptLimits
-from sandbox_runtime.harness.omp import OmpHarness, OmpHarnessConfig
+from sandbox_runtime.harness.omp import HISTORY_LOST_MESSAGE, OmpHarness, OmpHarnessConfig
 from sandbox_runtime.harness.tools import ToolServerConfig
 
 pytestmark = pytest.mark.asyncio
@@ -103,6 +103,17 @@ async def test_model_change_relaunches_on_the_same_session(sandbox):
     assert json.loads(_text(events))[2] == session_id
     models = [launch[launch.index("--model") + 1] for launch in sandbox.launches]
     assert models == ["openai/gpt-6-sol", "openai/gpt-6-luna"]
+
+
+async def test_lost_history_is_reported_when_the_process_is_replaced(sandbox):
+    harness = sandbox.harness()
+    await _run(harness, "one")
+    for saved in (sandbox.state / "sessions").iterdir():
+        saved.unlink()
+    _, events = await _run(harness, "two", model="openai/gpt-6-luna")
+    assert [e["message"] for e in events if e["type"] == "warning"] == [HISTORY_LOST_MESSAGE]
+    _, events = await _run(harness, "three")
+    assert not [e for e in events if e["type"] == "warning"]
 
 
 async def test_effort_applies_to_its_prompt_only(sandbox):

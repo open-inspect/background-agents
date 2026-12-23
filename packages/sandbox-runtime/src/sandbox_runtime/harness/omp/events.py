@@ -30,6 +30,7 @@ TEXT_UPDATE_INTERVAL_SECONDS: Final = 0.1
 TEXT_TRUNCATION_NOTICE: Final = "\n\n[Response exceeds the display limit; remaining text omitted.]"
 TURN_FAILED_MESSAGE: Final = "OMP turn failed"
 SUBAGENT_STOPPED_MESSAGE: Final = "Sub-agent stopped"
+TOOL_STOPPED_MESSAGE: Final = "Tool call stopped"
 
 # Session events the projection reads; OMP writes only these.
 FORWARDED_EVENTS: Final = (
@@ -48,6 +49,8 @@ _TODO_STATUSES: Final = frozenset({"pending", "in_progress", "completed"})
 _EDITED_PATH = re.compile(r"^@@:open\s+(.+?)\s*$", re.MULTILINE)
 
 BridgeEvents = list[dict[str, Any]]
+# Tool calls still running: OMP's call id -> its tool and arguments.
+PendingCalls = dict[str, tuple[str, dict[str, Any]]]
 
 
 def _dict(value: Any) -> dict[str, Any]:
@@ -164,7 +167,7 @@ class _Subagent:
     status: str = "running"
     output: str = ""
     usage: Usage = field(default_factory=Usage)
-    tool_args: dict[str, dict[str, Any]] = field(default_factory=dict)
+    pending_calls: PendingCalls = field(default_factory=dict)
 
 
 class OmpTurnEvents:
@@ -183,11 +186,13 @@ class OmpTurnEvents:
         self._text = AssistantText(message_id)
         self._usage = Usage()
         self._subagents: dict[str, _Subagent] = {}
-        self._tool_args: dict[str, dict[str, Any]] = {}
+        self._pending_calls: PendingCalls = {}
         # Whole-prompt cost from OMP's session totals; covers requests that
         # belong to no message, such as compaction.
         self._session_cost_usd = 0.0
         self._failed_message: str | None = None
+        # Why the latest run after the first one failed, unless a retry recovered it.
+        self._continuation_error: str | None = None
         self._todo_updates = 0
         self._warned: set[str] = set()
         # The first run's result: ``completed``, ``aborted`` or ``error``.
@@ -221,8 +226,13 @@ class OmpTurnEvents:
 
     def finish(self) -> BridgeEvents:
         """Close whatever is still open; the prompt is over."""
-        events = self._text.event(force=True)
+        events = self._text.event(force=True) + self._fail_continuation()
+        for call_id, (name, _) in list(self._pending_calls.items()):
+            # These two were never reported as running.
+            if name not in {"task", "todo"}:
+                events += self._tool(_stopped_call(call_id, name))
         for agent in self._subagents.values():
+            events += self._stop_calls(agent)
             if agent.status == "running":
                 agent.status = "error"
                 agent.output = agent.output or SUBAGENT_STOPPED_MESSAGE
@@ -248,7 +258,7 @@ class OmpTurnEvents:
         if kind == "session_settled":
             # One can still arrive for work that preceded this prompt.
             self.settled = self.status is not None
-            return []
+            return self._fail_continuation() if self.settled else []
         if kind == "subagent_lifecycle":
             return self._lifecycle(_dict(frame.get("payload")))
         if kind == "subagent_event":
@@ -286,6 +296,13 @@ class OmpTurnEvents:
             events.append({"type": "error", "error": self.error, "messageId": self.message_id})
         return events
 
+    def _fail_continuation(self) -> BridgeEvents:
+        """Fail the turn when a run after its first result ended in an error."""
+        if self._continuation_error is None or self.status != "completed":
+            return []
+        self.status, self.error = "error", self._continuation_error
+        return [{"type": "error", "error": self.error, "messageId": self.message_id}]
+
     def _delta(self, frame: dict[str, Any]) -> BridgeEvents:
         event = _dict(frame.get("assistantMessageEvent"))
         message = str(frame.get("messageId"))
@@ -301,6 +318,11 @@ class OmpTurnEvents:
         if message.get("role") != "assistant":
             return []
         self._failed_message = message_id if message.get("stopReason") == "error" else None
+        self._continuation_error = (
+            clip_diagnostic(str(message.get("errorMessage") or "")) or TURN_FAILED_MESSAGE
+            if self.status is not None and self._failed_message is not None
+            else None
+        )
         self._text.replace(message_id, message.get("content"))
         events = self._text.event(force=True)
         if self._usage.add(message.get("usage")):
@@ -310,7 +332,7 @@ class OmpTurnEvents:
     def _tool(self, frame: dict[str, Any]) -> BridgeEvents:
         call_id = str(frame.get("toolCallId"))
         name = frame.get("toolName")
-        call = self._tool_call(frame, f"omp:{self.message_id}:{call_id}", self._tool_args)
+        call = self._tool_call(frame, f"omp:{self.message_id}:{call_id}", self._pending_calls)
         if name == "task" and call["status"] != "error":
             # Reported per sub-agent instead, from their own lifecycles.
             return []
@@ -357,15 +379,15 @@ class OmpTurnEvents:
         ]
 
     def _tool_call(
-        self, frame: dict[str, Any], call_id: str, known_args: dict[str, dict[str, Any]]
+        self, frame: dict[str, Any], call_id: str, pending: PendingCalls
     ) -> dict[str, Any]:
         native_id, native_name = str(frame.get("toolCallId")), str(frame.get("toolName") or "tool")
         if frame.get("type") == "tool_execution_start":
             args, status, output = _dict(frame.get("args")), "running", ""
-            known_args[native_id] = args
+            pending[native_id] = (native_name, args)
         else:
             # The end frame does not repeat the arguments.
-            args = known_args.pop(native_id, {})
+            _, args = pending.pop(native_id, (native_name, {}))
             status = "error" if frame.get("isError") is True else "completed"
             output = content_text(_dict(frame.get("result")).get("content"))
         # Transport sizing belongs to EventForwarder (event_size.truncate_tool_call).
@@ -409,7 +431,19 @@ class OmpTurnEvents:
         agent.status = "completed" if status == "completed" else "error"
         if agent.status == "error" and not agent.output:
             agent.output = SUBAGENT_STOPPED_MESSAGE
-        return [self._subagent_step(agent, "step_finish"), self._task(agent)]
+        return [
+            *self._stop_calls(agent),
+            self._subagent_step(agent, "step_finish"),
+            self._task(agent),
+        ]
+
+    def _stop_calls(self, agent: _Subagent) -> BridgeEvents:
+        """Close the calls a sub-agent left running when it ended."""
+        return [
+            event
+            for call_id, (name, _) in list(agent.pending_calls.items())
+            for event in self._subagent_event(agent, _stopped_call(call_id, name))
+        ]
 
     def _subagent_event(self, agent: _Subagent, event: dict[str, Any]) -> BridgeEvents:
         kind = event.get("type")
@@ -425,7 +459,7 @@ class OmpTurnEvents:
             return [self._subagent_step(agent, "step_finish")] if used else []
         if kind in {"tool_execution_start", "tool_execution_end"}:
             call = self._tool_call(
-                event, f"{agent.call_id}:{event.get('toolCallId')}", agent.tool_args
+                event, f"{agent.call_id}:{event.get('toolCallId')}", agent.pending_calls
             )
             return [self._nested(agent, call)]
         return []
@@ -475,6 +509,17 @@ class OmpTurnEvents:
                 "reason": self.status or "unknown",
             }
         return event
+
+
+def _stopped_call(call_id: str, name: str) -> dict[str, Any]:
+    """The end frame of a call that never got one."""
+    return {
+        "type": "tool_execution_end",
+        "toolCallId": call_id,
+        "toolName": name,
+        "isError": True,
+        "result": {"content": [{"type": "text", "text": TOOL_STOPPED_MESSAGE}]},
+    }
 
 
 def _timeline_args(name: str, args: dict[str, Any]) -> dict[str, Any]:

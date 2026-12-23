@@ -49,7 +49,7 @@ def _output(body, index):
 
 @pytest.fixture
 def responses():
-    received = []
+    received, credentials = [], []
     lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -58,6 +58,11 @@ def responses():
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path.startswith("/v1/messages"):
+                # Anthropic requests only show which credential OMP chose.
+                credentials.append((self.headers["X-Api-Key"], self.headers["Authorization"]))
+                self.send_error(400)
+                return
             with lock:
                 received.append(body)
                 index = len(received)
@@ -93,7 +98,7 @@ def responses():
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    server.received = received
+    server.received, server.credentials = received, credentials
     yield server
     server.shutdown()
     server.server_close()
@@ -125,7 +130,13 @@ def make_harness(tmp_path, responses):
                 prompt_max_duration_seconds=60,
                 prompt_cleanup_timeout_seconds=5,
             ),
-            environ={"PATH": os.environ["PATH"], "HOME": str(home), "OPENAI_API_KEY": "fixture"},
+            environ={
+                "PATH": os.environ["PATH"],
+                "HOME": str(home),
+                "OPENAI_API_KEY": "fixture",
+                "ANTHROPIC_API_KEY": "fixture",
+                "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{responses.server_port}",
+            },
         )
 
     return make

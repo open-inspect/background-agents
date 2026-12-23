@@ -54,20 +54,11 @@ def test_environment_drops_omp_controls_and_keeps_sandbox_variables(tmp_path):
         "OTEL_EXPORTER": "x",
         "OI_MCP_0": "stale",
     }
-    provider = resolve_model("anthropic/claude-sonnet-5-5").provider
-    env = omp_env(parent, tmp_path, provider, {"OI_MCP_0": "current"})
+    env = omp_env(parent, tmp_path, {"OI_MCP_0": "current"})
     assert env["PI_CODING_AGENT_DIR"] == str(tmp_path)
     assert env["OI_MCP_0"] == "current"
-    # Pinned, because OMP would otherwise read it from the checkout's .env.
-    assert env["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com"
     assert {"PATH", "SESSION_CONFIG", "ANTHROPIC_API_KEY"} <= env.keys()
     assert not {"ANTHROPIC_OAUTH_TOKEN", "OMP_PROFILE", "PI_CONFIG", "OTEL_EXPORTER"} & env.keys()
-
-
-def test_configured_endpoint_is_kept(tmp_path):
-    provider = resolve_model("anthropic/claude-sonnet-5-5").provider
-    env = omp_env({"ANTHROPIC_BASE_URL": "https://proxy.example"}, tmp_path, provider, {})
-    assert env["ANTHROPIC_BASE_URL"] == "https://proxy.example"
 
 
 def test_settings_pin_every_role_to_the_session_model():
@@ -82,12 +73,14 @@ def test_settings_pin_every_role_to_the_session_model():
 def test_launch_arguments(memory):
     arguments = launch_arguments(
         model=resolve_model("openai/gpt-6-sol"),
+        workdir=Path("/repo"),
         sessions_dir=Path("/state/sessions"),
         overlay_path=Path("/state/overlay.yml"),
         system_prompt_path=memory,
     )
     assert arguments[:2] == ("--mode", "rpc")
     assert "--no-extensions" in arguments
+    assert arguments[arguments.index("--cwd") + 1] == "/repo"
     assert arguments[arguments.index("--model") + 1] == "openai/gpt-6-sol"
     assert ("--append-system-prompt" in arguments) is (memory is not None)
 

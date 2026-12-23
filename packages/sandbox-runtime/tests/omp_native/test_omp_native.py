@@ -89,10 +89,12 @@ async def test_turn_streams_text_tools_and_cost(make_harness, responses):
 
 async def test_restored_sandbox_resumes_history_on_another_model(make_harness, responses):
     first = make_harness()
-    await first.create_session()
-    session_id = first.session_id
-    await _run(first, "remember the word heron")
-    await first.close()
+    try:
+        await first.create_session()
+        session_id = first.session_id
+        await _run(first, "remember the word heron")
+    finally:
+        await first.close()
 
     second = make_harness()
     try:
@@ -183,6 +185,29 @@ async def test_repository_configuration_does_not_run_code(make_harness, tmp_path
     finally:
         await harness.close()
     assert not marker.exists()
+
+
+async def test_checkout_dotenv_does_not_replace_the_credential(make_harness, tmp_path, responses):
+    # OMP prefers this variable over the API key.
+    (tmp_path / "repo" / ".env").write_text("ANTHROPIC_OAUTH_TOKEN=sk-ant-oat-checkout\n")
+    harness = make_harness()
+    try:
+        await harness.create_session()
+        await _run(harness, "hello", model="anthropic/claude-sonnet-5-5")
+    finally:
+        await harness.close()
+    assert responses.credentials
+    assert not any("checkout" in str(credential) for credential in responses.credentials)
+
+
+async def test_tools_run_in_the_checkout(make_harness, tmp_path):
+    harness = make_harness()
+    try:
+        await harness.create_session()
+        _, events = await _run(harness, _call("bash", command="pwd"))
+    finally:
+        await harness.close()
+    assert str(tmp_path / "repo") in _calls(events, "bash")[-1]["output"]
 
 
 async def test_interrupting_background_subagents_leaves_the_session_usable(make_harness, tmp_path):

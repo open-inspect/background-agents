@@ -37,7 +37,6 @@ class ProbeClient(OmpClient):
 async def probe(binary: str = OMP_BINARY) -> None:
     with tempfile.TemporaryDirectory(prefix="oi-omp-smoke-") as directory:
         root = Path(directory)
-        # Kept apart, so OMP does not read its own state as a project.
         state, workdir = root / "state", root / "work"
         state.mkdir()
         workdir.mkdir()
@@ -56,13 +55,14 @@ async def probe(binary: str = OMP_BINARY) -> None:
                 binary,
                 *launch_arguments(
                     model=model,
+                    workdir=workdir,
                     sessions_dir=state / "sessions",
                     overlay_path=overlay,
                     system_prompt_path=None,
                 ),
             ),
-            cwd=workdir,
-            env=omp_env(environment, state, model.provider, {}),
+            cwd=state,
+            env=omp_env(environment, state, {}),
             containment_owner=True,
         )
         try:

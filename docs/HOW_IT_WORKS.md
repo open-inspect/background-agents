@@ -579,10 +579,11 @@ runs on exactly one harness, chosen at create:
 - **OMP**: the bridge launches [oh-my-pi](https://github.com/can1357/oh-my-pi) as `omp --mode rpc`
   and exchanges JSON lines with it over stdio, under the same subreaper as Codex. It always runs the
   image's pinned install (`/opt/openinspect/omp/omp`). Its state lives in `~/.openinspect/omp`,
-  where session MCP credentials appear only as placeholders for environment variables. OMP runs
-  Anthropic, OpenAI, xAI, OpenCode Zen, and OpenCode Go models on their API keys, never on a
-  connected account, and refuses a model or credential it cannot use. The process stays up between
-  prompts and is replaced when a prompt changes the model.
+  where session MCP URLs, headers, and environment values appear only as placeholders for
+  environment variables. The command line of a local MCP server is stored as is, so keep credentials
+  out of its arguments. OMP runs Anthropic, OpenAI, xAI, OpenCode Zen, and OpenCode Go models on
+  their API keys, never on a connected account, and refuses a model or credential it cannot use. The
+  process stays up between prompts and is replaced when a prompt changes the model.
 
 All harnesses emit the same session events (tokens, tool calls, steps, warnings), so everything
 above the sandbox is harness-neutral. The bridge owns turn completion: a harness reports the outcome
