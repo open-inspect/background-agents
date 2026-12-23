@@ -1,8 +1,9 @@
 /**
- * Largest hosted MCP request body accepted. A tool's arguments are a prompt (capped well below this)
- * or a handful of identifiers, so anything larger is refused before it is parsed or forwarded.
+ * Largest hosted MCP request body accepted. A tool's arguments are a prompt or a handful of
+ * identifiers, so anything larger is refused before it is parsed or forwarded. JSON may escape each
+ * prompt character as six bytes (`\uXXXX`), so this stays above six times MAX_WEB_PROMPT_CHARS.
  */
-export const HOSTED_MCP_MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+export const HOSTED_MCP_MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
 
 /** Maximum time allowed to finish reading a hosted MCP request body before timing out with 408. */
 export const HOSTED_MCP_REQUEST_BODY_TIMEOUT_MS = 15_000;
