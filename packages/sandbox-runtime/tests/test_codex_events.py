@@ -935,7 +935,7 @@ def test_unrelated_or_empty_notices_are_dropped(frame):
 
 
 def test_long_native_diagnostics_are_clipped():
-    from sandbox_runtime.harness.codex.events import MAX_DIAGNOSTIC_CHARS
+    from sandbox_runtime.harness.diagnostics import MAX_DIAGNOSTIC_CHARS
 
     state = _turn()
     [warning] = state.accept(_notice("warning", message="x" * 10_000))

@@ -8,6 +8,7 @@ import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from ..diagnostics import clip_diagnostic
 from ..tool_results import content_text
 from .usage import CodexUsage, PromptCost
 
@@ -27,8 +28,6 @@ PLAN_STEP_STATUSES = {
     "inProgress": "in_progress",
     "completed": "completed",
 }
-# Native diagnostics can embed HTTP bodies; keep user-facing notices short.
-MAX_DIAGNOSTIC_CHARS = 500
 RATE_LIMIT_WARNING_PERCENT = 90
 TURN_FAILED_MESSAGE = "Codex turn failed"
 FAILURE_MESSAGES = {
@@ -49,42 +48,13 @@ AUTH_RECOVERY_SUMMARIES = {
 }
 
 
-# Native text is free-form (it can embed vendor HTTP bodies), so credential
-# shapes are masked before anything reaches the persisted session timeline.
-SECRET_PATTERNS = (
-    (re.compile(r"(?i)\b(bearer|basic)\s+[^\s\"',;]+"), r"\1 ***"),
-    (
-        re.compile(
-            r"(?i)\b([\w-]*(?:api[_-]?key|token|secret|password|authorization|cookie)[\w-]*)"
-            r"(\"?\s*[:=]\s*\"?)[^\s\"',;}]+"
-        ),
-        r"\1\2***",
-    ),
-    (re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]*"), "***"),
-    (re.compile(r"\bsk-[\w-]{8,}"), "***"),
-    # Opaque credentials of unknown shape: long runs that include a digit.
-    (re.compile(r"(?=[A-Za-z0-9_+=-]*[0-9])[A-Za-z0-9_+=-]{32,}"), "***"),
-)
-
-
-def _clip(text: str) -> str:
-    """Redacted, whitespace-collapsed, and bounded native diagnostic text."""
-    # Pre-bounding keeps redaction cheap; masking only shortens the text.
-    text = " ".join(text[: 4 * MAX_DIAGNOSTIC_CHARS].split())
-    for pattern, replacement in SECRET_PATTERNS:
-        text = pattern.sub(replacement, text)
-    if len(text) <= MAX_DIAGNOSTIC_CHARS:
-        return text
-    return text[: MAX_DIAGNOSTIC_CHARS - 1] + "…"
-
-
 def _with_detail(summary: str, detail: Any) -> str:
     return f"{summary}: {detail}" if isinstance(detail, str) and detail.strip() else summary
 
 
 def _native_message(error: Any) -> str:
     message = error.get("message") if isinstance(error, dict) else None
-    return _clip(message) if isinstance(message, str) else ""
+    return clip_diagnostic(message) if isinstance(message, str) else ""
 
 
 def failure_message(error: Any) -> str:
@@ -250,7 +220,7 @@ class CodexRateLimits:
             value != previous.get(level) if level == "reached" else value > previous.get(level, 0)
             for level, value in levels.items()
         )
-        return _clip(f"OpenAI {'; '.join(parts)}.") if escalated else None
+        return clip_diagnostic(f"OpenAI {'; '.join(parts)}.") if escalated else None
 
 
 class CodexTurnEvents:
@@ -426,7 +396,7 @@ class CodexTurnEvents:
     def _warning(self, message: Any) -> list[dict[str, Any]]:
         if not isinstance(message, str) or not message.strip():
             return []
-        message = _clip(message)
+        message = clip_diagnostic(message)
         if message in self._warned:
             return []
         self._warned.add(message)
