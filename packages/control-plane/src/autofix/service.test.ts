@@ -133,6 +133,7 @@ function buildService() {
   };
   const credentialScope: CredentialScope = { kind: "repositories", repositoryIds: [99, 123] };
   const resolveCredentialScope = vi.fn(async () => credentialScope);
+  const automationCommands = vi.fn(async (): Promise<string[]> => []);
   const service = new AutofixService(
     feedbackStore,
     pullRequests,
@@ -141,7 +142,8 @@ function buildService() {
     sessions,
     "open-inspect[bot]",
     () => 2_000,
-    resolveCredentialScope
+    resolveCredentialScope,
+    automationCommands
   );
 
   return {
@@ -153,6 +155,7 @@ function buildService() {
     sessions,
     credentialScope,
     resolveCredentialScope,
+    automationCommands,
   };
 }
 
@@ -355,6 +358,57 @@ describe("AutofixService", () => {
       reason: "author_lacks_write_permission",
     });
     expect(h.sessions.fetch).not.toHaveBeenCalled();
+  });
+
+  it("leaves a comment that opens with an automation's command to that automation", async () => {
+    const h = buildService();
+    h.automationCommands.mockResolvedValueOnce(["/custom-review"]);
+    h.github.getPullRequestFeedback.mockResolvedValueOnce({
+      kind: "pr_comment",
+      id: "1234",
+      body: "/custom-review focus on auth",
+      url: "https://github.com/acme/widgets/pull/42#issuecomment-1234",
+      author: { id: "7", login: "alice", type: "User" },
+    });
+
+    const result = await h.service.process(PR_COMMENT_ENVELOPE);
+
+    expect(result).toMatchObject({ decision: "skipped", reason: "automation_command" });
+    expect(h.automationCommands).toHaveBeenCalledWith("99");
+    expect(h.github.hasPullRequestWritePermission).not.toHaveBeenCalled();
+    expect(h.sessions.fetch).not.toHaveBeenCalled();
+  });
+
+  it("admits feedback that names an automation's command on a later line", async () => {
+    const h = buildService();
+    h.automationCommands.mockResolvedValueOnce(["/custom-review"]);
+    h.github.getPullRequestFeedback.mockResolvedValueOnce({
+      kind: "pr_comment",
+      id: "1234",
+      body: "Please handle the null case.\n/custom-review",
+      url: "https://github.com/acme/widgets/pull/42#issuecomment-1234",
+      author: { id: "7", login: "alice", type: "User" },
+    });
+
+    const result = await h.service.process(PR_COMMENT_ENVELOPE);
+
+    expect(result).toMatchObject({ decision: "queued" });
+    expect(h.sessions.fetch).toHaveBeenCalledOnce();
+  });
+
+  it("admits a comment that opens with a slash but is no automation's command", async () => {
+    const h = buildService();
+    h.github.getPullRequestFeedback.mockResolvedValueOnce({
+      kind: "pr_comment",
+      id: "1234",
+      body: "/src/app.ts still has the null case.",
+      url: "https://github.com/acme/widgets/pull/42#issuecomment-1234",
+      author: { id: "7", login: "alice", type: "User" },
+    });
+
+    const result = await h.service.process(PR_COMMENT_ENVELOPE);
+
+    expect(result).toMatchObject({ decision: "queued" });
   });
 
   it("allows an exact allowlisted third-party bot review without a user permission check", async () => {

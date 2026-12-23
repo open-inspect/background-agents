@@ -142,6 +142,7 @@ Enter the **Command**: a slash followed by a letter or number, then any of lette
 - Your **Instructions** are the custom prompt. The **Review on command** [template](/automations/templates) starts from a review prompt that checks out the pull request with the GitHub CLI.
 - Add an **Actor** condition to limit who may run the command. Without one, anyone who can comment on a selected repository can start a run, which spends the automation's budget.
 - The comment alone triggers the run; your own **Instructions** choose what happens. Each comment is its own concurrency scope, so two commands on one pull request run side by side.
+- [Autofix](/integrations/github#skip-reasons) reserves the command of an enabled automation: it does not treat a pull request comment that begins with the command as feedback. That holds whether or not the automation's other conditions, such as **Actor** or **Comment on**, let it run for that comment. A comment with the command on a later line still reaches Autofix as feedback.
 
 Open an existing automation to see its command. The command is stored as a **Comment Text** regex condition on an Issue Comment event, so an API client can create the same automation with `triggerType: "github_event"`, `eventType: "issue_comment.created"`, and that condition. The form opens any automation whose condition has exactly the shape the form writes as a GitHub Command, and any other Comment Text filter as an ordinary GitHub Event.
 
