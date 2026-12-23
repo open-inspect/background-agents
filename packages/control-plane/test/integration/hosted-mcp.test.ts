@@ -14,6 +14,7 @@ import { MCP_AUTHORIZATION_HEADER } from "@open-inspect/shared/service-auth";
 import { PersonalAccessTokenStore } from "../../src/db/personal-access-tokens";
 import { SessionIndexStore } from "../../src/db/session-index";
 import { MS_PER_DAY } from "../../src/db/utc-day";
+import { MAX_WEB_PROMPT_CHARS } from "@open-inspect/shared/types/prompts";
 import { HOSTED_MCP_MAX_REQUEST_BODY_BYTES } from "../../src/routes/hosted-mcp";
 import { cleanD1Tables } from "./cleanup";
 import {
@@ -659,6 +660,26 @@ describe("hosted MCP admission", () => {
       Origin: new URL(env.WEB_APP_URL!).origin,
     });
     expect(own.status).toBe(200);
+  });
+
+  it("accepts a prompt at the length limit when the client escapes every character", async () => {
+    const { stub, sessionName } = await initSession({ userId: OWNER });
+    const token = await issueToken(OWNER, ["sessions.read", "sessions.collaborate"]);
+    const content = "界".repeat(MAX_WEB_PROMPT_CHARS);
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "send_prompt", arguments: { session_id: sessionName, content } },
+    }).replaceAll("界", "\\u754c");
+
+    const response = await post({ Authorization: `Bearer ${token}` }, body);
+
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(await queryDO(stub, "SELECT length(content) AS length FROM messages")).toEqual([
+      { length: MAX_WEB_PROMPT_CHARS },
+    ]);
   });
 
   it("refuses an oversized body before parsing it", async () => {

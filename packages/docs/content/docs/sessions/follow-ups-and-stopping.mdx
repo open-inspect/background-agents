@@ -71,7 +71,7 @@ Two prompts match when they have:
 
 For example, three web prompts you queue in a row run as one turn. A queue of PR feedback, a web prompt, PR feedback and another web prompt runs as four turns, because no two matching prompts are next to each other.
 
-A batch stops growing before it would exceed the limits of a single prompt (64,000 characters and 6 attachments for chat, 200,000 bytes for PR feedback); the rest stay queued for the next turn. The timeline shows each original prompt as its own card, followed by one agent reply.
+A batch stops growing before it would exceed the limits of a single prompt (200,000 characters and 6 attachments for chat, 200,000 bytes for PR feedback); the rest stay queued for the next turn. The timeline shows each original prompt as its own card, followed by one agent reply.
 
 While a turn runs the composer placeholder changes to "Add a follow-up..." and the send button reads "Queue". Queued prompts stack above the composer in run order, each row marked with a clock icon. A row also names its author when it isn't you, where it was sent from when that isn't the web (for example Slack or API), and its model when that differs from the session's; timeline messages show the same source and model next to their author. Each row has a "Remove queued prompt" button if you have the `sessions.lifecycle` permission. Removing a prompt puts its text back in the composer so you can edit it and send it again.
 
