@@ -1059,7 +1059,7 @@ describe("handleAgentSessionEvent environment targets", () => {
       const env = makeLinearBotEnv(kv);
       const fetchMock = stubControlPlane(env);
       const webhook = makeWebhook();
-      webhook.promptContext = promptContextWithSubIssues(200, titleLength);
+      webhook.promptContext = promptContextWithSubIssues(800, titleLength);
       expect(buildPromptContextPrompt(webhook.promptContext).length).toBeGreaterThan(
         MAX_WEB_PROMPT_CHARS
       );
@@ -1070,7 +1070,7 @@ describe("handleAgentSessionEvent environment targets", () => {
       expect(store.has("issue:issue-1")).toBe(true);
       const content = String(promptBody(fetchMock)?.content);
       expect(content.length).toBeLessThanOrEqual(MAX_WEB_PROMPT_CHARS);
-      expect(content).toContain(`<sub-issues ${reduction}="true" total-count="200"`);
+      expect(content).toContain(`<sub-issues ${reduction}="true" total-count="800"`);
       expect(content).toContain("<description>Parent description</description>");
       expect(content).not.toContain("<team>");
     }
