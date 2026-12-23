@@ -197,10 +197,16 @@ def plan_image(root: Path, provider: str) -> ImagePlan:
     if INFRA_MODULES[provider] is not None:
         paths += (Path(f"terraform/modules/{INFRA_MODULES[provider]}"),)
     if provider == "vercel":
+        # Keep these inputs in sync with the Vercel snapshot builder's imports.
+        # The Terraform hash command runs before Node dependencies are installed.
         paths += (
             Path("package-lock.json"),
-            Path("packages/control-plane/src"),
-            Path("packages/shared/src"),
+            Path("packages/control-plane/src/logger.ts"),
+            Path("packages/control-plane/src/sandbox/request-deadline.ts"),
+            Path("packages/control-plane/src/sandbox/runtime-manifest.ts"),
+            Path("packages/control-plane/src/sandbox/providers/vercel/bootstrap.ts"),
+            Path("packages/control-plane/src/sandbox/providers/vercel/client.ts"),
+            Path("packages/shared/src/logger.ts"),
             Path("packages/control-plane/scripts/build-vercel-base-snapshot.ts"),
             Path("packages/shared/package.json"),
             Path("packages/shared/tsconfig.json"),
