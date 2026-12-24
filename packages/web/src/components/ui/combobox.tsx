@@ -61,6 +61,7 @@ interface ComboboxProps<T = string> {
   disabled?: boolean;
   triggerClassName?: string;
   triggerAsCombobox?: boolean;
+  ariaLabel?: string;
   maxDisplayed?: number;
   describedBy?: string;
   invalid?: boolean;
@@ -82,6 +83,7 @@ export function Combobox<T = string>({
   disabled = false,
   triggerClassName = "",
   triggerAsCombobox = false,
+  ariaLabel,
   maxDisplayed,
   describedBy,
   invalid = false,
@@ -90,6 +92,7 @@ export function Combobox<T = string>({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const wasOpenRef = useRef(false);
@@ -210,6 +213,7 @@ export function Combobox<T = string>({
   const handleSelect = useCallback(
     (optionValue: T) => {
       onChange(optionValue);
+      triggerRef.current?.focus();
       setOpen(false);
     },
     [onChange]
@@ -257,6 +261,7 @@ export function Combobox<T = string>({
         }
         case "Escape": {
           e.preventDefault();
+          triggerRef.current?.focus();
           setOpen(false);
           break;
         }
@@ -276,8 +281,10 @@ export function Combobox<T = string>({
   return (
     <div className="relative" ref={containerRef} onKeyDown={handleKeyDown}>
       <button
+        ref={triggerRef}
         id={id}
         type="button"
+        aria-label={ariaLabel}
         onClick={() => !disabled && setOpen(!open)}
         disabled={disabled}
         className={triggerClassName}
