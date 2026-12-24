@@ -11,6 +11,12 @@ expect.extend(matchers);
 afterEach(cleanup);
 
 const repositories = [{ fullName: "Group/Subgroup/Repository" }] as const;
+const repositoryChoices = [
+  { fullName: "Zeta/Repository" },
+  { fullName: "acme/Docs" },
+  { fullName: "beta/ui" },
+  { fullName: "Acme/API" },
+] as const;
 
 describe("AddRepositoryOverride", () => {
   it.each([{ repos: [] }, { repos: repositories }])(
@@ -84,12 +90,57 @@ describe("AddRepositoryOverride", () => {
     expect(onValueChange).not.toHaveBeenCalled();
 
     await user.keyboard("{ArrowDown}");
-    await waitFor(() =>
-      expect(screen.getByRole("option", { name: "Group/Subgroup/Repository" })).toHaveFocus()
-    );
+    const search = await screen.findByPlaceholderText("Search repositories...");
+    await waitFor(() => expect(search).toHaveFocus());
+    const option = screen.getByRole("option", { name: "Group/Subgroup/Repository" });
+    expect(search).toHaveAttribute("aria-activedescendant", option.id);
     await user.keyboard("{Enter}");
     expect(onValueChange).toHaveBeenCalledExactlyOnceWith("group/subgroup/repository");
     await waitFor(() => expect(picker).toHaveFocus());
+  });
+
+  it("lists repositories alphabetically regardless of input order or casing", async () => {
+    const user = userEvent.setup();
+    render(
+      <AddRepositoryOverride
+        repositories={repositoryChoices}
+        value=""
+        onValueChange={vi.fn()}
+        onAdd={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Select a repository" }));
+
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Acme/API",
+      "acme/Docs",
+      "beta/ui",
+      "Zeta/Repository",
+    ]);
+  });
+
+  it("filters repositories by any part of the name", async () => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn();
+    render(
+      <AddRepositoryOverride
+        repositories={repositoryChoices}
+        value=""
+        onValueChange={onValueChange}
+        onAdd={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Select a repository" }));
+    const search = await screen.findByPlaceholderText("Search repositories...");
+    await user.type(search, "docs");
+
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "acme/Docs",
+    ]);
+    await user.keyboard("{Enter}");
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith("acme/docs");
   });
 
   it("prevents adding inside the caller's disabled fieldset even with a selection", async () => {
