@@ -36,3 +36,47 @@ WHERE revision > 0
   OR rules_json <> '{"allowedGitHubUsers":[],"allowedEmails":[],"allowedEmailDomains":[],"allowedGitHubOrganizations":[]}';
 
 DROP TABLE workspace_admission_policy;
+
+-- model_preferences (0006, 0078) becomes models/enabled_models. A row that is not a JSON list
+-- already read as the default catalog, so it is not carried over.
+INSERT INTO workspace_settings
+  (setting_category, key, value_json, version, created_at, updated_at)
+SELECT
+  'models',
+  'enabled_models',
+  enabled_models,
+  CASE WHEN revision >= 1 THEN revision ELSE 1 END,
+  updated_at,
+  updated_at
+FROM model_preferences
+WHERE id = 'global'
+  AND enabled_models LIKE '[%]';
+
+DROP TABLE model_preferences;
+
+-- workspace_personal_access_token_policy (0097, 0107, 0108) becomes security/api_access_policy.
+-- Its default is the row 0097 seeded, so only an edited policy carries over, keeping its revision
+-- so that pending authorization codes and open editors still name the policy they saw.
+INSERT INTO workspace_settings
+  (setting_category, key, value_json, version, created_at, updated_at, updated_by_user_id_snapshot)
+SELECT
+  'security',
+  'api_access_policy',
+  '{"enabled":' || CASE WHEN enabled = 1 THEN 'true' ELSE 'false' END
+    || ',"mcpEnabled":' || CASE WHEN mcp_enabled = 1 THEN 'true' ELSE 'false' END
+    || ',"oauthEnabled":' || CASE WHEN oauth_enabled = 1 THEN 'true' ELSE 'false' END
+    || ',"maxLifetimeDays":' || COALESCE(CAST(max_lifetime_days AS TEXT), 'null')
+    || ',"allowedPermissions":' || COALESCE(allowed_permissions_json, 'null')
+    || ',"oauthClientIds":' || COALESCE(oauth_client_ids_json, 'null')
+    || '}',
+  CASE WHEN revision >= 1 THEN revision ELSE 1 END,
+  COALESCE(updated_at, 0),
+  COALESCE(updated_at, 0),
+  updated_by_user_id_snapshot
+FROM workspace_personal_access_token_policy
+WHERE id = 1
+  AND (revision > 0 OR enabled = 0 OR mcp_enabled = 0 OR oauth_enabled = 0
+    OR max_lifetime_days IS NOT NULL OR allowed_permissions_json IS NOT NULL
+    OR oauth_client_ids_json IS NOT NULL);
+
+DROP TABLE workspace_personal_access_token_policy;

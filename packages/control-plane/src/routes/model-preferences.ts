@@ -158,7 +158,10 @@ async function patchModelPreferences(
   if (changes instanceof Response) return changes;
 
   try {
-    const snapshot = await new ModelPreferencesStore(ctx.db).applyChanges(changes);
+    const snapshot = await new ModelPreferencesStore(ctx.db).applyChanges(
+      changes,
+      ctx.principal?.kind === "user" ? ctx.principal.userId : null
+    );
     logger.info("model_preferences.updated", {
       event: "model_preferences.updated",
       enabled_count: snapshot.enabledModels.length,

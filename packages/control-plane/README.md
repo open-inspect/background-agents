@@ -668,6 +668,9 @@ Workspace settings (migration 0115):
   (version 0); see `src/db/workspace-setting-definitions.ts` and `WorkspaceSettingsStore`.
 - `security` / `admission_rules`: the managed sign-in rules. This replaced the single-row
   `workspace_admission_policy` table (migrations 0093 and 0094), which 0115 migrated and dropped.
+- `security` / `api_access_policy`: the API policy. Replaced
+  `workspace_personal_access_token_policy`.
+- `models` / `enabled_models`: the enabled model list. Replaced `model_preferences`.
 
 Managed MCP (migration 0095):
 
@@ -686,9 +689,6 @@ Personal access tokens:
   cleartext `display_prefix`, `expires_at` (required), and minute-resolution `last_used_at`.
   Deleting the owner deletes their tokens.
 - `personal_access_token_permissions`: a token's grant, one row per RBAC permission.
-- `workspace_personal_access_token_policy`: the single API policy row (`enabled`, `mcp_enabled`,
-  `oauth_enabled`, `oauth_client_ids_json`, `max_lifetime_days`, `allowed_permissions_json`,
-  `revision`); a `NULL` limit means the system's own.
 
 ## Browser Authentication
 
