@@ -213,27 +213,32 @@ export function upsertSetting(
   input: {
     target?: SettingTarget;
     valueJson: string;
-    expectedVersion: number;
+    /** Omit to write whatever is stored (last write wins). */
+    expectedVersion?: number;
     actorUserId: string | null;
     now: number;
     guard?: SqlCondition;
   }
 ): SqlStatement {
-  const version = currentSettingVersion(definition, input.target);
   const guard = input.guard ?? { sql: "1 = 1", params: [] };
+  const version =
+    input.expectedVersion === undefined
+      ? undefined
+      : currentSettingVersion(definition, input.target);
   return db
     .prepare(
       `INSERT INTO settings
          (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at,
           updated_by_user_id_snapshot)
        SELECT ?, ?, ?, ?, ?, 1, ?, ?, ?
-       WHERE (${guard.sql}) AND ${version.sql} = ?
+       WHERE (${guard.sql})${version ? ` AND ${version.sql} = ?` : ""}
        ON CONFLICT (scope_type, scope_id, setting_category, key) DO UPDATE SET
          value_json = excluded.value_json,
          version = settings.version + 1,
          updated_at = excluded.updated_at,
-         updated_by_user_id_snapshot = excluded.updated_by_user_id_snapshot
-       WHERE settings.version = ?`
+         updated_by_user_id_snapshot = excluded.updated_by_user_id_snapshot${
+           version ? "\n       WHERE settings.version = ?" : ""
+         }`
     )
     .bind(
       ...settingRow(definition, input.target).params,
@@ -242,10 +247,21 @@ export function upsertSetting(
       input.now,
       input.actorUserId,
       ...guard.params,
-      ...version.params,
-      input.expectedVersion,
-      input.expectedVersion
+      ...(version ? [...version.params, input.expectedVersion, input.expectedVersion] : [])
     );
+}
+
+/**
+ * Removes every setting saved for one repository, environment, team, or user. Whatever deletes
+ * that thing runs this in the same batch, since `scope_id` has no foreign key.
+ */
+export function deleteScopeSettings(
+  db: SqlDatabase,
+  target: Exclude<SettingTarget, { scope: "workspace" }>
+): SqlStatement {
+  return db
+    .prepare("DELETE FROM settings WHERE scope_type = ? AND scope_id = ?")
+    .bind(target.scope, target.id);
 }
 
 /**
@@ -288,5 +304,49 @@ export class SettingsStore {
       status: write!.meta.changes > 0 ? "applied" : "conflict",
       setting: parseSetting(definition, read!.results[0]),
     };
+  }
+
+  /** Save whatever is stored now, for settings where the last write wins. */
+  async set<T>(
+    definition: SettingDefinition<T>,
+    input: { target?: SettingTarget; value: T; actorUserId: string | null; now: number }
+  ): Promise<void> {
+    await upsertSetting(this.db, definition, {
+      target: input.target,
+      valueJson: JSON.stringify(definition.schema.parse(input.value)),
+      actorUserId: input.actorUserId,
+      now: input.now,
+    }).run();
+  }
+
+  /** Return a setting to its default. */
+  async delete(definition: SettingDefinition<unknown>, target?: SettingTarget): Promise<void> {
+    if (definition.required) {
+      throw new Error(`Setting ${definition.category}/${definition.key} cannot be deleted`);
+    }
+    const row = settingRow(definition, target);
+    await this.db
+      .prepare(`DELETE FROM settings WHERE ${row.sql}`)
+      .bind(...row.params)
+      .run();
+  }
+
+  /** Every target of one scope that has the setting saved. */
+  async list<T>(
+    definition: SettingDefinition<T>,
+    scope: Exclude<SettingScope, "workspace">
+  ): Promise<Array<{ scopeId: string; setting: Setting<T> }>> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT scope_id, value_json, version, updated_at, updated_by_user_id_snapshot
+         FROM settings WHERE scope_type = ? AND setting_category = ? AND key = ?
+         ORDER BY scope_id`
+      )
+      .bind(scope, definition.category, definition.key)
+      .all<{ scope_id: string }>();
+    return results.map((row) => ({
+      scopeId: row.scope_id,
+      setting: parseSetting(definition, row),
+    }));
   }
 }

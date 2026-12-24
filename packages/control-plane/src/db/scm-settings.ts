@@ -13,8 +13,8 @@ import type { SqlDatabase } from "./sql-database";
  *
  * SCM settings are a top-level setting, NOT an integration — they are kept out
  * of the integration framework (`isValidIntegrationId`, `INTEGRATION_DEFINITIONS`).
- * For storage they reuse the generic `IntegrationSettingsStore` (and its
- * `integration_settings` / `integration_repo_settings` tables) under this fixed
+ * For storage they reuse the generic `IntegrationSettingsStore` (and the
+ * `settings` table) under this fixed
  * key, so there's no schema migration and no duplicated SQL.
  */
 const SCM_SETTINGS_KEY = "scm";

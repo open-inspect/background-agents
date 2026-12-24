@@ -243,6 +243,47 @@ function dedupeThenRepoint(options: {
   ];
 }
 
+/** `dedupeThenRepoint` for one user-scoped setting; the survivor's saved value wins. */
+function mergeUserSetting(options: {
+  readonly dedupeKey: UserMergeCountKey;
+  readonly repointKey: UserMergeCountKey;
+  readonly category: string;
+  readonly key: string;
+}): readonly [MergeOperation, MergeOperation] {
+  const loserRow = "scope_type = 'user' AND scope_id = ? AND setting_category = ? AND key = ?";
+  const survivorHasOne = `EXISTS (
+    SELECT 1 FROM settings survivor_setting
+    WHERE survivor_setting.scope_type = 'user' AND survivor_setting.scope_id = ?
+      AND survivor_setting.setting_category = ? AND survivor_setting.key = ?
+  )`;
+  const row = (userId: string) => [userId, options.category, options.key];
+  return [
+    {
+      key: options.dedupeKey,
+      execute: (db, survivorId, loserId, gate) =>
+        db
+          .prepare(`DELETE FROM settings WHERE ${loserRow} AND ${survivorHasOne} AND ${gate.sql}`)
+          .bind(...row(loserId), ...row(survivorId), ...gate.values),
+      preview: (db, survivorId, loserId) =>
+        db
+          .prepare(`SELECT COUNT(*) AS count FROM settings WHERE ${loserRow} AND ${survivorHasOne}`)
+          .bind(...row(loserId), ...row(survivorId)),
+    },
+    {
+      key: options.repointKey,
+      subtract: options.dedupeKey,
+      execute: (db, survivorId, loserId, gate) =>
+        db
+          .prepare(`UPDATE settings SET scope_id = ? WHERE ${loserRow} AND ${gate.sql}`)
+          .bind(survivorId, ...row(loserId), ...gate.values),
+      preview: (db, _survivorId, loserId) =>
+        db
+          .prepare(`SELECT COUNT(*) AS count FROM settings WHERE ${loserRow}`)
+          .bind(...row(loserId)),
+    },
+  ];
+}
+
 const BEFORE_SKILL_PROFILE_OPERATIONS = [
   ...dedupeThenRepoint({
     dedupeKey: "identitiesDeduped",
@@ -334,11 +375,11 @@ const FINAL_REPOINT_OPERATIONS = [
     "session_memory_manifests",
     "personal_owner_user_id"
   ),
-  ...dedupeThenRepoint({
+  ...mergeUserSetting({
     dedupeKey: "memoryPreferencesDeduped",
     repointKey: "memoryPreferencesRepointed",
-    table: "memory_preferences",
-    collision: `EXISTS (SELECT 1 FROM memory_preferences WHERE user_id = ?)`,
+    category: "preferences",
+    key: "memory",
   }),
   regularRepoint("providerAccountAuthorizationsRepointed", "model_provider_account_authorizations"),
   regularRepoint(
@@ -361,11 +402,11 @@ const FINAL_REPOINT_OPERATIONS = [
   regularRepoint("skillsUpdatedRepointed", "skills", "updated_by"),
   regularRepoint("skillRevisionsCreatedRepointed", "skill_revisions", "created_by"),
   regularRepoint("skillAssignmentsCreatedRepointed", "skill_assignments", "created_by"),
-  ...dedupeThenRepoint({
+  ...mergeUserSetting({
     dedupeKey: "keyboardShortcutPreferencesDeduped",
     repointKey: "keyboardShortcutPreferencesRepointed",
-    table: "keyboard_shortcut_preferences",
-    collision: `EXISTS (SELECT 1 FROM keyboard_shortcut_preferences WHERE user_id = ?)`,
+    category: "preferences",
+    key: "keyboard_shortcuts",
   }),
 ] as const satisfies readonly MergeOperation[];
 

@@ -109,8 +109,8 @@ describe("Integration settings API", () => {
     it("does not grandfather invalid sandbox timing across real D1 API round-trips", async () => {
       const endpoint = "https://test.local/integration-settings/sandbox";
       await env.DB.prepare(
-        `INSERT INTO integration_settings (integration_id, settings, created_at, updated_at)
-         VALUES (?, ?, ?, ?)`
+        `INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at)
+         VALUES ('integrations', ?, ?, 1, ?, ?)`
       )
         .bind("sandbox", JSON.stringify({ defaults: { sandboxTimeoutMs: 300_000 } }), 1, 1)
         .run();
@@ -130,7 +130,7 @@ describe("Integration settings API", () => {
       });
       expect(unrelatedSave.status).toBe(400);
       const persisted = await env.DB.prepare(
-        "SELECT settings FROM integration_settings WHERE integration_id = ?"
+        "SELECT value_json AS settings FROM settings WHERE scope_type = 'workspace' AND key = ?"
       )
         .bind("sandbox")
         .first<{ settings: string }>();
@@ -144,7 +144,7 @@ describe("Integration settings API", () => {
       });
       expect(editedTimeout.status).toBe(400);
 
-      await env.DB.prepare("DELETE FROM integration_settings WHERE integration_id = ?")
+      await env.DB.prepare("DELETE FROM settings WHERE scope_type = 'workspace' AND key = ?")
         .bind("sandbox")
         .run();
       const newShortTimeout = await serviceFetch(endpoint, {
@@ -1001,7 +1001,7 @@ describe("Integration settings API", () => {
       await new EnvironmentStore(env.DB).delete("env_settings4");
 
       const row = await env.DB.prepare(
-        "SELECT settings FROM integration_environment_settings WHERE environment_id = ?"
+        "SELECT value_json FROM settings WHERE scope_type = 'environment' AND scope_id = ?"
       )
         .bind("env_settings4")
         .first();

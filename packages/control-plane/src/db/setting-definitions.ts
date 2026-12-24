@@ -12,6 +12,11 @@ import {
   personalAccessTokenPolicySchema,
 } from "@open-inspect/shared/types/personal-access-tokens";
 import { z } from "zod";
+import {
+  DEFAULT_KEYBOARD_SHORTCUTS,
+  KEYBOARD_SHORTCUT_PREFERENCES_VERSION,
+  keyboardShortcutPreferencesSchema,
+} from "@open-inspect/shared/types/keyboard-shortcuts";
 import { defineSetting, type SettingDefinition } from "./settings-store";
 
 /**
@@ -20,6 +25,8 @@ import { defineSetting, type SettingDefinition } from "./settings-store";
 export const SETTING_CATEGORIES = {
   security: "security",
   models: "models",
+  integrations: "integrations",
+  preferences: "preferences",
 } as const;
 
 /** Sign-in rules managed in the UI, added to the deployment's. None until an administrator saves some. */
@@ -108,9 +115,49 @@ export const API_ACCESS_POLICY_SETTING = defineSetting<z.output<typeof apiAccess
   required: true,
 });
 
+/**
+ * One integration's settings (`scm` included): global at workspace scope, overrides at repo and
+ * environment scope. The shape differs by integration and level, so `IntegrationSettingsStore`
+ * validates it; here it only has to be an object. One per integration ID, so not listed below.
+ */
+export function integrationSetting(integrationId: string) {
+  return defineSetting<Record<string, unknown>>({
+    category: SETTING_CATEGORIES.integrations,
+    key: integrationId,
+    schema: z.record(z.string(), z.unknown()),
+    defaultValue: () => ({}),
+    scopes: ["workspace", "repo", "environment"],
+  });
+}
+
+/** Whether a user's sessions include their personal memories. */
+export const MEMORY_PREFERENCES_SETTING = defineSetting({
+  category: SETTING_CATEGORIES.preferences,
+  key: "memory",
+  schema: z.strictObject({ includePersonalMemories: z.boolean() }),
+  defaultValue: () => ({ includePersonalMemories: true }),
+  scopes: ["user"],
+});
+
+export const KEYBOARD_SHORTCUTS_SETTING = defineSetting({
+  category: SETTING_CATEGORIES.preferences,
+  key: "keyboard_shortcuts",
+  schema: z.strictObject({
+    version: z.literal(KEYBOARD_SHORTCUT_PREFERENCES_VERSION),
+    shortcuts: keyboardShortcutPreferencesSchema,
+  }),
+  defaultValue: () => ({
+    version: KEYBOARD_SHORTCUT_PREFERENCES_VERSION,
+    shortcuts: DEFAULT_KEYBOARD_SHORTCUTS,
+  }),
+  scopes: ["user"],
+});
+
 /** Every definition above; a test checks that all are listed and no two share a row. */
 export const SETTING_DEFINITIONS: readonly SettingDefinition<unknown>[] = [
   ADMISSION_RULES_SETTING,
   ENABLED_MODELS_SETTING,
   API_ACCESS_POLICY_SETTING,
+  MEMORY_PREFERENCES_SETTING,
+  KEYBOARD_SHORTCUTS_SETTING,
 ];

@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,7 +16,13 @@ import {
   SETTING_DEFINITIONS,
 } from "./setting-definitions";
 import * as definitionsModule from "./setting-definitions";
-import { defineSetting, parseSetting, type SettingTarget, SettingsStore } from "./settings-store";
+import {
+  defineSetting,
+  deleteScopeSettings,
+  parseSetting,
+  type SettingTarget,
+  SettingsStore,
+} from "./settings-store";
 
 const migrations = fileURLToPath(
   new NodeURL("../../../../terraform/d1/migrations", import.meta.url)
@@ -292,6 +298,30 @@ describe("SettingsStore (Node SQLite)", () => {
     });
   });
 
+  describe("deleteScopeSettings and last-write-wins", () => {
+    const target = { scope: "environment", id: "env_1" } as const;
+    const SCOPED = defineSetting({ ...EXAMPLE, key: "scoped", scopes: ["environment"] });
+
+    it("saves over whatever is stored, lists by target, and clears a deleted thing", async () => {
+      for (const max of [1, 2])
+        await store.set(SCOPED, {
+          target,
+          value: { max, labels: [] },
+          actorUserId: null,
+          now: max,
+        });
+      expect(await store.list(SCOPED, "environment")).toMatchObject([
+        { scopeId: "env_1", setting: { value: { max: 2 }, version: 2 } },
+      ]);
+      await deleteScopeSettings(db, target).run();
+      expect(await store.list(SCOPED, "environment")).toEqual([]);
+    });
+
+    it("refuses to delete a required setting", async () => {
+      await expect(store.delete(API_ACCESS_POLICY_SETTING)).rejects.toThrow("cannot be deleted");
+    });
+  });
+
   describe("migration 0115", () => {
     function migrate(seed: string) {
       const before = mkdtempSync(join(tmpdir(), "migrations-"));
@@ -342,6 +372,36 @@ describe("SettingsStore (Node SQLite)", () => {
         updatedAt: 40,
         updatedByUserId: "editor",
       });
+      old.close();
+    });
+
+    it("moves integration and user preference rows to their scopes", () => {
+      const { old } = migrate(`
+        INSERT INTO users (id, created_at, updated_at) VALUES ('u1', 1, 1);
+        INSERT INTO environments (id, name, created_at, updated_at) VALUES ('env_1', 'e', 1, 1);
+        INSERT INTO integration_settings VALUES ('scm', '{}', 1, 2);
+        INSERT INTO integration_repo_settings VALUES ('github', 'acme/app', '{}', 1, 2);
+        INSERT INTO integration_repo_settings VALUES ('github', 'Acme/App', '{}', 1, 2);
+        INSERT INTO integration_environment_settings VALUES ('sandbox', 'env_1', '{}', 1, 2);
+        INSERT INTO memory_preferences VALUES ('u1', 0, 3);
+      `);
+      expect(
+        old
+          .prepare(
+            "SELECT scope_type, scope_id, key, value_json FROM settings WHERE key <> 'api_access_policy' ORDER BY scope_type"
+          )
+          .all()
+      ).toEqual([
+        { scope_type: "environment", scope_id: "env_1", key: "sandbox", value_json: "{}" },
+        { scope_type: "repo", scope_id: "acme/app", key: "github", value_json: "{}" },
+        {
+          scope_type: "user",
+          scope_id: "u1",
+          key: "memory",
+          value_json: '{"includePersonalMemories":false}',
+        },
+        { scope_type: "workspace", scope_id: "", key: "scm", value_json: "{}" },
+      ]);
       old.close();
     });
 
@@ -402,5 +462,13 @@ describe("SettingsStore (Node SQLite)", () => {
       })
     ).rejects.toThrow("is missing");
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM settings").get()).toEqual({ n: 0 });
+  });
+
+  it("has account merges move every user-scoped setting", () => {
+    const merge = readFileSync(new NodeURL("./user-merge.ts", import.meta.url), "utf8");
+    for (const { category, key, scopes } of SETTING_DEFINITIONS) {
+      if (scopes?.includes("user"))
+        expect(merge).toContain(`category: "${category}",\n    key: "${key}",`);
+    }
   });
 });

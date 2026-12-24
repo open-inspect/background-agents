@@ -233,7 +233,7 @@ describe("session scope routes", () => {
     );
     expect(await (await request("/settings/teams")).json()).toEqual({ requireTeamOnCreate: true });
     const stored = await env.DB.prepare(
-      "SELECT settings FROM integration_settings WHERE integration_id = 'teams'"
+      "SELECT value_json AS settings FROM settings WHERE scope_type = 'workspace' AND key = 'teams'"
     ).first<{ settings: string }>();
     expect(JSON.parse(stored!.settings)).toEqual({ defaults: { requireTeamOnCreate: true } });
     expect(

@@ -284,19 +284,8 @@ provider has no such model for the key). Other provider failures (a timeout, ano
 refusal, or malformed output) answer 502 `classification_failed`; a settings or credential storage
 failure answers 503 `classification_unavailable`. See `@open-inspect/shared/classification`.
 
-**Rolling back to an image without classification settings:** the previous image's strict settings
-schema rejects `defaults.classificationModel`, so every read of the Slack and Linear settings rows
-fails there once a model is saved. Before restoring that image, remove only that key from both rows,
-which keeps the other settings:
-
-```sql
-UPDATE integration_settings
-SET settings = json_remove(settings, '$.defaults.classificationModel')
-WHERE integration_id IN ('slack', 'linear');
-```
-
-Run it with `wrangler d1 execute <database> --remote --command "…"`. After rolling forward again,
-choose the classification model in each integration's settings.
+**Rolling back to an image without classification settings:** such an image also predates migration
+`0115`, so it cannot run against a migrated database. Restore a database backup along with it.
 
 ### Image Builds
 
@@ -638,9 +627,6 @@ sessions index, repo metadata, and encrypted secrets:
   Replaces the former `repo_images` and `environment_images` tables (dropped in migrations
   0039/0040). The control-plane scheduler naturally rebuilds enabled scopes; no legacy backfill job
   is required.
-- `integration_environment_settings`: environment-level integration-setting overrides (sandbox,
-  code-server), the top layer above `integration_settings` (global) and `integration_repo_settings`
-  (per-repo).
 
 Automations:
 
@@ -671,6 +657,9 @@ Workspace settings (migration 0115):
 - `security` / `api_access_policy`: the API policy. Replaced
   `workspace_personal_access_token_policy`.
 - `models` / `enabled_models`: the enabled model list. Replaced `model_preferences`.
+- `integrations` / `<integration id>`: integration settings, resolved global (workspace scope), then
+  repo, then environment (sandbox, code-server). Replaced the three `integration*_settings` tables.
+- `preferences` / `memory`, `preferences` / `keyboard_shortcuts`: user scope.
 
 Managed MCP (migration 0095):
 

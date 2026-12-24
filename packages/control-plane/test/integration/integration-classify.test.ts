@@ -265,7 +265,7 @@ describe("classificationModel in integration settings", () => {
   it("keeps a stored model that became unsupported through a reset, refusing it only when new", async () => {
     // Stored directly: e.g. a noop model saved before ENABLE_NOOP_PROVIDER was turned off.
     await env.DB.prepare(
-      "INSERT INTO integration_settings (integration_id, settings, created_at, updated_at) VALUES (?, ?, 1, 1)"
+      "INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at) VALUES ('integrations', ?, ?, 1, 1, 1)"
     )
       .bind(
         "slack",
