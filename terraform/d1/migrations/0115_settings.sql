@@ -113,14 +113,12 @@ DROP TABLE integration_repo_settings;
 DROP TABLE integration_environment_settings;
 
 -- memory_preferences (0084) and keyboard_shortcut_preferences (0067) become user-scoped
--- preferences. The memory document must match what the store writes byte for byte, because
--- session queries compare it.
+-- preferences. Session queries compare the memory value exactly, so it is a bare boolean.
 INSERT INTO settings
   (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at,
    updated_by_user_id_snapshot)
-SELECT 'user', user_id, 'preferences', 'memory',
-  CASE WHEN include_personal_memories = 1 THEN '{"includePersonalMemories":true}'
-    ELSE '{"includePersonalMemories":false}' END,
+SELECT 'user', user_id, 'preferences', 'include_personal_memories',
+  CASE WHEN include_personal_memories = 1 THEN 'true' ELSE 'false' END,
   1, updated_at, updated_at, user_id
 FROM memory_preferences;
 

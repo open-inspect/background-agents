@@ -17,6 +17,7 @@ import {
   KEYBOARD_SHORTCUT_PREFERENCES_VERSION,
   keyboardShortcutPreferencesSchema,
 } from "@open-inspect/shared/types/keyboard-shortcuts";
+import { integrationSettingsSchemas } from "@open-inspect/shared/types/integrations";
 import { defineSetting, type SettingDefinition } from "./settings-store";
 
 /**
@@ -115,28 +116,41 @@ export const API_ACCESS_POLICY_SETTING = defineSetting<z.output<typeof apiAccess
   required: true,
 });
 
-/**
- * One integration's settings (`scm` included): global at workspace scope, overrides at repo and
- * environment scope. The shape differs by integration and level, so `IntegrationSettingsStore`
- * validates it; here it only has to be an object. One per integration ID, so not listed below.
- */
-export function integrationSetting(integrationId: string) {
-  return defineSetting<Record<string, unknown>>({
+function integrationSettingDefinition(integrationId: keyof typeof integrationSettingsSchemas) {
+  const levels = integrationSettingsSchemas[integrationId];
+  const overrides: z.ZodType<object> = levels.repo;
+  return defineSetting<object>({
     category: SETTING_CATEGORIES.integrations,
     key: integrationId,
-    schema: z.record(z.string(), z.unknown()),
+    schema: levels.global,
+    scopeSchemas: { repo: overrides, environment: overrides },
     defaultValue: () => ({}),
     scopes: ["workspace", "repo", "environment"],
+    writePolicy: "last_write_wins",
   });
 }
 
-/** Whether a user's sessions include their personal memories. */
-export const MEMORY_PREFERENCES_SETTING = defineSetting({
+/**
+ * Each integration's settings (`scm` included): global at workspace scope, overrides at repo and
+ * environment scope. `IntegrationSettingsStore` adds the rules that need more than the shape.
+ */
+export const INTEGRATION_SETTINGS = Object.fromEntries(
+  (Object.keys(integrationSettingsSchemas) as Array<keyof typeof integrationSettingsSchemas>).map(
+    (id) => [id, integrationSettingDefinition(id)]
+  )
+) as Record<keyof typeof integrationSettingsSchemas, SettingDefinition<object>>;
+
+/**
+ * Whether a user's sessions include their personal memories. A bare boolean on purpose: session
+ * queries compare the stored JSON exactly (`savedSettingIs`).
+ */
+export const INCLUDE_PERSONAL_MEMORIES_SETTING = defineSetting<boolean>({
   category: SETTING_CATEGORIES.preferences,
-  key: "memory",
-  schema: z.strictObject({ includePersonalMemories: z.boolean() }),
-  defaultValue: () => ({ includePersonalMemories: true }),
+  key: "include_personal_memories",
+  schema: z.boolean(),
+  defaultValue: () => true,
   scopes: ["user"],
+  writePolicy: "last_write_wins",
 });
 
 export const KEYBOARD_SHORTCUTS_SETTING = defineSetting({
@@ -151,6 +165,7 @@ export const KEYBOARD_SHORTCUTS_SETTING = defineSetting({
     shortcuts: DEFAULT_KEYBOARD_SHORTCUTS,
   }),
   scopes: ["user"],
+  writePolicy: "last_write_wins",
 });
 
 /** Every definition above; a test checks that all are listed and no two share a row. */
@@ -158,6 +173,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition<unknown>[] = [
   ADMISSION_RULES_SETTING,
   ENABLED_MODELS_SETTING,
   API_ACCESS_POLICY_SETTING,
-  MEMORY_PREFERENCES_SETTING,
+  INCLUDE_PERSONAL_MEMORIES_SETTING,
   KEYBOARD_SHORTCUTS_SETTING,
+  ...Object.values(INTEGRATION_SETTINGS),
 ];

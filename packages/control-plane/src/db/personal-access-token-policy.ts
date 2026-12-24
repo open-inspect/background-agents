@@ -1,6 +1,7 @@
 /**
- * The workspace's personal access token policy: the `security/api_access_policy` workspace
- * setting, replaced whole under a version compare-and-set, with its audit event written in the same transaction as the change.
+ * The workspace's personal access token policy: the `security/api_access_policy` setting,
+ * replaced whole under a version compare-and-set, with its audit event written in the same
+ * transaction as the change.
  */
 
 import {

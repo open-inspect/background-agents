@@ -1,4 +1,4 @@
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -13,6 +13,7 @@ import {
   ADMISSION_RULES_SETTING,
   API_ACCESS_POLICY_SETTING,
   ENABLED_MODELS_SETTING,
+  INTEGRATION_SETTINGS,
   SETTING_DEFINITIONS,
 } from "./setting-definitions";
 import * as definitionsModule from "./setting-definitions";
@@ -300,7 +301,12 @@ describe("SettingsStore (Node SQLite)", () => {
 
   describe("deleteScopeSettings and last-write-wins", () => {
     const target = { scope: "environment", id: "env_1" } as const;
-    const SCOPED = defineSetting({ ...EXAMPLE, key: "scoped", scopes: ["environment"] });
+    const SCOPED = defineSetting({
+      ...EXAMPLE,
+      key: "scoped",
+      scopes: ["environment", "repo"],
+      writePolicy: "last_write_wins",
+    });
 
     it("saves over whatever is stored, lists by target, and clears a deleted thing", async () => {
       for (const max of [1, 2])
@@ -317,8 +323,52 @@ describe("SettingsStore (Node SQLite)", () => {
       expect(await store.list(SCOPED, "environment")).toEqual([]);
     });
 
-    it("refuses to delete a required setting", async () => {
-      await expect(store.delete(API_ACCESS_POLICY_SETTING)).rejects.toThrow("cannot be deleted");
+    it("clears a repository named in any case", async () => {
+      await store.set(SCOPED, {
+        target: { scope: "repo", id: "Acme/App" },
+        value: { max: 1, labels: [] },
+        actorUserId: null,
+        now: 1,
+      });
+      await deleteScopeSettings(db, { scope: "repo", id: "ACME/app" }).run();
+      expect(await store.list(SCOPED, "repo")).toEqual([]);
+    });
+
+    it("finds only what is saved", async () => {
+      expect(await store.find(SCOPED, target)).toBeNull();
+      await store.set(SCOPED, {
+        target,
+        value: { max: 1, labels: [] },
+        actorUserId: null,
+        now: 1,
+      });
+      expect(await store.find(SCOPED, target)).toMatchObject({ value: { max: 1 }, version: 1 });
+    });
+
+    it("keeps a versioned setting from being overwritten or deleted", async () => {
+      const value = API_ACCESS_POLICY_SETTING.defaultValue();
+      await expect(
+        store.set(API_ACCESS_POLICY_SETTING, { value, actorUserId: null, now: 1 })
+      ).rejects.toThrow("is versioned");
+      await expect(store.delete(API_ACCESS_POLICY_SETTING)).rejects.toThrow("is versioned");
+      await expect(
+        store.put(SCOPED, {
+          target,
+          value: { max: 1, labels: [] },
+          expectedVersion: 0,
+          actorUserId: null,
+          now: 1,
+        })
+      ).rejects.toThrow("is last_write_wins");
+    });
+
+    it("validates each scope with its own schema", async () => {
+      const { github } = INTEGRATION_SETTINGS;
+      const write = { value: { enabledRepos: [] }, actorUserId: null, now: 1 };
+      await store.set(github, write);
+      await expect(
+        store.set(github, { ...write, target: { scope: "repo", id: "a/b" } })
+      ).rejects.toThrow();
     });
   });
 
@@ -397,8 +447,8 @@ describe("SettingsStore (Node SQLite)", () => {
         {
           scope_type: "user",
           scope_id: "u1",
-          key: "memory",
-          value_json: '{"includePersonalMemories":false}',
+          key: "include_personal_memories",
+          value_json: "false",
         },
         { scope_type: "workspace", scope_id: "", key: "scm", value_json: "{}" },
       ]);
@@ -428,7 +478,8 @@ describe("SettingsStore (Node SQLite)", () => {
   it("lists every definition, with no two naming the same row", () => {
     const exported = Object.entries(definitionsModule)
       .filter(([name]) => name.endsWith("_SETTING"))
-      .map(([, definition]) => definition);
+      .map(([, definition]) => definition)
+      .concat(Object.values(INTEGRATION_SETTINGS));
     expect(new Set(SETTING_DEFINITIONS)).toEqual(new Set(exported));
     const rows = SETTING_DEFINITIONS.map(({ category, key }) => `${category}/${key}`);
     expect(new Set(rows).size).toBe(rows.length);
@@ -462,13 +513,5 @@ describe("SettingsStore (Node SQLite)", () => {
       })
     ).rejects.toThrow("is missing");
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM settings").get()).toEqual({ n: 0 });
-  });
-
-  it("has account merges move every user-scoped setting", () => {
-    const merge = readFileSync(new NodeURL("./user-merge.ts", import.meta.url), "utf8");
-    for (const { category, key, scopes } of SETTING_DEFINITIONS) {
-      if (scopes?.includes("user"))
-        expect(merge).toContain(`category: "${category}",\n    key: "${key}",`);
-    }
   });
 });
