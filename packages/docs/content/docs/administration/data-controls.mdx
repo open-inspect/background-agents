@@ -40,7 +40,7 @@ What archiving does:
 - The session can no longer be prompted. Archived is not a promptable status, and follow-ups are refused until the session is restored.
 - The session's history, diffs, pull requests, and attribution are kept.
 - Archiving requests a preserve-and-stop shutdown rather than leaving the sandbox running until its inactivity timeout. State capture and provider shutdown may finish after the archive request returns, and either may fail. Running work must finish or be stopped before archiving.
-- Prompts that have not started are discarded when you confirm that. Each one is marked failed with "Session was archived before this prompt started", and whatever it owed its origin is settled: a Slack or Linear thread is told it failed, a GitHub review's pending commit status is replaced with a failure, and an automation run is completed as failed. Restoring the session does not bring them back.
+- Prompts that have not started are discarded when you confirm that. Each one is marked failed with "Session was archived before this prompt started", and archiving schedules the normal failure notification to its origin: a Slack or Linear thread is told it failed, a GitHub review's pending commit status is replaced with a failure, and an automation run is completed as failed. Delivery is asynchronous and best-effort, so an archived session does not prove the origin received the failure. Restoring the session does not bring them back.
 
 Three situations are refused:
 

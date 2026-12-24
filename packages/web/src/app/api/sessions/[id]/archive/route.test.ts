@@ -54,6 +54,13 @@ describe("POST /api/sessions/[id]/archive", () => {
     expect(controlPlaneUserFetch).not.toHaveBeenCalled();
   });
 
+  it("refuses an oversized body without reading it all or calling the control plane", async () => {
+    const response = await POST(archiveRequest(JSON.stringify({ pad: "x".repeat(2048) })), params);
+
+    expect(response.status).toBe(413);
+    expect(controlPlaneUserFetch).not.toHaveBeenCalled();
+  });
+
   it("relays a refusal unchanged", async () => {
     controlPlaneUserFetch.mockResolvedValue(
       Response.json(
