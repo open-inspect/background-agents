@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL as NodeURL } from "node:url";
 import { applyMigrations } from "../node/migrate";
 import { createNodeSqlDatabase } from "../node/sqlite-database";
-import { integrationSetting } from "./setting-definitions";
+import { INTEGRATION_SETTINGS } from "./setting-definitions";
 import { upsertSetting, type SettingTarget } from "./settings-store";
 import type { SqlDatabase } from "./sql-database";
 import { TEST_MODELS } from "@open-inspect/shared/models";
@@ -42,11 +42,11 @@ function createDatabase(): SqlDatabase {
 /** Write a stored document directly, past the store's validation. */
 async function seedStored(
   db: SqlDatabase,
-  integrationId: string,
+  integrationId: keyof typeof INTEGRATION_SETTINGS,
   json: string,
   target?: SettingTarget
 ) {
-  await upsertSetting(db, integrationSetting(integrationId), {
+  await upsertSetting(db, INTEGRATION_SETTINGS[integrationId], {
     target,
     valueJson: json,
     actorUserId: null,

@@ -2,6 +2,7 @@
  * Integration-settings routes and handlers.
  */
 
+import { canonicalUserIdOf } from "../auth/principal";
 import {
   DEFAULT_MAX_CONCURRENT_CHILD_SESSIONS,
   DEFAULT_MAX_TOTAL_CHILD_SESSIONS,
@@ -75,11 +76,13 @@ function extractSettings(body: unknown): Record<string, unknown> | Response {
 async function writeOptions(
   id: IntegrationId,
   env: Env,
-  db: SqlDatabase
+  ctx: RequestContext
 ): Promise<IntegrationSettingsWriteOptions> {
-  if (id !== "github" && id !== "linear" && id !== "slack") return {};
+  const actorUserId = canonicalUserIdOf(ctx.principal);
+  if (id !== "github" && id !== "linear" && id !== "slack") return { actorUserId };
   return {
-    providerConnections: await getProviderConnections(db, env),
+    actorUserId,
+    providerConnections: await getProviderConnections(ctx.db, env),
     requireClassificationModel: isClassificationIntegrationId(id),
     noopProviderEnabled: isNoopProviderEnabled(env),
   };
@@ -214,7 +217,7 @@ async function handleSetIntegrationSettings(
   const store = new IntegrationSettingsStore(ctx.db);
 
   try {
-    await store.setGlobal(id, settings, await writeOptions(id, env, ctx.db));
+    await store.setGlobal(id, settings, await writeOptions(id, env, ctx));
 
     logger.info("integration_settings.updated", {
       event: "integration_settings.updated",
@@ -323,7 +326,7 @@ async function handleSetRepoSettings(
   const repo = `${owner}/${name}`;
 
   try {
-    await store.setRepoSettings(id, repo, settings, await writeOptions(id, env, ctx.db));
+    await store.setRepoSettings(id, repo, settings, await writeOptions(id, env, ctx));
 
     logger.info("integration_repo_settings.updated", {
       event: "integration_repo_settings.updated",
@@ -413,7 +416,9 @@ async function handleSetEnvironmentSettings(
   if (settings instanceof Response) return settings;
 
   try {
-    await store.setEnvironmentSettings(integrationId, environmentId, settings);
+    await store.setEnvironmentSettings(integrationId, environmentId, settings, {
+      actorUserId: canonicalUserIdOf(ctx.principal),
+    });
 
     logger.info("integration_environment_settings.updated", {
       event: "integration_environment_settings.updated",

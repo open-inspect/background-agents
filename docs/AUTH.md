@@ -787,9 +787,11 @@ new setting is a new key, so it needs no migration.
   by an edit, so a fresh deployment holds none. A row that fails its schema is an error (callers
   decide how to fail), never a silent reset to the default.
 - **Versions.** The first write creates the row at version 1 and each later change adds one. A
-  writer names the version it read (0 for the default); a mismatch changes nothing. Writers that
-  must audit the change compose `upsertSetting` with a guard inside the same `batch`, as the sign-in
-  allowlist does.
+  definition is `versioned` by default: a writer names the version it read (0 for the default), a
+  mismatch changes nothing, and the row cannot be deleted. Writers that must audit the change
+  compose `upsertSetting` with a guard inside the same `batch`, as the sign-in allowlist does. A
+  `last_write_wins` definition (integration settings and preferences) is saved with `set` and reset
+  with `delete`.
 - **Scopes.** A row applies to the workspace, or to one repository, environment, team, or user
   (`scope_type`, `scope_id`). A definition lists the scopes it allows, the workspace alone by
   default. A read does not fall back to a wider scope; layering is the caller's job. `scope_id` has
@@ -804,8 +806,8 @@ Current settings:
 - `models` / `enabled_models`: the models members may pick.
 - `integrations` / `<integration id>` (including `scm`): integration and source-control settings, at
   workspace, repo, and environment scope.
-- `preferences` / `memory` and `preferences` / `keyboard_shortcuts`: per user. Account merges move
-  them; a new user-scoped setting must be added to `user-merge.ts`.
+- `preferences` / `include_personal_memories` and `preferences` / `keyboard_shortcuts`: per user.
+  Account merges move them; a new user-scoped setting must be added to `user-merge.ts`.
 
 **The API policy row is required.** Its default is unrestricted, so migration `0115` always writes
 the row, and without it token authentication, OAuth sign-in, and MCP fail instead of falling back.

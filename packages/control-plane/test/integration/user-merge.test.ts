@@ -1,3 +1,4 @@
+import { SETTING_DEFINITIONS } from "../../src/db/setting-definitions";
 import { TEST_MODELS } from "@open-inspect/shared/models";
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -356,6 +357,28 @@ describe("mergeUsers", () => {
         .bind(SURVIVOR)
         .first()
     ).toEqual({ shortcuts: "{}" });
+  });
+
+  it("leaves no user-scoped setting behind under the merged-in user", async () => {
+    await insertCanonicalUser({ id: SURVIVOR, email: "person@example.com" });
+    await insertCanonicalUser({ id: LOSER, email: "loser@example.com" });
+    const userSettings = SETTING_DEFINITIONS.filter(({ scopes }) => scopes?.includes("user"));
+    for (const { category, key } of userSettings) {
+      await env.DB.prepare(
+        `INSERT INTO settings (scope_type, scope_id, setting_category, key, value_json, version,
+           created_at, updated_at) VALUES ('user', ?, ?, ?, 'null', 1, 1, 1)`
+      )
+        .bind(LOSER, category, key)
+        .run();
+    }
+
+    await mergeUsers(env.DB, { survivorId: SURVIVOR, loserId: LOSER });
+
+    const { results } = await env.DB.prepare(
+      "SELECT DISTINCT scope_id FROM settings WHERE scope_type = 'user'"
+    ).all();
+    expect(userSettings.length).toBeGreaterThan(0);
+    expect(results).toEqual([{ scope_id: SURVIVOR }]);
   });
 
   it("preserves canonical attribution across provider accounts and managed skills", async () => {

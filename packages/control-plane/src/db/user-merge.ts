@@ -243,7 +243,10 @@ function dedupeThenRepoint(options: {
   ];
 }
 
-/** `dedupeThenRepoint` for one user-scoped setting; the survivor's saved value wins. */
+/**
+ * `dedupeThenRepoint` for one user-scoped setting; the survivor's saved value wins. Its SQL lives
+ * here, not in `settings-store`, because this module cannot import from it (see above).
+ */
 function mergeUserSetting(options: {
   readonly dedupeKey: UserMergeCountKey;
   readonly repointKey: UserMergeCountKey;
@@ -379,7 +382,7 @@ const FINAL_REPOINT_OPERATIONS = [
     dedupeKey: "memoryPreferencesDeduped",
     repointKey: "memoryPreferencesRepointed",
     category: "preferences",
-    key: "memory",
+    key: "include_personal_memories",
   }),
   regularRepoint("providerAccountAuthorizationsRepointed", "model_provider_account_authorizations"),
   regularRepoint(

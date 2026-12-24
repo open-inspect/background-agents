@@ -6,6 +6,7 @@
  * drafts) for both GitHub and GitLab.
  */
 
+import { canonicalUserIdOf } from "../auth/principal";
 import {
   scmGlobalConfigSchema,
   scmSettingsSchema,
@@ -84,7 +85,7 @@ async function handleSetGlobal(
   const store = new ScmSettingsStore(ctx.db);
 
   try {
-    await store.setGlobal(settings);
+    await store.setGlobal(settings, canonicalUserIdOf(ctx.principal));
     logger.info("scm_settings.updated", {
       event: "scm_settings.updated",
       request_id: ctx.request_id,
@@ -169,7 +170,7 @@ async function handleSetRepoSettings(
   const store = new ScmSettingsStore(ctx.db);
 
   try {
-    await store.setRepoSettings(repo, settings);
+    await store.setRepoSettings(repo, settings, canonicalUserIdOf(ctx.principal));
     logger.info("scm_repo_settings.updated", {
       event: "scm_repo_settings.updated",
       repo,

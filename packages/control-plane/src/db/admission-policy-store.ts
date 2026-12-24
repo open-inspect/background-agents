@@ -22,7 +22,7 @@ const mutationStatusSchema = z.enum([
 ]);
 
 /**
- * The managed sign-in rules: the `security/admission_rules` workspace setting, read as the empty
+ * The managed sign-in rules: the `security/admission_rules` setting, read as the empty
  * rule set until saved, with audit-guarded, atomic whole-document replacement.
  */
 export class AdmissionPolicyStore {

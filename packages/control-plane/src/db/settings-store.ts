@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { SqlDatabase, SqlStatement } from "./sql-database";
+import { sql, type SqlFragment } from "./sql-fragment";
 
 /** What a stored value applies to. */
 export type SettingScope = "workspace" | "repo" | "environment" | "team" | "user";
@@ -34,6 +35,13 @@ export interface SettingDefinition<T> {
   readonly required?: boolean;
   /** Called per read, so callers never share a mutable default. */
   readonly defaultValue: () => T;
+  /** For a setting whose shape differs by level: replaces `schema` at the scopes named. */
+  readonly scopeSchemas?: Partial<Record<SettingScope, z.ZodType<T>>>;
+  /**
+   * `versioned` (the default): written only by naming the version read, and never deleted, so
+   * versions are never reused. `last_write_wins`: written by `set` and removed by `delete`.
+   */
+  readonly writePolicy?: "versioned" | "last_write_wins";
   /** Defaults to the workspace alone, so a workspace rule cannot be overridden by accident. */
   readonly scopes?: readonly SettingScope[];
 }
@@ -41,7 +49,25 @@ export interface SettingDefinition<T> {
 /** Fails at definition time, rather than on first read, if the default breaks its own schema. */
 export function defineSetting<T>(definition: SettingDefinition<T>): SettingDefinition<T> {
   definition.schema.parse(definition.defaultValue());
+  if (definition.required && definition.writePolicy === "last_write_wins") {
+    throw new Error(`Required setting ${definition.category}/${definition.key} must be versioned`);
+  }
   return definition;
+}
+
+/** The schema that writes (and, without a `storedSchema`, reads) a value at `scope`. */
+function schemaAt<T>(definition: SettingDefinition<T>, scope: SettingScope): z.ZodType<T> {
+  return definition.scopeSchemas?.[scope] ?? definition.schema;
+}
+
+function assertWritePolicy(
+  definition: SettingDefinition<unknown>,
+  expected: "versioned" | "last_write_wins"
+): void {
+  const policy = definition.writePolicy ?? "versioned";
+  if (policy !== expected) {
+    throw new Error(`Setting ${definition.category}/${definition.key} is ${policy}`);
+  }
 }
 
 /** The value type a definition describes. */
@@ -64,7 +90,11 @@ const storedRowSchema = z.object({
   updated_by_user_id_snapshot: z.string().min(1).nullable(),
 });
 
-function readStoredValue<T>(definition: SettingDefinition<T>, valueJson: string): T {
+function readStoredValue<T>(
+  definition: SettingDefinition<T>,
+  valueJson: string,
+  scope: SettingScope
+): T {
   let parsed: unknown;
   try {
     parsed = JSON.parse(valueJson);
@@ -72,14 +102,18 @@ function readStoredValue<T>(definition: SettingDefinition<T>, valueJson: string)
     if (definition.unreadableReadsAsDefault) return definition.defaultValue();
     throw error;
   }
-  return (definition.storedSchema ?? definition.schema).parse(parsed);
+  return (definition.storedSchema ?? schemaAt(definition, scope)).parse(parsed);
 }
 
 /**
  * A missing row is the setting's default; a present row that does not parse throws, so callers
  * fail closed rather than quietly reverting to the default.
  */
-export function parseSetting<T>(definition: SettingDefinition<T>, row: unknown): Setting<T> {
+export function parseSetting<T>(
+  definition: SettingDefinition<T>,
+  row: unknown,
+  scope: SettingScope = "workspace"
+): Setting<T> {
   const name = `${definition.category}/${definition.key}`;
   if (row === null || row === undefined) {
     if (definition.required) throw new Error(`Setting ${name} is missing`);
@@ -96,7 +130,7 @@ export function parseSetting<T>(definition: SettingDefinition<T>, row: unknown):
     throw new Error(`Setting ${name} has no version`);
   }
   return {
-    value: readStoredValue(definition, stored.value_json),
+    value: readStoredValue(definition, stored.value_json, scope),
     valueJson: stored.value_json,
     version: stored.version,
     updatedAt: stored.updated_at,
@@ -110,9 +144,15 @@ export interface SqlCondition {
   params: unknown[];
 }
 
+/** A target as stored. Repository IDs (`owner/name`) are matched without regard to case. */
+function storedTarget(target: SettingTarget): [scopeType: SettingScope, scopeId: string] {
+  if (target.scope === "workspace") return ["workspace", ""];
+  if (!target.id) throw new Error(`A ${target.scope} setting needs an ID`);
+  return [target.scope, target.scope === "repo" ? target.id.toLowerCase() : target.id];
+}
+
 /**
  * The condition that names one setting's row. Throws for a scope the definition does not allow.
- * Repository IDs (`owner/name`) are matched without regard to case.
  */
 export function settingRow(
   definition: SettingDefinition<unknown>,
@@ -123,14 +163,9 @@ export function settingRow(
       `Setting ${definition.category}/${definition.key} cannot be saved at ${target.scope} scope`
     );
   }
-  let scopeId = "";
-  if (target.scope !== "workspace") {
-    if (!target.id) throw new Error(`A ${target.scope} setting needs an ID`);
-    scopeId = target.scope === "repo" ? target.id.toLowerCase() : target.id;
-  }
   return {
     sql: "scope_type = ? AND scope_id = ? AND setting_category = ? AND key = ?",
-    params: [target.scope, scopeId, definition.category, definition.key],
+    params: [...storedTarget(target), definition.category, definition.key],
   };
 }
 
@@ -186,6 +221,23 @@ export function currentSettingValue(
 }
 
 /**
+ * True when the value saved for the thing named by `scopeIdColumn` is `value`, for queries that
+ * must see a live setting in the same statement. Booleans only: the stored JSON is compared
+ * exactly, which is safe for a value whose shape cannot grow.
+ */
+export function savedSettingIs(
+  definition: SettingDefinition<boolean>,
+  scope: Exclude<SettingScope, "workspace">,
+  scopeIdColumn: SqlFragment,
+  value: boolean
+): SqlFragment {
+  return sql`EXISTS (SELECT 1 FROM settings saved
+    WHERE saved.scope_type = ${scope} AND saved.scope_id = ${scopeIdColumn}
+      AND saved.setting_category = ${definition.category} AND saved.key = ${definition.key}
+      AND saved.value_json = ${JSON.stringify(value)})`;
+}
+
+/**
  * Version of the stored row, or 0 when it is absent. NULL, which matches no version, when a
  * required row is absent.
  */
@@ -220,6 +272,10 @@ export function upsertSetting(
     guard?: SqlCondition;
   }
 ): SqlStatement {
+  assertWritePolicy(
+    definition,
+    input.expectedVersion === undefined ? "last_write_wins" : "versioned"
+  );
   const guard = input.guard ?? { sql: "1 = 1", params: [] };
   const version =
     input.expectedVersion === undefined
@@ -261,11 +317,11 @@ export function deleteScopeSettings(
 ): SqlStatement {
   return db
     .prepare("DELETE FROM settings WHERE scope_type = ? AND scope_id = ?")
-    .bind(target.scope, target.id);
+    .bind(...storedTarget(target));
 }
 
 /**
- * Reads and writes workspace settings. Reading takes the definition, so a setting nobody has
+ * Reads and writes settings. Reading takes the definition, so a setting nobody has
  * saved comes back as its implicit default rather than as an absence the caller must handle.
  *
  * A read names one target and does not fall back to a wider scope. `version` 0 says nothing is
@@ -275,7 +331,20 @@ export class SettingsStore {
   constructor(private readonly db: SqlDatabase) {}
 
   async get<T>(definition: SettingDefinition<T>, target?: SettingTarget): Promise<Setting<T>> {
-    return parseSetting(definition, await selectSetting(this.db, definition, target).first());
+    return parseSetting(
+      definition,
+      await selectSetting(this.db, definition, target).first(),
+      target?.scope
+    );
+  }
+
+  /** Like `get`, but null when nothing is saved at `target`. */
+  async find<T>(
+    definition: SettingDefinition<T>,
+    target?: SettingTarget
+  ): Promise<Setting<T> | null> {
+    const row = await selectSetting(this.db, definition, target).first();
+    return row || definition.required ? parseSetting(definition, row, target?.scope) : null;
   }
 
   /** Compare-and-set on the version the caller read; `conflict` leaves the stored value alone. */
@@ -289,7 +358,8 @@ export class SettingsStore {
       now: number;
     }
   ): Promise<{ status: "applied" | "conflict"; setting: Setting<T> }> {
-    const valueJson = JSON.stringify(definition.schema.parse(input.value));
+    const scope = input.target?.scope ?? "workspace";
+    const valueJson = JSON.stringify(schemaAt(definition, scope).parse(input.value));
     const [write, read] = await this.db.batch([
       upsertSetting(this.db, definition, {
         target: input.target,
@@ -302,28 +372,27 @@ export class SettingsStore {
     ]);
     return {
       status: write!.meta.changes > 0 ? "applied" : "conflict",
-      setting: parseSetting(definition, read!.results[0]),
+      setting: parseSetting(definition, read!.results[0], scope),
     };
   }
 
-  /** Save whatever is stored now, for settings where the last write wins. */
+  /** Save whatever is stored now, for a `last_write_wins` setting. */
   async set<T>(
     definition: SettingDefinition<T>,
     input: { target?: SettingTarget; value: T; actorUserId: string | null; now: number }
   ): Promise<void> {
+    const scope = input.target?.scope ?? "workspace";
     await upsertSetting(this.db, definition, {
       target: input.target,
-      valueJson: JSON.stringify(definition.schema.parse(input.value)),
+      valueJson: JSON.stringify(schemaAt(definition, scope).parse(input.value)),
       actorUserId: input.actorUserId,
       now: input.now,
     }).run();
   }
 
-  /** Return a setting to its default. */
+  /** Return a `last_write_wins` setting to its default. */
   async delete(definition: SettingDefinition<unknown>, target?: SettingTarget): Promise<void> {
-    if (definition.required) {
-      throw new Error(`Setting ${definition.category}/${definition.key} cannot be deleted`);
-    }
+    assertWritePolicy(definition, "last_write_wins");
     const row = settingRow(definition, target);
     await this.db
       .prepare(`DELETE FROM settings WHERE ${row.sql}`)
@@ -346,7 +415,7 @@ export class SettingsStore {
       .all<{ scope_id: string }>();
     return results.map((row) => ({
       scopeId: row.scope_id,
-      setting: parseSetting(definition, row),
+      setting: parseSetting(definition, row, scope),
     }));
   }
 }

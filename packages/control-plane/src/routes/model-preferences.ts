@@ -2,6 +2,7 @@
  * Model-preferences routes and handlers.
  */
 
+import { canonicalUserIdOf } from "../auth/principal";
 import { Hono } from "hono";
 import type { Env } from "../types";
 import {
@@ -160,7 +161,7 @@ async function patchModelPreferences(
   try {
     const snapshot = await new ModelPreferencesStore(ctx.db).applyChanges(
       changes,
-      ctx.principal?.kind === "user" ? ctx.principal.userId : null
+      canonicalUserIdOf(ctx.principal)
     );
     logger.info("model_preferences.updated", {
       event: "model_preferences.updated",
