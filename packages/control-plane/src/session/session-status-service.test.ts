@@ -54,6 +54,30 @@ describe("SessionStatusService.beginTransition", () => {
   });
 });
 
+describe("SessionStatusService.prepareTransition", () => {
+  it("commits the local status now and starts projection only when asked", async () => {
+    const h = harness();
+
+    const startProjection = h.service.prepareTransition("archived");
+
+    expect(h.repository.updateSessionStatus).toHaveBeenCalledOnce();
+    expect(h.statusProjection.project).not.toHaveBeenCalled();
+
+    await expect(startProjection()).resolves.toBe(true);
+    expect(h.statusProjection.project).toHaveBeenCalledOnce();
+  });
+
+  it("throws a local write failure without a projection to start", () => {
+    const h = harness();
+    h.repository.updateSessionStatus.mockImplementation(() => {
+      throw new Error("local status write failed");
+    });
+
+    expect(() => h.service.prepareTransition("archived")).toThrow("local status write failed");
+    expect(h.statusProjection.project).not.toHaveBeenCalled();
+  });
+});
+
 describe("SessionStatusService.reconcileAfterExecution", () => {
   it("projects a finished turn's metrics even when a queued prompt keeps the session active", async () => {
     const backgroundTasks = createTestBackgroundTasks();

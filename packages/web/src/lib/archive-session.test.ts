@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { archiveSession } from "./archive-session";
 
 vi.mock("sonner", () => ({
-  toast: { error: vi.fn() },
+  toast: { error: vi.fn(), warning: vi.fn() },
 }));
 
 describe("archiveSession", () => {
@@ -26,6 +26,89 @@ describe("archiveSession", () => {
       credentials: "same-origin",
     });
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("asks the server to discard queued prompts only when told to", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(Response.json({ status: "archived", outcome: "archived" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(archiveSession("session-1", { discardQueuedPromptIds: ["m1"] })).resolves.toBe(
+      true
+    );
+    await expect(archiveSession("session-2", {})).resolves.toBe(true);
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/sessions/session-1/archive", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ discardQueuedPromptIds: ["m1"] }),
+      mode: "same-origin",
+      credentials: "same-origin",
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/sessions/session-2/archive", {
+      method: "POST",
+      mode: "same-origin",
+      credentials: "same-origin",
+    });
+  });
+
+  it("reports a committed archive whose projection is behind as a success to refresh", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          Response.json(
+            { error: "Session archive projection unavailable", discardedPrompts: 2 },
+            { status: 503 }
+          )
+        )
+    );
+
+    await expect(
+      archiveSession("session-1", { discardQueuedPromptIds: ["m1", "m2"] })
+    ).resolves.toBe(true);
+
+    expect(toast.warning).toHaveBeenCalledWith(
+      "Session archived, but the session list is still updating. Refresh to see it."
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("keeps other 503 responses as failures", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(Response.json({ error: "down" }, { status: 503 }))
+    );
+
+    await expect(archiveSession("session-1")).resolves.toBe(false);
+
+    expect(toast.error).toHaveBeenCalledWith("Failed to archive session");
+    expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  it("toasts why archiving is refused while a prompt is processing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            error: "Cannot archive a session while a prompt is processing",
+            outcome: "skipped_queued_work",
+          },
+          { status: 409 }
+        )
+      )
+    );
+
+    await expect(archiveSession("session-1", { discardQueuedPromptIds: ["m1"] })).resolves.toBe(
+      false
+    );
+
+    expect(toast.error).toHaveBeenCalledWith(
+      "Cannot archive a session while a prompt is processing"
+    );
   });
 
   it("toasts the server error reason when archiving is refused for queued work or cancellation", async () => {
