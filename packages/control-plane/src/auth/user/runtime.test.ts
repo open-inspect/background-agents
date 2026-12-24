@@ -208,9 +208,9 @@ describe("runtime-managed admission", () => {
     vi.mocked(createUserAuth).mockClear();
     rules = emptyAdmissionRules();
     vi.spyOn(AdmissionPolicyStore.prototype, "get").mockImplementation(async () => ({
-      rules,
-      rulesJson: JSON.stringify(rules),
-      revision: 1,
+      value: rules,
+      valueJson: JSON.stringify(rules),
+      version: 1,
       updatedAt: null,
       updatedByUserId: null,
     }));
@@ -321,7 +321,7 @@ describe("runtime-managed admission", () => {
     ["invalid JSON", { value_json: "not-json" }],
     ["invalid rules", { value_json: "{}" }],
     ["invalid version", { value_json: JSON.stringify(emptyAdmissionRules()), version: 0 }],
-    ["database failure", new Error("no such table: workspace_settings")],
+    ["database failure", new Error("no such table: settings")],
   ] as const)("translates a real store's %s failure before any claim", async (_name, value) => {
     vi.mocked(AdmissionPolicyStore.prototype.get).mockRestore();
     const row =

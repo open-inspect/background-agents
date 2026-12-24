@@ -44,7 +44,7 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
   function seedRules(rulesJson: string) {
     sqlite
       .prepare(
-        "INSERT INTO workspace_settings (setting_category, key, value_json, version, created_at, updated_at) VALUES ('security', 'admission_rules', ?, 1, 1, 1)"
+        "INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at) VALUES ('security', 'admission_rules', ?, 1, 1, 1)"
       )
       .run(rulesJson);
   }
@@ -59,13 +59,15 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
 
   it("reads the empty default until rules are saved, without seeding a row", async () => {
     expect(await store.get()).toEqual({
-      rules: emptyAdmissionRules(),
-      rulesJson: null,
-      revision: 0,
+      value: emptyAdmissionRules(),
+      valueJson: null,
+      version: 0,
       updatedAt: null,
       updatedByUserId: null,
     });
-    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM workspace_settings").get()).toEqual({ n: 0 });
+    expect(
+      sqlite.prepare("SELECT COUNT(*) AS n FROM settings WHERE key = 'admission_rules'").get()
+    ).toEqual({ n: 0 });
     expect(
       sqlite
         .prepare("SELECT name FROM sqlite_master WHERE name = 'workspace_admission_policy'")
@@ -74,9 +76,9 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
     expect((await store.replace({ ...input, before: await store.get() })).status).toBe("applied");
     expect(applyMigrations(sqlite, migrations)).toEqual([]);
     expect(await store.get()).toMatchObject({
-      rules: input.rules,
-      rulesJson: JSON.stringify(input.rules),
-      revision: 1,
+      value: input.rules,
+      valueJson: JSON.stringify(input.rules),
+      version: 1,
       updatedAt: 100,
       updatedByUserId: "actor",
     });
@@ -92,7 +94,7 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
         })
       ).status
     ).toBe("no_op");
-    expect((await store.get()).revision).toBe(0);
+    expect((await store.get()).version).toBe(0);
     expect(JSON.parse(audit().metadata_json)).toMatchObject({
       currentRevision: 0,
       resultRevision: 0,
@@ -104,7 +106,7 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
   it("atomically applies CAS, canonical no-ops, and stale rejections with audit metadata", async () => {
     expect(await store.replace({ ...input, before: await store.get() })).toMatchObject({
       status: "applied",
-      policy: { revision: 1, updatedAt: 100, updatedByUserId: "actor" },
+      policy: { version: 1, updatedAt: 100, updatedByUserId: "actor" },
     });
     expect(JSON.parse(audit().metadata_json)).toEqual({
       requested: { expectedRevision: 0 },
@@ -129,7 +131,7 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
     expect(audit().operation_result).toBe("no_op");
     expect((await store.replace({ ...input, before: await store.get() })).status).toBe("conflict");
     expect(audit().operation_result).toBe("rejected");
-    expect((await store.get()).revision).toBe(1);
+    expect((await store.get()).version).toBe(1);
   });
 
   it.each(["role_builtin_owner", "role_builtin_administrator"])(
@@ -173,7 +175,7 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
     expect((await store.replace({ ...input, before: await store.get() })).status).toBe(
       "actor_authorization_changed"
     );
-    expect((await store.get()).revision).toBe(0);
+    expect((await store.get()).version).toBe(0);
     expect(audit().operation_result).toBe("denied");
   });
 
@@ -199,7 +201,7 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
       expect((await racingStore.replace({ ...input, before: await store.get() })).status).toBe(
         "actor_authorization_changed"
       );
-      expect((await store.get()).revision).toBe(0);
+      expect((await store.get()).version).toBe(0);
       expect(audit().operation_result).toBe("denied");
     }
   );
@@ -211,10 +213,14 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
         prepare: db.prepare.bind(db),
         batch<T>(statements: SqlStatement[]) {
           if (change === "created") seedRules(JSON.stringify(emptyAdmissionRules()));
-          if (change === "revision") sqlite.exec("UPDATE workspace_settings SET version = 2");
+          if (change === "revision")
+            sqlite.exec("UPDATE settings SET version = 2 WHERE key = 'admission_rules'");
           if (change === "raw-json")
-            sqlite.exec("UPDATE workspace_settings SET value_json = ' ' || value_json");
-          if (change === "metadata") sqlite.exec("UPDATE workspace_settings SET updated_at = 99");
+            sqlite.exec(
+              "UPDATE settings SET value_json = ' ' || value_json WHERE key = 'admission_rules'"
+            );
+          if (change === "metadata")
+            sqlite.exec("UPDATE settings SET updated_at = 99 WHERE key = 'admission_rules'");
           return db.batch<T>(statements);
         },
       });
@@ -228,7 +234,7 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
           })
         ).status
       ).toBe("conflict");
-      expect((await store.get()).rules).toEqual(emptyAdmissionRules());
+      expect((await store.get()).value).toEqual(emptyAdmissionRules());
     }
   );
 
@@ -239,7 +245,7 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
     await expect(store.replace({ ...input, before: await store.get() })).rejects.toThrow(
       "audit unavailable"
     );
-    expect((await store.get()).revision).toBe(0);
+    expect((await store.get()).version).toBe(0);
     expect(audit()).toBeUndefined();
   });
 
@@ -249,18 +255,18 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
     expect((await store.replace({ ...input, before, expectedRevision: 1 })).status).toBe(
       "conflict"
     );
-    expect((await store.get()).rules).toEqual(emptyAdmissionRules());
+    expect((await store.get()).value).toEqual(emptyAdmissionRules());
     expect(audit().operation_result).toBe("rejected");
   });
 
   it("rolls back the audit if the policy write fails", async () => {
     sqlite.exec(
-      "CREATE TRIGGER fail_policy_write BEFORE INSERT ON workspace_settings BEGIN SELECT RAISE(ABORT, 'write unavailable'); END"
+      "CREATE TRIGGER fail_policy_write BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, 'write unavailable'); END"
     );
     await expect(store.replace({ ...input, before: await store.get() })).rejects.toThrow(
       "write unavailable"
     );
-    expect((await store.get()).revision).toBe(0);
+    expect((await store.get()).version).toBe(0);
     expect(audit()).toBeUndefined();
   });
 
@@ -268,11 +274,13 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
     "fails closed for %s persisted state",
     async (corruption) => {
       seedRules(JSON.stringify(emptyAdmissionRules()));
-      if (corruption === "json") sqlite.exec("UPDATE workspace_settings SET value_json = 'broken'");
-      if (corruption === "shape") sqlite.exec("UPDATE workspace_settings SET value_json = '{}'");
+      if (corruption === "json")
+        sqlite.exec("UPDATE settings SET value_json = 'broken' WHERE key = 'admission_rules'");
+      if (corruption === "shape")
+        sqlite.exec("UPDATE settings SET value_json = '{}' WHERE key = 'admission_rules'");
       if (corruption === "version")
         sqlite.exec(
-          "PRAGMA ignore_check_constraints = ON; UPDATE workspace_settings SET version = 0"
+          "PRAGMA ignore_check_constraints = ON; UPDATE settings SET version = 0 WHERE key = 'admission_rules'"
         );
       await expect(store.get()).rejects.toThrow();
     }
@@ -290,8 +298,10 @@ describe("AdmissionPolicyStore (Node SQLite)", () => {
            updated_by_user_id_snapshot = 'editor', rules_json = '{"allowedGitHubUsers":["octocat"],"allowedEmails":[],"allowedEmailDomains":[],"allowedGitHubOrganizations":[]}'`
       );
       applyMigrations(old, migrations);
-      expect(old.prepare("SELECT * FROM workspace_settings").all()).toEqual([
+      expect(old.prepare("SELECT * FROM settings WHERE key = 'admission_rules'").all()).toEqual([
         {
+          scope_type: "workspace",
+          scope_id: "",
           setting_category: "security",
           key: "admission_rules",
           value_json:

@@ -1,20 +1,18 @@
-import {
-  type AdmissionRules,
-  type StoredAdmissionPolicy,
-} from "@open-inspect/shared/admission-settings";
+import { type AdmissionRules } from "@open-inspect/shared/admission-settings";
 import { BUILT_IN_ROLE_REGISTRY } from "@open-inspect/shared/rbac";
 import { z } from "zod";
 import type { SqlDatabase } from "./sql-database";
-import { ADMISSION_RULES_SETTING } from "./workspace-setting-definitions";
+import { ADMISSION_RULES_SETTING } from "./setting-definitions";
 import {
-  currentWorkspaceSettingVersion,
-  parseWorkspaceSetting,
-  selectWorkspaceSetting,
-  upsertWorkspaceSetting,
-  WorkspaceSettingsStore,
-  workspaceSettingIsUnchanged,
-  type WorkspaceSetting,
-} from "./workspace-settings-store";
+  currentSettingVersion,
+  parseSetting,
+  selectSetting,
+  upsertSetting,
+  SettingsStore,
+  settingIsUnchanged,
+  currentSettingValue,
+  type Setting,
+} from "./settings-store";
 
 const mutationStatusSchema = z.enum([
   "applied",
@@ -23,57 +21,39 @@ const mutationStatusSchema = z.enum([
   "conflict",
 ]);
 
-function toPolicy(setting: WorkspaceSetting<AdmissionRules>): StoredAdmissionPolicy {
-  return {
-    rules: setting.value,
-    rulesJson: setting.valueJson,
-    revision: setting.version,
-    updatedAt: setting.updatedAt,
-    updatedByUserId: setting.updatedByUserId,
-  };
-}
-
 /**
  * The managed sign-in rules: the `security/admission_rules` workspace setting, read as the empty
  * rule set until saved, with audit-guarded, atomic whole-document replacement.
  */
 export class AdmissionPolicyStore {
-  private readonly settings: WorkspaceSettingsStore;
+  private readonly settings: SettingsStore;
 
   constructor(private readonly db: SqlDatabase) {
-    this.settings = new WorkspaceSettingsStore(db);
+    this.settings = new SettingsStore(db);
   }
 
-  async get(): Promise<StoredAdmissionPolicy> {
-    return toPolicy(await this.settings.get(ADMISSION_RULES_SETTING));
+  async get(): Promise<Setting<AdmissionRules>> {
+    return this.settings.get(ADMISSION_RULES_SETTING);
   }
 
   async replace(input: {
-    before: StoredAdmissionPolicy;
+    before: Setting<AdmissionRules>;
     expectedRevision: number;
     rules: AdmissionRules;
     actorUserId: string;
     requestId: string;
     now: number;
     deploymentHash: string;
-  }): Promise<{ status: z.infer<typeof mutationStatusSchema>; policy: StoredAdmissionPolicy }> {
+  }): Promise<{ status: z.infer<typeof mutationStatusSchema>; policy: Setting<AdmissionRules> }> {
     const rules = ADMISSION_RULES_SETTING.schema.parse(input.rules);
     const rulesJson = JSON.stringify(rules);
     const before = input.before;
-    const unchanged = JSON.stringify(before.rules) === rulesJson;
+    const unchanged = JSON.stringify(before.value) === rulesJson;
     const auditId = crypto.randomUUID();
     const defaultJson = JSON.stringify(ADMISSION_RULES_SETTING.defaultValue());
-    const preimage = workspaceSettingIsUnchanged(ADMISSION_RULES_SETTING, {
-      value: before.rules,
-      valueJson: before.rulesJson,
-      version: before.revision,
-      updatedAt: before.updatedAt,
-      updatedByUserId: before.updatedByUserId,
-    });
-    const current = currentWorkspaceSettingVersion(ADMISSION_RULES_SETTING);
-    const storedJson =
-      "(SELECT value_json FROM workspace_settings WHERE setting_category = ? AND key = ?)";
-    const storedParams = [ADMISSION_RULES_SETTING.category, ADMISSION_RULES_SETTING.key];
+    const preimage = settingIsUnchanged(ADMISSION_RULES_SETTING, before);
+    const current = currentSettingVersion(ADMISSION_RULES_SETTING);
+    const stored = currentSettingValue(ADMISSION_RULES_SETTING);
     // The decision and historical snapshot are captured before the update in the same transaction.
     // Fencing on the exact stored row, as well as the revision, prevents malformed out-of-band
     // state from being silently repaired by a management write.
@@ -105,9 +85,9 @@ export class AdmissionPolicyStore {
             'resultRevision', ${current.sql}
               + CASE WHEN status = 'applied' THEN 1 ELSE 0 END,
             'deploymentHash', ?,
-            'before', json(COALESCE(${storedJson}, ?)),
+            'before', json(COALESCE(${stored.sql}, ?)),
             'after', json(CASE WHEN status = 'applied' THEN ?
-              ELSE COALESCE(${storedJson}, ?) END)
+              ELSE COALESCE(${stored.sql}, ?) END)
           )
         FROM decision RETURNING reason_code AS status
       `
@@ -117,7 +97,7 @@ export class AdmissionPolicyStore {
           BUILT_IN_ROLE_REGISTRY.owner.id,
           BUILT_IN_ROLE_REGISTRY.administrator.id,
           input.expectedRevision,
-          before.revision,
+          before.version,
           ...preimage.params,
           unchanged ? 1 : 0,
           auditId,
@@ -128,13 +108,13 @@ export class AdmissionPolicyStore {
           ...current.params,
           ...current.params,
           input.deploymentHash,
-          ...storedParams,
+          ...stored.params,
           defaultJson,
           rulesJson,
-          ...storedParams,
+          ...stored.params,
           defaultJson
         ),
-      upsertWorkspaceSetting(this.db, ADMISSION_RULES_SETTING, {
+      upsertSetting(this.db, ADMISSION_RULES_SETTING, {
         valueJson: rulesJson,
         expectedVersion: input.expectedRevision,
         actorUserId: input.actorUserId,
@@ -144,14 +124,14 @@ export class AdmissionPolicyStore {
           params: [auditId],
         },
       }),
-      selectWorkspaceSetting(this.db, ADMISSION_RULES_SETTING),
+      selectSetting(this.db, ADMISSION_RULES_SETTING),
     ]);
     const status = mutationStatusSchema.parse(
       (results[0].results[0] as { status?: unknown })?.status
     );
     return {
       status,
-      policy: toPolicy(parseWorkspaceSetting(ADMISSION_RULES_SETTING, results[2].results[0])),
+      policy: parseSetting(ADMISSION_RULES_SETTING, results[2].results[0]),
     };
   }
 }

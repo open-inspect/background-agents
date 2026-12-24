@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL as NodeURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_ENABLED_MODELS } from "@open-inspect/shared/models";
 import { z } from "zod";
 import { applyMigrations } from "../node/migrate";
 import { createNodeSqlDatabase } from "../node/sqlite-database";
@@ -12,41 +13,39 @@ import {
   ADMISSION_RULES_SETTING,
   API_ACCESS_POLICY_SETTING,
   ENABLED_MODELS_SETTING,
-} from "./workspace-setting-definitions";
-import {
-  defineWorkspaceSetting,
-  parseWorkspaceSetting,
-  WorkspaceSettingsStore,
-} from "./workspace-settings-store";
+  SETTING_DEFINITIONS,
+} from "./setting-definitions";
+import * as definitionsModule from "./setting-definitions";
+import { defineSetting, parseSetting, type SettingTarget, SettingsStore } from "./settings-store";
 
 const migrations = fileURLToPath(
   new NodeURL("../../../../terraform/d1/migrations", import.meta.url)
 );
 
-const EXAMPLE = defineWorkspaceSetting({
+const EXAMPLE = defineSetting({
   category: "example",
   key: "limits",
   schema: z.strictObject({ max: z.number().int(), labels: z.array(z.string()) }),
   defaultValue: () => ({ max: 5, labels: [] }),
 });
 
-const OTHER = defineWorkspaceSetting({
+const OTHER = defineSetting({
   category: "example",
   key: "other",
   schema: z.boolean(),
   defaultValue: () => false,
 });
 
-describe("WorkspaceSettingsStore (Node SQLite)", () => {
+describe("SettingsStore (Node SQLite)", () => {
   let sqlite: DatabaseSync;
   let db: SqlDatabase;
-  let store: WorkspaceSettingsStore;
+  let store: SettingsStore;
 
   beforeEach(() => {
     sqlite = new DatabaseSync(":memory:");
     applyMigrations(sqlite, migrations);
     db = createNodeSqlDatabase(sqlite);
-    store = new WorkspaceSettingsStore(db);
+    store = new SettingsStore(db);
   });
   afterEach(() => sqlite.close());
 
@@ -68,7 +67,7 @@ describe("WorkspaceSettingsStore (Node SQLite)", () => {
 
   it("rejects a default that does not satisfy its own schema", () => {
     expect(() =>
-      defineWorkspaceSetting({
+      defineSetting({
         ...EXAMPLE,
         key: "bad",
         defaultValue: () => ({ max: "x" }) as never,
@@ -104,7 +103,9 @@ describe("WorkspaceSettingsStore (Node SQLite)", () => {
       status: "applied",
       setting: { version: 2, updatedAt: 200, updatedByUserId: "other-editor" },
     });
-    expect(sqlite.prepare("SELECT created_at, updated_at FROM workspace_settings").get()).toEqual({
+    expect(
+      sqlite.prepare("SELECT created_at, updated_at FROM settings WHERE key = 'limits'").get()
+    ).toEqual({
       created_at: 100,
       updated_at: 200,
     });
@@ -132,7 +133,9 @@ describe("WorkspaceSettingsStore (Node SQLite)", () => {
     });
     expect(result.status).toBe("conflict");
     expect(result.setting).toEqual(before);
-    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM workspace_settings").get()).toEqual({
+    expect(
+      sqlite.prepare("SELECT COUNT(*) AS n FROM settings WHERE setting_category = 'example'").get()
+    ).toEqual({
       n: stored > 0 ? 1 : 0,
     });
   });
@@ -174,14 +177,77 @@ describe("WorkspaceSettingsStore (Node SQLite)", () => {
     const insert = (category: string, key: string) =>
       sqlite
         .prepare(
-          "INSERT INTO workspace_settings (setting_category, key, value_json, version, created_at, updated_at) VALUES (?, ?, '1', 1, 1, 1)"
+          "INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at) VALUES (?, ?, '1', 1, 1, 1)"
         )
         .run(category, key);
     expect(() => insert("", "k")).toThrow();
     expect(() => insert("c", "")).toThrow();
   });
 
-  describe("parseWorkspaceSetting", () => {
+  describe("scopes", () => {
+    const SCOPED = defineSetting({
+      ...EXAMPLE,
+      key: "scoped",
+      scopes: ["workspace", "repo", "environment", "team", "user"],
+    });
+
+    function save(max: number, target?: SettingTarget) {
+      return store.put(SCOPED, {
+        target,
+        value: { max, labels: [] },
+        expectedVersion: 0,
+        actorUserId: null,
+        now: 1,
+      });
+    }
+
+    it("keeps a separate value and version for every target", async () => {
+      const targets: SettingTarget[] = [
+        { scope: "workspace" },
+        { scope: "repo", id: "group/subgroup/app" },
+        { scope: "environment", id: "same-id" },
+        { scope: "team", id: "same-id" },
+        { scope: "user", id: "same-id" },
+      ];
+      for (const [max, target] of targets.entries())
+        expect((await save(max, target)).status).toBe("applied");
+      for (const [max, target] of targets.entries())
+        expect(await store.get(SCOPED, target)).toMatchObject({ value: { max }, version: 1 });
+    });
+
+    it("does not fall back to the workspace value", async () => {
+      await save(9);
+      expect(await store.get(SCOPED, { scope: "team", id: "t" })).toMatchObject({
+        value: { max: 5 },
+        version: 0,
+      });
+    });
+
+    it("matches repositories without regard to case", async () => {
+      await save(1, { scope: "repo", id: "Owner/App" });
+      expect((await store.get(SCOPED, { scope: "repo", id: "owner/app" })).version).toBe(1);
+    });
+
+    it("refuses a scope the definition does not allow, or a missing ID", async () => {
+      await expect(store.get(EXAMPLE, { scope: "user", id: "u" })).rejects.toThrow("user scope");
+      await expect(store.get(SCOPED, { scope: "user", id: "" })).rejects.toThrow("needs an ID");
+    });
+
+    it.each([
+      ["workspace", "an-id"],
+      ["team", ""],
+    ])("refuses a %s row with scope_id '%s'", (scopeType, scopeId) => {
+      expect(() =>
+        sqlite
+          .prepare(
+            "INSERT INTO settings (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at) VALUES (?, ?, 'c', 'k', '1', 1, 1, 1)"
+          )
+          .run(scopeType, scopeId)
+      ).toThrow();
+    });
+  });
+
+  describe("parseSetting", () => {
     const row = {
       value_json: '{"max":1,"labels":[]}',
       version: 3,
@@ -191,7 +257,7 @@ describe("WorkspaceSettingsStore (Node SQLite)", () => {
 
     it("preserves the raw stored JSON alongside the validated value", () => {
       const valueJson = JSON.stringify({ max: 1, labels: ["x"] }, null, 2);
-      expect(parseWorkspaceSetting(EXAMPLE, { ...row, value_json: valueJson })).toEqual({
+      expect(parseSetting(EXAMPLE, { ...row, value_json: valueJson })).toEqual({
         value: { max: 1, labels: ["x"] },
         valueJson,
         version: 3,
@@ -215,7 +281,7 @@ describe("WorkspaceSettingsStore (Node SQLite)", () => {
       { updated_by_user_id_snapshot: 10 },
       { updated_by_user_id_snapshot: undefined },
     ])("fails closed on invalid stored fields %j", (invalid) => {
-      expect(() => parseWorkspaceSetting(EXAMPLE, { ...row, ...invalid })).toThrow();
+      expect(() => parseSetting(EXAMPLE, { ...row, ...invalid })).toThrow();
     });
   });
 
@@ -236,12 +302,17 @@ describe("WorkspaceSettingsStore (Node SQLite)", () => {
       rmSync(before, { recursive: true });
       old.exec(seed);
       applyMigrations(old, migrations);
-      return { old, settings: new WorkspaceSettingsStore(createNodeSqlDatabase(old)) };
+      return { old, settings: new SettingsStore(createNodeSqlDatabase(old)) };
     }
 
-    it("stores nothing for an installation that never edited its settings", () => {
-      const { old } = migrate("SELECT 1");
-      expect(old.prepare("SELECT * FROM workspace_settings").all()).toEqual([]);
+    it("stores only the required API policy for an installation that never edited", async () => {
+      const { old, settings } = migrate("SELECT 1");
+      expect(old.prepare("SELECT key, version FROM settings").all()).toEqual([
+        { key: "api_access_policy", version: 0 },
+      ]);
+      expect((await settings.get(API_ACCESS_POLICY_SETTING)).value).toEqual(
+        API_ACCESS_POLICY_SETTING.defaultValue()
+      );
       old.close();
     });
 
@@ -274,12 +345,62 @@ describe("WorkspaceSettingsStore (Node SQLite)", () => {
       old.close();
     });
 
-    it("leaves unreadable model preferences to the default", () => {
-      const { old } = migrate(
-        "INSERT INTO model_preferences (id, enabled_models, updated_at) VALUES ('global', 'broken', 1)"
-      );
-      expect(old.prepare("SELECT * FROM workspace_settings").all()).toEqual([]);
-      old.close();
-    });
+    it.each(["broken", '["a",broken]'])(
+      "reads unreadable model preferences %s as the default, and lets a save replace them",
+      async (stored) => {
+        const { old, settings } = migrate(
+          `INSERT INTO model_preferences (id, enabled_models, updated_at) VALUES ('global', '${stored}', 1)`
+        );
+        const current = await settings.get(ENABLED_MODELS_SETTING);
+        expect(current).toMatchObject({ value: DEFAULT_ENABLED_MODELS, version: 1 });
+        const saved = await settings.put(ENABLED_MODELS_SETTING, {
+          value: ["openai/gpt-5.4"],
+          expectedVersion: 1,
+          actorUserId: null,
+          now: 2,
+        });
+        expect(saved).toMatchObject({ status: "applied", setting: { version: 2 } });
+        old.close();
+      }
+    );
+  });
+
+  it("lists every definition, with no two naming the same row", () => {
+    const exported = Object.entries(definitionsModule)
+      .filter(([name]) => name.endsWith("_SETTING"))
+      .map(([, definition]) => definition);
+    expect(new Set(SETTING_DEFINITIONS)).toEqual(new Set(exported));
+    const rows = SETTING_DEFINITIONS.map(({ category, key }) => `${category}/${key}`);
+    expect(new Set(rows).size).toBe(rows.length);
+  });
+
+  it("rejects writes that the read schema would have silently trimmed", async () => {
+    const write = { expectedVersion: 0, actorUserId: null, now: 1 };
+    await expect(
+      store.put(ENABLED_MODELS_SETTING, { ...write, value: ["retired/model" as never] })
+    ).rejects.toThrow();
+    await expect(
+      store.put(API_ACCESS_POLICY_SETTING, {
+        ...write,
+        value: {
+          ...API_ACCESS_POLICY_SETTING.defaultValue(),
+          oauthClientIds: ["http://localhost/client"],
+        },
+      })
+    ).rejects.toThrow();
+  });
+
+  it("neither reads nor recreates a required setting whose row is gone", async () => {
+    sqlite.exec("DELETE FROM settings WHERE key = 'api_access_policy'");
+    await expect(store.get(API_ACCESS_POLICY_SETTING)).rejects.toThrow("is missing");
+    await expect(
+      store.put(API_ACCESS_POLICY_SETTING, {
+        value: API_ACCESS_POLICY_SETTING.defaultValue(),
+        expectedVersion: 0,
+        actorUserId: null,
+        now: 1,
+      })
+    ).rejects.toThrow("is missing");
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM settings").get()).toEqual({ n: 0 });
   });
 });

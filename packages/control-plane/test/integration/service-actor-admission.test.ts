@@ -56,10 +56,10 @@ async function expectNoEnrollment(): Promise<void> {
 
 async function setManagedRulesJson(rulesJson: string): Promise<void> {
   await env.DB.prepare(
-    `INSERT INTO workspace_settings (setting_category, key, value_json, version, created_at, updated_at)
+    `INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at)
     VALUES ('security', 'admission_rules', ?, 1, 1, 1)
-    ON CONFLICT (setting_category, key) DO UPDATE SET value_json = excluded.value_json,
-      version = workspace_settings.version + 1`
+    ON CONFLICT (scope_type, scope_id, setting_category, key) DO UPDATE SET value_json = excluded.value_json,
+      version = settings.version + 1`
   )
     .bind(rulesJson)
     .run();
@@ -168,7 +168,9 @@ describe.each(["slack", "linear"] as const)("%s actor admission", (provider) => 
 
   it("applies the empty default, with the deployment grant, while no managed policy is saved", async () => {
     expect(
-      await env.DB.prepare("SELECT COUNT(*) AS count FROM workspace_settings").first()
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM settings WHERE key = 'admission_rules'"
+      ).first()
     ).toEqual({ count: 0 });
     expect((await actorRequest(provider, { email: "ada@corp.test" })).status).toBe(204);
     expect(

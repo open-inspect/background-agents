@@ -25,8 +25,8 @@ import {
 import { generateId, hashToken } from "../auth/crypto";
 import { personalAccessTokenDisplayPrefix } from "../auth/personal-access-token";
 import type { SqlDatabase, SqlStatement } from "./sql-database";
-import { API_ACCESS_POLICY_SETTING } from "./workspace-setting-definitions";
-import { currentWorkspaceSettingVersion } from "./workspace-settings-store";
+import { API_ACCESS_POLICY_SETTING } from "./setting-definitions";
+import { currentSettingVersion } from "./settings-store";
 
 /**
  * How coarsely `last_used_at` is tracked. It answers "is this token still in use?", so minute
@@ -35,7 +35,7 @@ import { currentWorkspaceSettingVersion } from "./workspace-settings-store";
 export const LAST_USED_RESOLUTION_MS = 60_000;
 
 /** The stored API policy's revision, for guards that must commit against the policy checked. */
-const POLICY_REVISION = currentWorkspaceSettingVersion(API_ACCESS_POLICY_SETTING);
+const POLICY_REVISION = currentSettingVersion(API_ACCESS_POLICY_SETTING);
 
 /** What authentication needs from a presented token's row. */
 export interface PersonalAccessTokenCredential {
@@ -391,7 +391,7 @@ export class PersonalAccessTokenStore {
     const [inserted] = statements;
     if (inserted.meta.changes === 1) return { kind: "issued", token };
     const [state] = statements[statements.length - 1].results as {
-      revision: number;
+      revision: number | null;
       code_open: number;
       user_active: number;
     }[];

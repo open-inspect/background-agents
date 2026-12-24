@@ -76,9 +76,9 @@ describe("harness policy with real D1 and Durable Object storage", () => {
 
   async function setEnabledModels(models: string[]) {
     await env.DB.prepare(
-      `INSERT INTO workspace_settings (setting_category, key, value_json, version, created_at, updated_at)
+      `INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at)
       VALUES ('models', 'enabled_models', ?, 1, ?, ?)
-      ON CONFLICT (setting_category, key) DO UPDATE SET value_json = excluded.value_json`
+      ON CONFLICT (scope_type, scope_id, setting_category, key) DO UPDATE SET value_json = excluded.value_json`
     )
       .bind(JSON.stringify(models), Date.now(), Date.now())
       .run();

@@ -4,7 +4,7 @@ import {
   admissionPolicySnapshotSchema,
   emptyAdmissionRules,
   type AdmissionPolicySnapshot,
-  type StoredAdmissionPolicy,
+  type AdmissionRules,
 } from "@open-inspect/shared/admission-settings";
 import type * as AuthenticateModule from "../auth/authenticate";
 import {
@@ -16,6 +16,7 @@ import {
 } from "../router.test-support";
 import type { Env } from "../types";
 import { admissionPolicyRoutes } from "./settings-admission-policy";
+import type { Setting } from "../db/settings-store";
 
 const mocks = vi.hoisted(() => ({ authenticate: vi.fn(), get: vi.fn(), replace: vi.fn() }));
 vi.mock("../auth/authenticate", async (importOriginal) => ({
@@ -30,7 +31,7 @@ vi.mock("../db/admission-policy-store", () => ({
 
 const handleRequest = createTestRequestHandler([admissionPolicyRoutes]);
 let env: Env;
-let policy: StoredAdmissionPolicy;
+let policy: Setting<AdmissionRules>;
 
 function call(method = "GET", body?: string, ifMatch?: string) {
   return handleRequest(
@@ -66,9 +67,9 @@ beforeEach(() => {
     ALLOWED_EMAILS: "recovery@example.com",
   } as Env;
   policy = {
-    rules: emptyAdmissionRules(),
-    rulesJson: null,
-    revision: 0,
+    value: emptyAdmissionRules(),
+    valueJson: null,
+    version: 0,
     updatedAt: null,
     updatedByUserId: null,
   };
@@ -77,8 +78,8 @@ beforeEach(() => {
     status: "applied",
     policy: {
       ...policy,
-      rules,
-      revision: policy.revision + 1,
+      value: rules,
+      version: policy.version + 1,
       updatedAt: 123,
       updatedByUserId: "user-1",
     },
@@ -104,7 +105,7 @@ describe("admission policy settings routes", () => {
   it("returns strict source-preserving snapshots and private ETags without secrets", async () => {
     env.ALLOWED_EMAILS = " RECOVERY@example.com , recovery@example.com ";
     env.ALLOWED_EMAIL_DOMAINS = " legacy_local ";
-    policy.rules.allowedEmails = ["recovery@example.com"];
+    policy.value.allowedEmails = ["recovery@example.com"];
     const response = await call();
     const body = admissionPolicySnapshotSchema.parse(await response.json());
     expect(body.deployment.allowedEmails).toEqual(["recovery@example.com"]);
@@ -197,7 +198,7 @@ describe("admission policy settings routes", () => {
 
   it("passes stale revisions to transactional CAS, even for identical documents", async () => {
     const { etag } = await snapshot();
-    policy.revision = 1;
+    policy.version = 1;
     mocks.replace.mockResolvedValue({ status: "conflict", policy });
     expect((await call("PUT", JSON.stringify(emptyAdmissionRules()), etag)).status).toBe(412);
     expect(mocks.replace).toHaveBeenCalledWith(
@@ -240,7 +241,7 @@ describe("admission policy settings routes", () => {
     env.ALLOWED_EMAILS = "";
     env.UNSAFE_ALLOW_ALL_USERS = "true";
     expect((await snapshot()).unsafeAllowAllEffective).toBe(true);
-    policy.rules.allowedEmails = ["managed@example.com"];
+    policy.value.allowedEmails = ["managed@example.com"];
     expect((await snapshot()).unsafeAllowAllEffective).toBe(false);
   });
 
@@ -278,13 +279,13 @@ describe("admission policy settings routes", () => {
       (await call("PUT", JSON.stringify({ ...rules, allowedGitHubOrganizations: ["org-0"] }), etag))
         .status
     ).toBe(200);
-    policy.rules.allowedGitHubOrganizations = ["extra-a", "extra-b"];
+    policy.value.allowedGitHubOrganizations = ["extra-a", "extra-b"];
     const next = await snapshot();
     expect(
       (
         await call(
           "PUT",
-          JSON.stringify({ ...policy.rules, allowedEmails: ["new@example.com"] }),
+          JSON.stringify({ ...policy.value, allowedEmails: ["new@example.com"] }),
           next.etag
         )
       ).status

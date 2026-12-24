@@ -6,8 +6,8 @@ import {
   type ValidModel,
 } from "@open-inspect/shared/models";
 import type { SqlDatabase } from "./sql-database";
-import { ENABLED_MODELS_SETTING } from "./workspace-setting-definitions";
-import { WorkspaceSettingsStore } from "./workspace-settings-store";
+import { ENABLED_MODELS_SETTING } from "./setting-definitions";
+import { SettingsStore } from "./settings-store";
 
 const MAX_MODEL_PREFERENCE_WRITE_ATTEMPTS = 3;
 
@@ -31,10 +31,10 @@ export interface ModelPreferencesSnapshot {
 }
 
 export class ModelPreferencesStore {
-  private readonly settings: WorkspaceSettingsStore;
+  private readonly settings: SettingsStore;
 
   constructor(db: SqlDatabase) {
-    this.settings = new WorkspaceSettingsStore(db);
+    this.settings = new SettingsStore(db);
   }
 
   async getSnapshot(): Promise<ModelPreferencesSnapshot> {
@@ -49,7 +49,7 @@ export class ModelPreferencesStore {
   /** Apply set-membership changes with compare-and-swap retries across concurrent writers. */
   async applyChanges(
     changes: readonly ModelPreferenceChange[],
-    actorUserId: string | null = null
+    actorUserId: string | null
   ): Promise<ModelPreferencesSnapshot> {
     this.validateChanges(changes);
 
