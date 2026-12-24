@@ -107,16 +107,6 @@ export const admissionRulesSchema = z
     `At most ${MAX_MANAGED_ADMISSION_RULES} managed rules are allowed`
   );
 
-export interface StoredAdmissionPolicy {
-  rules: AdmissionRules;
-  /** The stored JSON as written, for exact preimage fences; null while the empty default applies. */
-  rulesJson: string | null;
-  /** Zero until managed rules are first saved. */
-  revision: number;
-  updatedAt: number | null;
-  updatedByUserId: string | null;
-}
-
 export const admissionPolicySnapshotSchema = z.strictObject({
   deployment: looseRulesSchema,
   managed: admissionRulesSchema,

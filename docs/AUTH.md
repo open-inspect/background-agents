@@ -88,12 +88,12 @@ are empty**. Nonempty managed or deployment rules keep it dormant. Whenever the 
 editor is read-only and the server rejects mutations. To enable secure editing, deploy a recovery
 baseline and disable unsafe mode together, then verify that account's login/role.
 
-Managed rules are the `security` / `admission_rules` row of the generic `workspace_settings` table
-(see [Workspace settings](#workspace-settings)). While no row exists the rules are empty at revision
-zero, so a fresh deployment needs no seed. Owners and Administrators can edit them as soon as the
-backend serves the settings routes. The frontend may deploy independently first; missing backend
-routes show unavailable. Migration `0115_workspace_settings.sql` carries an edited policy over from
-the retired `workspace_admission_policy` table (keeping its revision) and then drops that table.
+Managed rules are the `security` / `admission_rules` row of the generic `settings` table (see
+[Settings](#settings)). While no row exists the rules are empty at revision zero, so a fresh
+deployment needs no seed. Owners and Administrators can edit them as soon as the backend serves the
+settings routes. The frontend may deploy independently first; missing backend routes show
+unavailable. Migration `0115_settings.sql` carries an edited policy over from the retired
+`workspace_admission_policy` table (keeping its revision) and then drops that table.
 
 ### Policy Safety and Audit
 
@@ -773,24 +773,28 @@ ownership administration or suspension. Its result-bearing SQL runner uses
 `wrangler d1 execute --remote --command ... --json` for remote D1 rather than file import; SQLite
 writes use `BEGIN IMMEDIATE`. Mutation and audit proof are performed together.
 
-### Workspace Settings
+### Settings
 
 Workspace-wide settings that an Owner or Administrator can change live in one generic table,
-`workspace_settings`, instead of a table per feature. A row is one setting, addressed by
-`(setting_category, key)`, with a JSON `value_json` whose shape belongs to the code that owns the
-setting, a `version`, `created_at`/`updated_at`, and `updated_by_user_id_snapshot`. A new setting is
-a new key, so it needs no migration.
+`settings`, instead of a table per feature. A row is one setting, addressed by
+`(setting_category, key)` within a scope, with a JSON `value_json` whose shape belongs to the code
+that owns the setting, a `version`, `created_at`/`updated_at`, and `updated_by_user_id_snapshot`. A
+new setting is a new key, so it needs no migration.
 
 - **Implicit defaults.** Every setting is declared in
-  `packages/control-plane/src/db/workspace-setting-definitions.ts` with its category, key, value
-  schema, and default. Reading a setting that has no row returns its default at version 0; rows are
-  only written by an edit, so a fresh deployment holds none. A row that fails its schema is an error
-  (callers decide how to fail), never a silent reset to the default.
+  `packages/control-plane/src/db/setting-definitions.ts` with its category, key, value schema, and
+  default. Reading a setting that has no row returns its default at version 0; rows are only written
+  by an edit, so a fresh deployment holds none. A row that fails its schema is an error (callers
+  decide how to fail), never a silent reset to the default.
 - **Versions.** The first write creates the row at version 1 and each later change adds one. A
   writer names the version it read (0 for the default); a mismatch changes nothing. Writers that
-  must audit the change compose `upsertWorkspaceSetting` with a guard inside the same `batch`, as
-  the sign-in allowlist does.
-- **Scope.** Workspace-wide configuration only: not secrets, and not per-user preferences.
+  must audit the change compose `upsertSetting` with a guard inside the same `batch`, as the sign-in
+  allowlist does.
+- **Scopes.** A row applies to the workspace, or to one repository, environment, team, or user
+  (`scope_type`, `scope_id`). A definition lists the scopes it allows, the workspace alone by
+  default. A read does not fall back to a wider scope; layering is the caller's job. `scope_id` has
+  no foreign key, so the first setting at a scope must also handle that thing's deletion (and, for
+  users, account merges). Secrets do not belong here.
 
 Current settings:
 
@@ -799,8 +803,19 @@ Current settings:
   MCP.
 - `models` / `enabled_models`: the models members may pick.
 
-Migration `0115` moved these out of their own tables and dropped them, so a Worker older than the
-migration cannot read them. Deploy the Worker together with the migration.
+**The API policy row is required.** Its default is unrestricted, so migration `0115` always writes
+the row, and without it token authentication, OAuth sign-in, and MCP fail instead of falling back.
+Restore a lost row from a backup.
+
+**Changing a value's shape.** A new setting needs no migration, but rows already saved must still
+read: give a new field a `.default()` in the read schema. Older code may reject the new field (the
+sign-in rules schema rejects unknown fields), so check rollback too.
+
+**Deploying migration `0115` causes a short outage.** It drops `workspace_admission_policy`,
+`workspace_personal_access_token_policy`, and `model_preferences`, and migrations run before the
+Workers are uploaded. Until the new Worker is live, sign-in admission and token authentication fail
+and model lists fall back or error. If the upload fails, this lasts until a deployment succeeds.
+Code from before `0115` cannot run against a migrated database.
 
 ### Rollback and Recovery
 
@@ -815,7 +830,7 @@ rules from the database:
 
 ```bash
 npx wrangler d1 execute <D1-name> --remote --json \
-  --command "SELECT version AS revision, value_json AS rules_json FROM workspace_settings WHERE setting_category = 'security' AND key = 'admission_rules'"
+  --command "SELECT version AS revision, value_json AS rules_json FROM settings WHERE setting_category = 'security' AND key = 'admission_rules'"
 ```
 
 Both direct reads report the policy `revision`; record it with the copy. An empty result means no
@@ -826,11 +841,11 @@ compatibility, and intended login eligibility. Immediately before old-code rollb
 (or repeat the direct read) and confirm the managed rules, any recorded revision, and the deployed
 union are unchanged. Stop if anything drifted.
 
-Only after those checks should old code serve traffic. Retain the `workspace_settings` table and
-audit history. Code from before migration `0115` reads the dropped `workspace_admission_policy`
-table, so it fails admission closed against a migrated database until the old table is restored from
-a backup. A frontend-only rollback leaves backend enforcement intact; restore a compatible editor to
-change managed rules.
+Only after those checks should old code serve traffic. Retain the `settings` table and audit
+history. Code from before migration `0115` reads the dropped `workspace_admission_policy` table, so
+it fails admission closed against a migrated database until the old table is restored from a backup.
+A frontend-only rollback leaves backend enforcement intact; restore a compatible editor to change
+managed rules.
 
 For a policy mistake, deploy a known valid recovery email in the baseline with unsafe mode false,
 then verify login and active administrative role. A corrupted/unavailable policy needs database

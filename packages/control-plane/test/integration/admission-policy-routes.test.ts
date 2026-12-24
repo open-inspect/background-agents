@@ -51,7 +51,7 @@ describe("authenticated admission policy routes (D1)", () => {
       .mockImplementationOnce(async function (this: AdmissionPolicyStore) {
         const before = await get.call(this);
         await env.DB.prepare(
-          "INSERT INTO workspace_settings (setting_category, key, value_json, version, created_at, updated_at) VALUES ('security', 'admission_rules', ?, 1, 1, 1)"
+          "INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at) VALUES ('security', 'admission_rules', ?, 1, 1, 1)"
         )
           .bind(JSON.stringify(emptyAdmissionRules()))
           .run();
@@ -71,7 +71,9 @@ describe("authenticated admission policy routes (D1)", () => {
     expect(response.status).toBe(412);
     expect(read).toHaveBeenCalledTimes(1);
     expect(
-      await env.DB.prepare("SELECT version, value_json FROM workspace_settings").first()
+      await env.DB.prepare(
+        "SELECT version, value_json FROM settings WHERE key = 'admission_rules'"
+      ).first()
     ).toEqual({ version: 1, value_json: JSON.stringify(emptyAdmissionRules()) });
     expect(
       await env.DB.prepare(
@@ -170,7 +172,9 @@ describe("authenticated admission policy routes (D1)", () => {
       await expect(response.json()).resolves.toMatchObject({ code: "admission_policy_forbidden" });
     }
     expect(
-      await env.DB.prepare("SELECT COUNT(*) AS count FROM workspace_settings").first()
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM settings WHERE key = 'admission_rules'"
+      ).first()
     ).toEqual({ count: 0 });
     expect(
       await env.DB.prepare(
@@ -198,7 +202,9 @@ describe("authenticated admission policy routes (D1)", () => {
       code: "admission_policy_unsafe_allow_all",
     });
     expect(
-      await env.DB.prepare("SELECT COUNT(*) AS count FROM workspace_settings").first()
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM settings WHERE key = 'admission_rules'"
+      ).first()
     ).toEqual({ count: 0 });
     expect(
       await env.DB.prepare(

@@ -6,7 +6,7 @@ import { serviceFetch } from "./helpers";
 
 async function seedPreferences(enabledModels: unknown): Promise<void> {
   await env.DB.prepare(
-    `INSERT INTO workspace_settings (setting_category, key, value_json, version, created_at, updated_at)
+    `INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at)
       VALUES ('models', 'enabled_models', ?, 1, ?, ?)`
   )
     .bind(JSON.stringify(enabledModels), Date.now(), Date.now())
@@ -15,14 +15,14 @@ async function seedPreferences(enabledModels: unknown): Promise<void> {
 
 async function getStoredModels(): Promise<unknown> {
   const row = await env.DB.prepare(
-    "SELECT value_json FROM workspace_settings WHERE key = 'enabled_models'"
+    "SELECT value_json FROM settings WHERE key = 'enabled_models'"
   ).first<{ value_json: string }>();
   return row ? JSON.parse(row.value_json) : null;
 }
 
 async function getStoredRevision(): Promise<number | null> {
   const row = await env.DB.prepare(
-    "SELECT version FROM workspace_settings WHERE key = 'enabled_models'"
+    "SELECT version FROM settings WHERE key = 'enabled_models'"
   ).first<{ version: number }>();
   return row?.version ?? null;
 }

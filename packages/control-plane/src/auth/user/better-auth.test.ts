@@ -145,7 +145,7 @@ describe("Better Auth internal account lookups", () => {
       );
       await database
         .prepare(
-          "INSERT INTO workspace_settings (setting_category, key, value_json, version, created_at, updated_at) VALUES ('security', 'admission_rules', ?, 1, 1, 1)"
+          "INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at) VALUES ('security', 'admission_rules', ?, 1, 1, 1)"
         )
         .bind(JSON.stringify({ ...emptyAdmissionRules(), allowedGitHubUsers: ["octocat"] }))
         .run();
@@ -208,14 +208,14 @@ describe("Better Auth internal account lookups", () => {
         if (failure === "admission") {
           await database
             .prepare(
-              "UPDATE workspace_settings SET value_json = ?, version = version + 1 WHERE setting_category = 'security' AND key = 'admission_rules'"
+              "UPDATE settings SET value_json = ?, version = version + 1 WHERE setting_category = 'security' AND key = 'admission_rules'"
             )
             .bind(JSON.stringify(emptyAdmissionRules()))
             .run();
         } else if (failure === "unavailable") {
           await database
             .prepare(
-              "UPDATE workspace_settings SET value_json = 'broken' WHERE setting_category = 'security' AND key = 'admission_rules'"
+              "UPDATE settings SET value_json = 'broken' WHERE setting_category = 'security' AND key = 'admission_rules'"
             )
             .run();
         }

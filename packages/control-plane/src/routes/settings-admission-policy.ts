@@ -5,7 +5,6 @@ import {
   mergeAdmissionRules,
   type AdmissionPolicySnapshot,
   type AdmissionRules,
-  type StoredAdmissionPolicy,
 } from "@open-inspect/shared/admission-settings";
 import { readBodyCapped } from "@open-inspect/shared/http-body";
 import { BUILT_IN_ROLE_REGISTRY, isWorkspaceAdmin } from "@open-inspect/shared/rbac";
@@ -16,6 +15,7 @@ import {
   parseAdmissionBoolean,
 } from "../auth/user/admission-policy";
 import { AdmissionPolicyStore } from "../db/admission-policy-store";
+import type { Setting } from "../db/settings-store";
 import { createLogger } from "../logger";
 import { admit, dispatch } from "../routing/admit";
 import type { ControlPlaneHonoEnv } from "../routing/hono-env";
@@ -76,17 +76,17 @@ async function deploymentHash(config: ReturnType<typeof deploymentConfiguration>
 
 function snapshotResponse(
   config: ReturnType<typeof deploymentConfiguration>,
-  policy: StoredAdmissionPolicy,
+  policy: Setting<AdmissionRules>,
   hash: string
 ): Response {
-  const effective = mergeAdmissionRules(config.deployment, policy.rules);
+  const effective = mergeAdmissionRules(config.deployment, policy.value);
   for (const list of Object.values(effective)) list.sort();
   const snapshot: AdmissionPolicySnapshot = {
     ...config,
-    managed: policy.rules,
+    managed: policy.value,
     effective,
-    revision: policy.revision,
-    etag: `"admission-${policy.revision}-${hash}"`,
+    revision: policy.version,
+    etag: `"admission-${policy.version}-${hash}"`,
     updatedAt: policy.updatedAt,
     updatedByUserId: policy.updatedByUserId,
     unsafeAllowAllEffective:
@@ -152,14 +152,14 @@ async function putPolicy(request: Request, env: Env, _params: object, ctx: UserR
     )
       return failure("admission_policy_configuration", 409);
 
-    const oldCount = mergeAdmissionRules(config.deployment, current.rules)
+    const oldCount = mergeAdmissionRules(config.deployment, current.value)
       .allowedGitHubOrganizations.length;
     const newCount = mergeAdmissionRules(config.deployment, parsed.data).allowedGitHubOrganizations
       .length;
     const baselineCount = config.deployment.allowedGitHubOrganizations.length;
     // Mismatched revisions go through audited CAS, which also fences this exact preimage.
     if (
-      Number(match[1]) === current.revision &&
+      Number(match[1]) === current.version &&
       newCount > Math.max(MAX_MANAGED_ADMISSION_ORGANIZATIONS, baselineCount) &&
       newCount > oldCount
     ) {

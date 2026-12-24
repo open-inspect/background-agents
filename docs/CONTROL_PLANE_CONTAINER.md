@@ -170,7 +170,7 @@ open `/api/settings/admission-policy` on the web app for the same snapshot, or y
 rules from the actual volume with the `operator_sql` helper above:
 
 ```bash
-operator_sql -e 'const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync("/data/global.db", { readOnly: true }); console.log(JSON.stringify(db.prepare("SELECT version AS revision, value_json AS rules_json FROM workspace_settings WHERE setting_category = ? AND key = ?").get("security", "admission_rules")))'
+operator_sql -e 'const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync("/data/global.db", { readOnly: true }); console.log(JSON.stringify(db.prepare("SELECT version AS revision, value_json AS rules_json FROM settings WHERE setting_category = ? AND key = ?").get("security", "admission_rules")))'
 ```
 
 Both direct reads report the policy `revision`; record it with the copy (`undefined` output means no

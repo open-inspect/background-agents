@@ -137,7 +137,7 @@ describe("POST /sessions/:parentId/children — spawn child", () => {
 
   async function seedEnabledModels(enabledModels: string[]): Promise<void> {
     await env.DB.prepare(
-      `INSERT INTO workspace_settings (setting_category, key, value_json, version, created_at, updated_at)
+      `INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at)
       VALUES ('models', 'enabled_models', ?, 1, ?, ?)`
     )
       .bind(JSON.stringify(enabledModels), Date.now(), Date.now())

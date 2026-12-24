@@ -10,31 +10,28 @@ import {
 } from "@open-inspect/shared/types/personal-access-tokens";
 import { rolePermissionPredicate } from "../authorization/permission-sql";
 import type { SqlDatabase } from "./sql-database";
-import { API_ACCESS_POLICY_SETTING } from "./workspace-setting-definitions";
+import { API_ACCESS_POLICY_SETTING } from "./setting-definitions";
 import {
-  currentWorkspaceSettingVersion,
-  parseWorkspaceSetting,
-  selectWorkspaceSetting,
-  upsertWorkspaceSetting,
-  WorkspaceSettingsStore,
-  type WorkspaceSetting,
-} from "./workspace-settings-store";
+  currentSettingVersion,
+  parseSetting,
+  selectSetting,
+  upsertSetting,
+  SettingsStore,
+  type Setting,
+  type SettingValue,
+} from "./settings-store";
 
 function toSnapshot(
-  setting: WorkspaceSetting<PersonalAccessTokenPolicySnapshotRules>
+  setting: Setting<SettingValue<typeof API_ACCESS_POLICY_SETTING>>
 ): PersonalAccessTokenPolicySnapshot {
   return {
     ...setting.value,
     revision: setting.version,
-    updatedAt: setting.updatedAt,
+    // The seeded row carries no edit time.
+    updatedAt: setting.version === 0 ? null : setting.updatedAt,
     updatedByUserId: setting.updatedByUserId,
   };
 }
-
-type PersonalAccessTokenPolicySnapshotRules = Omit<
-  PersonalAccessTokenPolicySnapshot,
-  "revision" | "updatedAt" | "updatedByUserId"
->;
 
 function rulesOf(policy: PersonalAccessTokenPolicy): PersonalAccessTokenPolicy {
   return {
@@ -53,10 +50,10 @@ export type ReplacePersonalAccessTokenPolicyResult =
   | { status: "conflict"; policy: PersonalAccessTokenPolicySnapshot };
 
 export class PersonalAccessTokenPolicyStore {
-  private readonly settings: WorkspaceSettingsStore;
+  private readonly settings: SettingsStore;
 
   constructor(private readonly db: SqlDatabase) {
-    this.settings = new WorkspaceSettingsStore(db);
+    this.settings = new SettingsStore(db);
   }
 
   async get(): Promise<PersonalAccessTokenPolicySnapshot> {
@@ -100,7 +97,7 @@ export class PersonalAccessTokenPolicyStore {
     )`;
     const actorValues = [input.actorUserId, ...permission.values];
     const auditId = crypto.randomUUID();
-    const current = currentWorkspaceSettingVersion(API_ACCESS_POLICY_SETTING);
+    const current = currentSettingVersion(API_ACCESS_POLICY_SETTING);
     const [authorization, , write, stored] = await this.db.batch([
       // Capture the denial in the same snapshot as the writes, not in a later authorization read.
       this.db.prepare(`SELECT ${actor} AS authorized`).bind(...actorValues),
@@ -128,7 +125,7 @@ export class PersonalAccessTokenPolicyStore {
           ...current.params,
           input.expectedRevision
         ),
-      upsertWorkspaceSetting(this.db, API_ACCESS_POLICY_SETTING, {
+      upsertSetting(this.db, API_ACCESS_POLICY_SETTING, {
         valueJson: JSON.stringify(API_ACCESS_POLICY_SETTING.schema.parse(after)),
         expectedVersion: input.expectedRevision,
         actorUserId: input.actorUserId,
@@ -138,14 +135,14 @@ export class PersonalAccessTokenPolicyStore {
           params: [auditId],
         },
       }),
-      selectWorkspaceSetting(this.db, API_ACCESS_POLICY_SETTING),
+      selectSetting(this.db, API_ACCESS_POLICY_SETTING),
     ]);
     if (!(authorization.results[0] as { authorized: number }).authorized) {
       return { status: "actor_authorization_changed", policy: before };
     }
     // The row this update wrote, not a later read another administrator's save could overtake.
     if (write!.meta.changes > 0) {
-      const written = parseWorkspaceSetting(API_ACCESS_POLICY_SETTING, stored!.results[0]);
+      const written = parseSetting(API_ACCESS_POLICY_SETTING, stored!.results[0]);
       return { status: "applied", policy: toSnapshot(written) };
     }
     return { status: "conflict", policy: await this.get() };

@@ -84,7 +84,8 @@ export async function cleanD1TablesWithoutProviders(): Promise<void> {
     DELETE FROM personal_access_token_permissions;
     DELETE FROM personal_access_tokens;
     DELETE FROM users;
-    DELETE FROM workspace_settings;
+    DELETE FROM settings;
+    INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at) VALUES ('security', 'api_access_policy', '{"enabled":true,"mcpEnabled":true,"oauthEnabled":true,"maxLifetimeDays":null,"allowedPermissions":null,"oauthClientIds":null}', 0, 0, 0);
     DELETE FROM image_builds;
     DELETE FROM environment_secrets;
     DELETE FROM environment_repositories;

@@ -35,6 +35,7 @@ import {
   type PolicyContext,
 } from "./admit";
 import type { ControlPlaneHonoEnv } from "./hono-env";
+import { API_ACCESS_POLICY_SETTING } from "../db/setting-definitions";
 
 const TOKEN = `${PERSONAL_ACCESS_TOKEN_PREFIX}${"5a".repeat(32)}`;
 const NOW = Date.now();
@@ -113,7 +114,14 @@ async function tokenDatabase(fixture: Fixture) {
         first: async <T>() =>
           (sql.includes("FROM users u")
             ? { user_id: "user-1", suspended_at: fixture.suspended ? NOW : null, ...role }
-            : null) as T | null,
+            : sql.includes("FROM settings")
+              ? {
+                  value_json: JSON.stringify(API_ACCESS_POLICY_SETTING.defaultValue()),
+                  version: 0,
+                  updated_at: 0,
+                  updated_by_user_id_snapshot: null,
+                }
+              : null) as T | null,
         all: async <T>() => {
           if (sql.includes("FROM personal_access_tokens token")) {
             if (bound[0] !== tokenHash) return { results: [] as T[], meta: { changes: 0 } };
