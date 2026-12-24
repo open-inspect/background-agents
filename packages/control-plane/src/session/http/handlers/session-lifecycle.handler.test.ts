@@ -20,7 +20,9 @@ function createHandler({
   processing = false,
   status = "active",
 }: { pendingOrProcessing?: number; processing?: boolean; status?: "active" | "cancelled" } = {}) {
-  const beginTransition = vi.fn<SessionStatusService["beginTransition"]>();
+  const startProjection = vi.fn(async () => true);
+  const beginTransition = vi.fn<SessionStatusService["prepareTransition"]>(() => startProjection);
+  const events: string[] = [];
   const confirmIndexStatus = vi.fn<SessionStatusService["confirmIndexStatus"]>();
   const preserveForArchive = vi.fn(async () => undefined);
   const publish = vi.fn();
@@ -31,7 +33,11 @@ function createHandler({
   const handler = new SessionLifecycleHandler(
     {
       getSession: () => createMockSession({ status }),
-      transaction: <T>(callback: () => T) => callback(),
+      transaction: <T>(callback: () => T) => {
+        const result = callback();
+        events.push("commit");
+        return result;
+      },
     } as SessionCoreRepository,
     {} as SandboxStateReader,
     {
@@ -43,7 +49,7 @@ function createHandler({
           created_at: index,
         })),
     } as MessageRepository,
-    { beginTransition, confirmIndexStatus } as unknown as SessionStatusService,
+    { prepareTransition: beginTransition, confirmIndexStatus } as unknown as SessionStatusService,
     {} as SessionTitleService,
     { cancelSandbox: vi.fn(), preserveForArchive },
     "session-do-id",
@@ -53,6 +59,8 @@ function createHandler({
   return {
     handler,
     beginTransition,
+    startProjection,
+    events,
     confirmIndexStatus,
     preserveForArchive,
     discardPendingPrompts,
@@ -63,7 +71,6 @@ function createHandler({
 describe("SessionLifecycleHandler.archive", () => {
   it("archives successfully without participant authorization", async () => {
     const { handler, beginTransition, preserveForArchive } = createHandler();
-    beginTransition.mockResolvedValue(true);
 
     const response = await handler.archive();
 
@@ -116,7 +123,6 @@ describe("SessionLifecycleHandler.archive", () => {
   it("discards pending prompts and archives when asked to", async () => {
     const { handler, beginTransition, preserveForArchive, discardPendingPrompts, publish } =
       createHandler({ pendingOrProcessing: 2 });
-    beginTransition.mockResolvedValue(true);
 
     const response = await handler.archive(
       archiveRequest({ discardQueuedPromptIds: ["p1", "p2"] })
@@ -160,10 +166,9 @@ describe("SessionLifecycleHandler.archive", () => {
   });
 
   it("archives when a confirmed prompt has since left the queue", async () => {
-    const { handler, beginTransition, discardPendingPrompts } = createHandler({
+    const { handler, discardPendingPrompts } = createHandler({
       pendingOrProcessing: 1,
     });
-    beginTransition.mockResolvedValue(true);
 
     const response = await handler.archive(
       archiveRequest({ discardQueuedPromptIds: ["p1", "already-finished"] })
@@ -173,11 +178,34 @@ describe("SessionLifecycleHandler.archive", () => {
     expect(discardPendingPrompts).toHaveBeenCalledOnce();
   });
 
+  it("starts the status projection only after the transaction commits", async () => {
+    const { handler, startProjection, events, publish } = createHandler({ pendingOrProcessing: 1 });
+    startProjection.mockImplementation(async () => {
+      events.push("project");
+      return true;
+    });
+    publish.mockImplementation(() => events.push("publish"));
+
+    await handler.archive(archiveRequest({ discardQueuedPromptIds: ["p1"] }));
+
+    expect(events).toEqual(["commit", "project", "publish"]);
+  });
+
+  it("starts no projection when the transaction fails", async () => {
+    const { handler, beginTransition, startProjection } = createHandler();
+    beginTransition.mockImplementation(() => {
+      throw new Error("local status write failed");
+    });
+
+    await expect(handler.archive()).rejects.toThrow("local status write failed");
+
+    expect(startProjection).not.toHaveBeenCalled();
+  });
+
   it("reports the committed discard when the index projection is unavailable", async () => {
-    const { handler, beginTransition, confirmIndexStatus } = createHandler({
+    const { handler, confirmIndexStatus } = createHandler({
       pendingOrProcessing: 2,
     });
-    beginTransition.mockResolvedValue(true);
     confirmIndexStatus.mockRejectedValue(new Error("index down"));
 
     const response = await handler.archive(
@@ -251,8 +279,7 @@ describe("SessionLifecycleHandler.archive", () => {
   });
 
   it("ignores fields it does not define", async () => {
-    const { handler, beginTransition } = createHandler();
-    beginTransition.mockResolvedValue(true);
+    const { handler } = createHandler();
 
     const response = await handler.archive(archiveRequest({ userId: "user-1" }));
 

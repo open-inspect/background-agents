@@ -61,37 +61,48 @@ export class SessionStatusService {
    * A local write failure throws before callers can start dependent work.
    */
   beginTransition(status: SessionStatus): Promise<boolean> {
+    return this.prepareTransition(status)();
+  }
+
+  /**
+   * Commit local status synchronously and return the function that starts its projections.
+   * A caller that commits this write inside a larger transaction calls it only once that
+   * transaction has, because the projections reach stores the transaction cannot roll back.
+   */
+  prepareTransition(status: SessionStatus): () => Promise<boolean> {
     const session = this.repository.getSession();
-    if (!session) return Promise.resolve(false);
+    if (!session) return () => Promise.resolve(false);
 
     const publicSessionId = this.getPublicSessionId(session);
     if (session.status === status) {
-      return this.syncSessionIndexStatusAndAdmission(
-        publicSessionId,
-        status,
-        session.updated_at,
-        session.status_revision
-      )
-        .catch((error) =>
-          this.logSessionIndexStatusSyncError(publicSessionId, status, session.updated_at, error)
+      return () =>
+        this.syncSessionIndexStatusAndAdmission(
+          publicSessionId,
+          status,
+          session.updated_at,
+          session.status_revision
         )
-        .then(() => {
-          if (isTurnSettled(status)) {
-            this.syncSessionMetrics(publicSessionId);
-          }
-          return false;
-        });
+          .catch((error) =>
+            this.logSessionIndexStatusSyncError(publicSessionId, status, session.updated_at, error)
+          )
+          .then(() => {
+            if (isTurnSettled(status)) {
+              this.syncSessionMetrics(publicSessionId);
+            }
+            return false;
+          });
     }
 
     const updatedAt = Math.max(Date.now(), session.updated_at + 1);
     this.repository.updateSessionStatus(session.id, status, updatedAt);
-    return this.projectTransition(
-      session,
-      publicSessionId,
-      status,
-      updatedAt,
-      session.status_revision + 1
-    ).then(() => true);
+    return () =>
+      this.projectTransition(
+        session,
+        publicSessionId,
+        status,
+        updatedAt,
+        session.status_revision + 1
+      ).then(() => true);
   }
 
   /**

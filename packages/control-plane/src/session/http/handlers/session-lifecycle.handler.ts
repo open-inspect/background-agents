@@ -216,10 +216,12 @@ export class SessionLifecycleHandler {
 
     // Commit archived before starting preservation, but do not await its index
     // projection: reconnects must see draining in the same turn.
-    const { discard, projection } = this.sessionCoreRepository.transaction(() => ({
+    // The projections reach stores a rollback cannot undo, so they start only after the commit.
+    const { discard, startProjection } = this.sessionCoreRepository.transaction(() => ({
       discard: this.discardPendingPrompts(ARCHIVE_DISCARDED_PROMPT_ERROR),
-      projection: this.statusService.beginTransition("archived"),
+      startProjection: this.statusService.prepareTransition("archived"),
     }));
+    const projection = startProjection();
     discard.publish();
     await Promise.all([projection, this.sandboxLifecycle.preserveForArchive()]);
     try {

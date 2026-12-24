@@ -123,6 +123,28 @@ describe("ActionBar", () => {
       );
     });
 
+    it("discards the prompts the dialog warned about, not ones that replaced them", async () => {
+      const onArchive = vi.fn();
+      const props = {
+        sessionId: "session-1",
+        sessionStatus: "active" as const,
+        artifacts: [],
+        capabilities: FULL_CAPABILITIES,
+        onArchive,
+      };
+      const { rerender } = render(<ActionBar {...props} queuedPromptIds={["a"]} />);
+      fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+      expect(await screen.findByRole("alertdialog")).toHaveTextContent("1 queued prompt");
+
+      // Another client removes A and queues B while the dialog is open.
+      rerender(<ActionBar {...props} queuedPromptIds={["b"]} />);
+      fireEvent.click(screen.getByRole("button", { name: "Discard and archive" }));
+
+      await waitFor(() =>
+        expect(onArchive).toHaveBeenCalledExactlyOnceWith({ discardQueuedPromptIds: ["a"] })
+      );
+    });
+
     it("does not archive when the user backs out of the warning", async () => {
       const onArchive = vi.fn();
       renderActionBar({ queuedPromptIds: ["m1"], onArchive });

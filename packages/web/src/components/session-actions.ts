@@ -95,10 +95,14 @@ export function useSessionActionControls({
 >) {
   const [isArchiving, setIsArchiving] = useState(false);
   const [showArchiveDialog, setShowArchiveDialog] = useState(false);
+  // The prompts the dialog warned about. Confirming discards exactly these, so one that arrives
+  // or replaces another while the dialog is open needs a fresh confirmation.
+  const [confirmedPromptIds, setConfirmedPromptIds] = useState<readonly string[]>([]);
   const isArchived = sessionStatus === "archived";
 
   const handleArchiveToggle = async () => {
     if (!isArchived) {
+      setConfirmedPromptIds(queuedPromptIds);
       setShowArchiveDialog(true);
       return;
     }
@@ -119,7 +123,7 @@ export function useSessionActionControls({
     try {
       if (onArchive)
         await onArchive(
-          queuedPromptIds.length > 0 ? { discardQueuedPromptIds: [...queuedPromptIds] } : {}
+          confirmedPromptIds.length > 0 ? { discardQueuedPromptIds: [...confirmedPromptIds] } : {}
         );
     } catch {
       toast.error("Failed to archive session");
@@ -143,7 +147,7 @@ export function useSessionActionControls({
     isArchiving,
     showArchiveDialog,
     setShowArchiveDialog,
-    queuedPromptCount: queuedPromptIds.length,
+    queuedPromptCount: confirmedPromptIds.length,
     handleArchiveToggle,
     handleConfirmArchive,
     handleCopyLink,
