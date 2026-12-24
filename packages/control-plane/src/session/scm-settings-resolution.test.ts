@@ -16,8 +16,14 @@ function fakeDb(rows: { global?: object; repo?: object } = {}): {
     prepare: (sql: string) => ({
       bind: (...args: unknown[]) => {
         bindings.push(args);
-        const row = sql.includes("integration_repo_settings") ? rows.repo : rows.global;
-        return { first: async () => (row ? { settings: JSON.stringify(row) } : null) };
+        const row = sql.includes("FROM settings") && args[0] === "repo" ? rows.repo : rows.global;
+        const stored = row && {
+          value_json: JSON.stringify(row),
+          version: 1,
+          updated_at: 1,
+          updated_by_user_id_snapshot: null,
+        };
+        return { first: async () => stored ?? null };
       },
     }),
   } as unknown as SqlDatabase;
@@ -30,7 +36,7 @@ describe("resolveScmSettings", () => {
 
     await resolveScmSettings(db, { repoOwner: "Acme", repoName: "Web" });
 
-    expect(bindings).toContainEqual(["scm", "acme/web"]);
+    expect(bindings).toContainEqual(["repo", "acme/web", "integrations", "scm"]);
   });
 
   it("merges global defaults with the per-repo override, override winning", async () => {

@@ -24,7 +24,6 @@ export async function cleanD1TablesWithoutProviders(): Promise<void> {
     DELETE FROM memory_revisions;
     UPDATE memories SET supersedes_memory_id = NULL;
     DELETE FROM memories;
-    DELETE FROM memory_preferences;
     DELETE FROM auth_verifications;
     DELETE FROM auth_sessions;
     DELETE FROM automation_model_provider_auth;
@@ -71,10 +70,7 @@ export async function cleanD1TablesWithoutProviders(): Promise<void> {
     DELETE FROM repo_secrets;
     DELETE FROM global_secrets;
     DELETE FROM commit_signing_configuration;
-    DELETE FROM integration_settings;
-    DELETE FROM integration_repo_settings;
     DELETE FROM mcp_servers;
-    DELETE FROM keyboard_shortcut_preferences;
     DELETE FROM authorization_audit_events;
     DELETE FROM user_role_assignments;
     DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE is_system = 0);

@@ -371,6 +371,16 @@ function createEmptyDbMock(): SqlDatabase {
   } as unknown as SqlDatabase;
 }
 
+/** A `settings` row holding `value`. */
+function storedRow(value: object) {
+  return {
+    value_json: JSON.stringify(value),
+    version: 1,
+    updated_at: 1,
+    updated_by_user_id_snapshot: null,
+  };
+}
+
 function createIntegrationSettingsDbMock(
   slackSessionInstructions?: string,
   throwOnSlackSettings = false,
@@ -378,39 +388,31 @@ function createIntegrationSettingsDbMock(
 ): SqlDatabase {
   return {
     prepare: vi.fn((query: string) => ({
-      bind: vi.fn((integrationId: string, repo?: string) => ({
+      bind: vi.fn((scope: string, repo: string, _category: string, integrationId: string) => ({
         first: vi.fn(async () => {
-          if (query.includes("integration_settings")) {
+          if (query.includes("FROM settings") && scope === "workspace") {
             if (integrationId === "slack" && throwOnSlackSettings) {
               throw new Error("settings unavailable");
             }
             if (integrationId === "code-server") {
-              return {
-                settings: JSON.stringify({ enabledRepos: null, defaults: { enabled: true } }),
-              };
+              return storedRow({ enabledRepos: null, defaults: { enabled: true } });
             }
             if (integrationId === "vnc") {
-              return {
-                settings: JSON.stringify({ enabledRepos: null, defaults: { enabled: true } }),
-              };
+              return storedRow({ enabledRepos: null, defaults: { enabled: true } });
             }
             if (integrationId === "sandbox") {
-              return {
-                settings: JSON.stringify({ enabledRepos: null, defaults: sandboxDefaults }),
-              };
+              return storedRow({ enabledRepos: null, defaults: sandboxDefaults });
             }
             if (integrationId === "slack" && slackSessionInstructions) {
-              return {
-                settings: JSON.stringify({
-                  defaults: { sessionInstructions: slackSessionInstructions },
-                }),
-              };
+              return storedRow({
+                defaults: { sessionInstructions: slackSessionInstructions },
+              });
             }
           }
 
-          if (query.includes("integration_repo_settings") && repo === "acme/web-app") {
+          if (query.includes("FROM settings") && scope === "repo" && repo === "acme/web-app") {
             if (integrationId === "sandbox") {
-              return { settings: JSON.stringify({ tunnelPorts: [5173] }) };
+              return storedRow({ tunnelPorts: [5173] });
             }
           }
 

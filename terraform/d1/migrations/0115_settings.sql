@@ -86,3 +86,50 @@ FROM workspace_personal_access_token_policy
 WHERE id = 1;
 
 DROP TABLE workspace_personal_access_token_policy;
+
+-- integration_settings (0007, which also holds `scm`) and its repo and environment overrides
+-- (0007, 0038) become integrations/<integration_id> at workspace, repo, and environment scope.
+INSERT INTO settings
+  (setting_category, key, value_json, version, created_at, updated_at)
+SELECT 'integrations', integration_id, settings, 1, created_at, updated_at
+FROM integration_settings;
+
+-- Repository IDs are written and looked up in lower case, so a row in any other case was never
+-- applied and is left behind.
+INSERT INTO settings
+  (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at)
+SELECT 'repo', repo, 'integrations', integration_id, settings, 1, created_at, updated_at
+FROM integration_repo_settings
+WHERE repo = LOWER(repo);
+
+INSERT INTO settings
+  (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at)
+SELECT 'environment', environment_id, 'integrations', integration_id, settings, 1,
+  created_at, updated_at
+FROM integration_environment_settings;
+
+DROP TABLE integration_settings;
+DROP TABLE integration_repo_settings;
+DROP TABLE integration_environment_settings;
+
+-- memory_preferences (0084) and keyboard_shortcut_preferences (0067) become user-scoped
+-- preferences. The memory document must match what the store writes byte for byte, because
+-- session queries compare it.
+INSERT INTO settings
+  (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at,
+   updated_by_user_id_snapshot)
+SELECT 'user', user_id, 'preferences', 'memory',
+  CASE WHEN include_personal_memories = 1 THEN '{"includePersonalMemories":true}'
+    ELSE '{"includePersonalMemories":false}' END,
+  1, updated_at, updated_at, user_id
+FROM memory_preferences;
+
+INSERT INTO settings
+  (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at,
+   updated_by_user_id_snapshot)
+SELECT 'user', user_id, 'preferences', 'keyboard_shortcuts', shortcuts, 1, updated_at,
+  updated_at, user_id
+FROM keyboard_shortcut_preferences;
+
+DROP TABLE memory_preferences;
+DROP TABLE keyboard_shortcut_preferences;

@@ -311,8 +311,8 @@ describe("mergeUsers", () => {
              (id, user_id, attempted_at) VALUES (?, ?, ?)`
       ).bind(attemptId, LOSER, SEED_NOW_MS),
       env.DB.prepare(
-        `INSERT INTO keyboard_shortcut_preferences (user_id, shortcuts, updated_at)
-           VALUES (?, '{}', ?)`
+        `INSERT INTO settings (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at)
+           VALUES ('user', ?, 'preferences', 'keyboard_shortcuts', '{}', 1, 1, ?)`
       ).bind(LOSER, SEED_NOW_MS),
     ]);
 
@@ -350,7 +350,9 @@ describe("mergeUsers", () => {
         .first()
     ).toEqual({ user_id: SURVIVOR });
     expect(
-      await env.DB.prepare(`SELECT shortcuts FROM keyboard_shortcut_preferences WHERE user_id = ?`)
+      await env.DB.prepare(
+        `SELECT value_json AS shortcuts FROM settings WHERE scope_type = 'user' AND scope_id = ? AND key = 'keyboard_shortcuts'`
+      )
         .bind(SURVIVOR)
         .first()
     ).toEqual({ shortcuts: "{}" });
@@ -443,12 +445,12 @@ describe("mergeUsers", () => {
     await insertCanonicalUser({ id: LOSER, email: null });
     await env.DB.batch([
       env.DB.prepare(
-        `INSERT INTO keyboard_shortcut_preferences (user_id, shortcuts, updated_at)
-           VALUES (?, '{"survivor":true}', ?)`
+        `INSERT INTO settings (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at)
+           VALUES ('user', ?, 'preferences', 'keyboard_shortcuts', '{"survivor":true}', 1, 1, ?)`
       ).bind(SURVIVOR, SEED_NOW_MS),
       env.DB.prepare(
-        `INSERT INTO keyboard_shortcut_preferences (user_id, shortcuts, updated_at)
-           VALUES (?, '{"loser":true}', ?)`
+        `INSERT INTO settings (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at)
+           VALUES ('user', ?, 'preferences', 'keyboard_shortcuts', '{"loser":true}', 1, 1, ?)`
       ).bind(LOSER, SEED_NOW_MS),
     ]);
 
@@ -463,7 +465,9 @@ describe("mergeUsers", () => {
     expect(preview.counts.keyboardShortcutPreferencesRepointed).toBe(0);
     expect(result.counts).toEqual(preview.counts);
     expect(
-      await env.DB.prepare(`SELECT shortcuts FROM keyboard_shortcut_preferences WHERE user_id = ?`)
+      await env.DB.prepare(
+        `SELECT value_json AS shortcuts FROM settings WHERE scope_type = 'user' AND scope_id = ? AND key = 'keyboard_shortcuts'`
+      )
         .bind(SURVIVOR)
         .first()
     ).toEqual({ shortcuts: '{"survivor":true}' });

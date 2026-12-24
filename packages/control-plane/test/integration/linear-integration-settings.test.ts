@@ -190,7 +190,7 @@ describe("Linear integration settings access", () => {
 
   it("fails closed on malformed persisted Linear policy", async () => {
     await env.DB.prepare(
-      "INSERT INTO integration_settings (integration_id, settings, created_at, updated_at) VALUES ('linear', ?, 1, 1)"
+      "INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at) VALUES ('integrations', 'linear', ?, 1, 1, 1)"
     )
       .bind(JSON.stringify({ defaults: { unboundChannels: "invalid" } }))
       .run();

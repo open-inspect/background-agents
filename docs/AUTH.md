@@ -802,6 +802,10 @@ Current settings:
 - `security` / `api_access_policy`: the API policy for personal access tokens, OAuth sign-in, and
   MCP.
 - `models` / `enabled_models`: the models members may pick.
+- `integrations` / `<integration id>` (including `scm`): integration and source-control settings, at
+  workspace, repo, and environment scope.
+- `preferences` / `memory` and `preferences` / `keyboard_shortcuts`: per user. Account merges move
+  them; a new user-scoped setting must be added to `user-merge.ts`.
 
 **The API policy row is required.** Its default is unrestricted, so migration `0115` always writes
 the row, and without it token authentication, OAuth sign-in, and MCP fail instead of falling back.
@@ -812,10 +816,11 @@ read: give a new field a `.default()` in the read schema. Older code may reject 
 sign-in rules schema rejects unknown fields), so check rollback too.
 
 **Deploying migration `0115` causes a short outage.** It drops `workspace_admission_policy`,
-`workspace_personal_access_token_policy`, and `model_preferences`, and migrations run before the
-Workers are uploaded. Until the new Worker is live, sign-in admission and token authentication fail
-and model lists fall back or error. If the upload fails, this lasts until a deployment succeeds.
-Code from before `0115` cannot run against a migrated database.
+`workspace_personal_access_token_policy`, `model_preferences`, the three `integration*_settings`
+tables, `memory_preferences`, and `keyboard_shortcut_preferences`, and migrations run before the
+Workers are uploaded. Until the new Worker is live, sign-in admission, token authentication, and
+session creation fail, and model lists fall back or error. If the upload fails, this lasts until a
+deployment succeeds. Code from before `0115` cannot run against a migrated database.
 
 ### Rollback and Recovery
 

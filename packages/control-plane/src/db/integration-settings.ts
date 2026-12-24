@@ -1,7 +1,7 @@
 import { DEFAULT_MENTIONS_POLICY } from "@open-inspect/shared/slack";
 import { parseRepositoryFullName } from "@open-inspect/shared/types/repositories";
 import { isEnvironmentId } from "@open-inspect/shared/types/environments";
-import { type z } from "zod";
+import { z } from "zod";
 import {
   ENVIRONMENT_SETTINGS_INTEGRATION_IDS,
   INTEGRATION_DEFINITIONS,
@@ -53,6 +53,8 @@ import {
   ProviderSelectionError,
 } from "../model-provider-accounts/provider-selections";
 import { ProviderAccountSelectionPolicyError } from "../model-provider-accounts/selection-policy";
+import { integrationSetting } from "./setting-definitions";
+import { SettingsStore, type SettingTarget } from "./settings-store";
 import type { SqlDatabase } from "./sql-database";
 
 type SettingsLevel = "global" | "repo";
@@ -131,18 +133,19 @@ function parseSettings<TSchema extends z.ZodType<object>>(
   return result.data;
 }
 
-function parseStoredSettings<TSchema extends z.ZodType<object>>(
-  schema: TSchema,
-  raw: string,
-  description: string
-): z.output<TSchema> {
-  let parsed: unknown;
+/** A stored value that is not a JSON object is a validation error; other failures pass through. */
+async function readingStored<T>(description: string, read: Promise<T>): Promise<T> {
   try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new IntegrationSettingsValidationError(`${description} are invalid: malformed JSON`);
+    return await read;
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new IntegrationSettingsValidationError(`${description} are invalid: malformed JSON`);
+    }
+    if (error instanceof z.ZodError) {
+      throw new IntegrationSettingsValidationError(`${description} are invalid: invalid shape`);
+    }
+    throw error;
   }
-  return parseSettings(schema, parsed, description);
 }
 
 /** Whether an integration accepts environment-level setting overrides (design §13.5). */
@@ -153,23 +156,45 @@ export function supportsEnvironmentSettings(
 }
 
 export class IntegrationSettingsStore {
-  constructor(private readonly db: SqlDatabase) {}
+  private readonly settings: SettingsStore;
+
+  constructor(private readonly db: SqlDatabase) {
+    this.settings = new SettingsStore(db);
+  }
+
+  /** The saved document at `target`, or null when nothing is saved there. */
+  private async read<TSchema extends z.ZodType<object>>(
+    integrationId: string,
+    target: SettingTarget,
+    schema: TSchema,
+    description: string
+  ): Promise<z.output<TSchema> | null> {
+    const stored = await readingStored(
+      description,
+      this.settings.get(integrationSetting(integrationId), target)
+    );
+    return stored.version === 0 ? null : parseSettings(schema, stored.value, description);
+  }
+
+  private async write(integrationId: string, target: SettingTarget, value: object): Promise<void> {
+    await this.settings.set(integrationSetting(integrationId), {
+      target,
+      value: value as Record<string, unknown>,
+      actorUserId: null,
+      now: Date.now(),
+    });
+  }
 
   async getGlobal<K extends keyof IntegrationSettingsMap>(
     integrationId: K
   ): Promise<IntegrationSettingsMap[K]["global"] | null> {
-    const row = await this.db
-      .prepare("SELECT settings FROM integration_settings WHERE integration_id = ?")
-      .bind(integrationId)
-      .first<{ settings: string }>();
-
-    if (!row) return null;
-    const settings = parseStoredSettings(
+    const settings = await this.read(
+      integrationId,
+      { scope: "workspace" },
       getIntegrationGlobalSettingsSchema(integrationId),
-      row.settings,
       "Stored global integration settings"
     );
-    return this.normalizeStoredGlobalSettings(integrationId, settings);
+    return settings && this.normalizeStoredGlobalSettings(integrationId, settings);
   }
 
   async setGlobal<K extends keyof IntegrationSettingsMap>(
@@ -224,44 +249,24 @@ export class IntegrationSettingsStore {
       };
     }
 
-    const now = Date.now();
-    await this.db
-      .prepare(
-        `INSERT INTO integration_settings (integration_id, settings, created_at, updated_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(integration_id) DO UPDATE SET
-           settings = excluded.settings,
-           updated_at = excluded.updated_at`
-      )
-      .bind(integrationId, JSON.stringify(settings), now, now)
-      .run();
+    await this.write(integrationId, { scope: "workspace" }, settings);
   }
 
   async deleteGlobal<K extends keyof IntegrationSettingsMap>(integrationId: K): Promise<void> {
-    await this.db
-      .prepare("DELETE FROM integration_settings WHERE integration_id = ?")
-      .bind(integrationId)
-      .run();
+    await this.settings.delete(integrationSetting(integrationId));
   }
 
   async getRepoSettings<K extends keyof IntegrationSettingsMap>(
     integrationId: K,
     repo: string
   ): Promise<IntegrationSettingsMap[K]["repo"] | null> {
-    const row = await this.db
-      .prepare(
-        "SELECT settings FROM integration_repo_settings WHERE integration_id = ? AND repo = ?"
-      )
-      .bind(integrationId, repo.toLowerCase())
-      .first<{ settings: string }>();
-
-    if (!row) return null;
-    const settings = parseStoredSettings(
+    const settings = await this.read(
+      integrationId,
+      { scope: "repo", id: repo },
       getIntegrationRepoSettingsSchema(integrationId),
-      row.settings,
       "Stored repo integration settings"
     );
-    return this.normalizeStoredRepoSettings(integrationId, settings);
+    return settings && this.normalizeStoredRepoSettings(integrationId, settings);
   }
 
   async setRepoSettings<K extends keyof IntegrationSettingsMap>(
@@ -284,46 +289,29 @@ export class IntegrationSettingsStore {
       options
     );
 
-    const now = Date.now();
-    await this.db
-      .prepare(
-        `INSERT INTO integration_repo_settings (integration_id, repo, settings, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(integration_id, repo) DO UPDATE SET
-           settings = excluded.settings,
-           updated_at = excluded.updated_at`
-      )
-      .bind(integrationId, repo.toLowerCase(), JSON.stringify(normalized), now, now)
-      .run();
+    await this.write(integrationId, { scope: "repo", id: repo }, normalized);
   }
 
   async deleteRepoSettings<K extends keyof IntegrationSettingsMap>(
     integrationId: K,
     repo: string
   ): Promise<void> {
-    await this.db
-      .prepare("DELETE FROM integration_repo_settings WHERE integration_id = ? AND repo = ?")
-      .bind(integrationId, repo.toLowerCase())
-      .run();
+    await this.settings.delete(integrationSetting(integrationId), { scope: "repo", id: repo });
   }
 
   async listRepoSettings<K extends keyof IntegrationSettingsMap>(
     integrationId: K
   ): Promise<Array<{ repo: string; settings: IntegrationSettingsMap[K]["repo"] }>> {
-    const { results } = await this.db
-      .prepare("SELECT repo, settings FROM integration_repo_settings WHERE integration_id = ?")
-      .bind(integrationId)
-      .all<{ repo: string; settings: string }>();
-
-    return results.map((row) => ({
-      repo: row.repo,
+    const description = "Stored repo integration settings";
+    const rows = await readingStored(
+      description,
+      this.settings.list(integrationSetting(integrationId), "repo")
+    );
+    return rows.map(({ scopeId, setting }) => ({
+      repo: scopeId,
       settings: this.normalizeStoredRepoSettings(
         integrationId,
-        parseStoredSettings(
-          getIntegrationRepoSettingsSchema(integrationId),
-          row.settings,
-          "Stored repo integration settings"
-        )
+        parseSettings(getIntegrationRepoSettingsSchema(integrationId), setting.value, description)
       ),
     }));
   }
@@ -338,20 +326,13 @@ export class IntegrationSettingsStore {
     integrationId: K,
     environmentId: string
   ): Promise<IntegrationSettingsMap[K]["repo"] | null> {
-    const row = await this.db
-      .prepare(
-        "SELECT settings FROM integration_environment_settings WHERE integration_id = ? AND environment_id = ?"
-      )
-      .bind(integrationId, environmentId)
-      .first<{ settings: string }>();
-
-    if (!row) return null;
-    const settings = parseStoredSettings(
+    const settings = await this.read(
+      integrationId,
+      { scope: "environment", id: environmentId },
       getIntegrationRepoSettingsSchema(integrationId),
-      row.settings,
       "Stored environment integration settings"
     );
-    return this.normalizeStoredRepoSettings(integrationId, settings);
+    return settings && this.normalizeStoredRepoSettings(integrationId, settings);
   }
 
   async setEnvironmentSettings<K extends EnvironmentSettingsIntegrationId>(
@@ -366,29 +347,17 @@ export class IntegrationSettingsStore {
     );
     const normalized = this.validateAndNormalizeSettings(integrationId, structurallyValid, "repo");
 
-    const now = Date.now();
-    await this.db
-      .prepare(
-        `INSERT INTO integration_environment_settings (integration_id, environment_id, settings, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(integration_id, environment_id) DO UPDATE SET
-           settings = excluded.settings,
-           updated_at = excluded.updated_at`
-      )
-      .bind(integrationId, environmentId, JSON.stringify(normalized), now, now)
-      .run();
+    await this.write(integrationId, { scope: "environment", id: environmentId }, normalized);
   }
 
   async deleteEnvironmentSettings<K extends EnvironmentSettingsIntegrationId>(
     integrationId: K,
     environmentId: string
   ): Promise<void> {
-    await this.db
-      .prepare(
-        "DELETE FROM integration_environment_settings WHERE integration_id = ? AND environment_id = ?"
-      )
-      .bind(integrationId, environmentId)
-      .run();
+    await this.settings.delete(integrationSetting(integrationId), {
+      scope: "environment",
+      id: environmentId,
+    });
   }
 
   async getResolvedConfig<K extends keyof IntegrationSettingsMap>(
