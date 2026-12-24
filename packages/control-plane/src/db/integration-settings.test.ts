@@ -3,7 +3,7 @@ import { fileURLToPath, URL as NodeURL } from "node:url";
 import { applyMigrations } from "../node/migrate";
 import { createNodeSqlDatabase } from "../node/sqlite-database";
 import { INTEGRATION_SETTINGS } from "./setting-definitions";
-import { SettingOwnerNotFoundError, upsertSetting, type SettingTarget } from "./settings-store";
+import { SettingTargetMissingError, upsertSetting, type SettingTarget } from "./settings-store";
 import type { SqlDatabase } from "./sql-database";
 import { TEST_MODELS } from "@open-inspect/shared/models";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,6 +36,8 @@ function createDatabase(): SqlDatabase {
     sqlite,
     fileURLToPath(new NodeURL("../../../../terraform/d1/migrations", import.meta.url))
   );
+  // Environment settings are only saved for an environment that exists.
+  sqlite.exec("INSERT INTO environments (id, name) VALUES ('env_1', 'one')");
   return createNodeSqlDatabase(sqlite);
 }
 
@@ -75,7 +77,6 @@ describe("IntegrationSettingsStore", () => {
   beforeEach(async () => {
     db = createDatabase();
     store = new IntegrationSettingsStore(db);
-    await db.prepare("INSERT INTO environments (id, name) VALUES ('env_1', 'one')").run();
   });
 
   describe("global CRUD", () => {
@@ -651,7 +652,7 @@ describe("IntegrationSettingsStore", () => {
 
       await expect(
         store.setEnvironmentSettings("sandbox", "env_1", { buildTimeoutSeconds: 2400 })
-      ).rejects.toThrow(SettingOwnerNotFoundError);
+      ).rejects.toThrow(SettingTargetMissingError);
       expect(await store.getEnvironmentSettings("sandbox", "env_1")).toBeNull();
     });
 

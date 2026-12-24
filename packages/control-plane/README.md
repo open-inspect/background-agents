@@ -284,29 +284,6 @@ provider has no such model for the key). Other provider failures (a timeout, ano
 refusal, or malformed output) answer 502 `classification_failed`; a settings or credential storage
 failure answers 503 `classification_unavailable`. See `@open-inspect/shared/classification`.
 
-**Rolling back to an image without classification settings:** such an image also predates migration
-`0115`, so it cannot run against a migrated database. Restore a database backup taken before `0115`
-along with it, as described under "Rollback and Recovery" in [docs/AUTH.md](../../docs/AUTH.md). A
-restore replaces the whole database, so it discards every write made since that backup, including
-settings edits and audit history: keep a copy of the live database first, and re-enter by hand what
-you still need.
-
-The backup can already hold `defaults.classificationModel`, which the previous image's strict
-settings schema rejects, so every read of the Slack and Linear settings rows fails there. After the
-restore and before starting that image, remove only that key from both rows, which keeps the other
-settings:
-
-```sql
-UPDATE integration_settings
-SET settings = json_remove(settings, '$.defaults.classificationModel')
-WHERE integration_id IN ('slack', 'linear');
-```
-
-Run it with `wrangler d1 execute <database> --remote --command "…"` (on the container deployment,
-against `/data/global.db` with the `operator_sql` helper in
-[CONTROL_PLANE_CONTAINER.md](../../docs/CONTROL_PLANE_CONTAINER.md)). After rolling forward again,
-choose the classification model in each integration's settings.
-
 ### Image Builds
 
 One scope-generic route family manages prebuilt images for both scope kinds — `repo` (a
@@ -671,10 +648,9 @@ Workspace settings (migration 0115):
 - `settings`: one row per setting, keyed by `(scope_type, scope_id, setting_category, key)`, holding
   a JSON `value_json`, a row `version` (starts at 1, advances on every change), `created_at`,
   `updated_at`, and `updated_by_user_id_snapshot`. A setting with no row reads as the default its
-  definition names (version 0); see `src/db/setting-definitions.ts` and `SettingsStore`. `security`
-  / `api_access_policy` is the exception: its row is required, so a missing row throws instead of
-  reading a default, and migration 0115 can keep a policy that was never edited at version 0.
-  Deleting that row does not restore a usable default; restore it from a backup.
+  definition names (version 0), except `security` / `api_access_policy`, whose row is required: a
+  read without it fails, and `0115` may write it at version 0. See `src/db/setting-definitions.ts`
+  and `SettingsStore`.
 - `security` / `admission_rules`: the managed sign-in rules. This replaced the single-row
   `workspace_admission_policy` table (migrations 0093 and 0094), which 0115 migrated and dropped.
 - `security` / `api_access_policy`: the API policy. Replaced

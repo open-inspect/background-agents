@@ -108,11 +108,11 @@ unsafe allow-all is effective; an attested email is still required in unsafe mod
 attested-email links to existing accounts do not repeat admission and preserve role/suspension.
 GitHub bot profile emails are not verified evidence and cannot link an unknown actor by email;
 GitHub bot actors must already be known unless unsafe allow-all is effective. Bots cannot prove
-GitHub username/org rules. A missing managed policy row reads as empty rules at revision 0, so only
-the deployment baseline applies; an unreadable or malformed one fails new-account admission closed.
-Removing rules does not revoke ordinary existing browser sessions or existing bot accounts; use
-member suspension instead. General bot invocation restrictions and resource authorization still
-apply. See [authentication](AUTH.md#sign-in-allowlist) for policy, authorization, and audit details.
+GitHub username/org rules. An unreadable managed policy fails new-account admission closed; a policy
+never saved is empty. Removing rules does not revoke ordinary existing browser sessions or existing
+bot accounts; use member suspension instead. General bot invocation restrictions and resource
+authorization still apply. See [authentication](AUTH.md#sign-in-allowlist) for policy,
+authorization, and audit details.
 
 ### Start and bootstrap
 
@@ -123,10 +123,9 @@ docker compose up -d --build
 curl -s http://localhost:8787/healthz
 ```
 
-Node startup applies the shared SQL migrations. Migration `0093` seeds the admission singleton with
-empty managed rules at revision zero; Owners and Administrators can edit them in Settings once the
-backend is running. The independently deployed frontend may arrive before the backend: missing
-routes show unavailable.
+Node startup applies the shared SQL migrations. Managed rules start empty, at revision zero, with no
+stored row; Owners and Administrators can edit them in Settings once the backend is running. The
+independently deployed frontend may arrive before the backend: missing routes show unavailable.
 
 Sign in once as the intended Owner. Then run the bootstrap script with their canonical 32-character
 lowercase hexadecimal user ID. The script needs Node.js 24+, a repository checkout, and exactly one
@@ -161,77 +160,18 @@ with the existing database's host path. Do not modify a copied database expectin
 
 ### Roll back
 
-Older code ignores managed rules, so rolling back to it drops every managed grant. Stop concurrent
-deployments/configuration edits and Settings policy edits, and disable or control automated rollback
-first; nothing locks deployment configuration or the editor for you.
-
-While still on current code, reload Settings, discard any unsaved draft, and copy the managed rules;
-treat the copy as sensitive data. If Settings is unavailable, a signed-in Owner or Administrator can
-open `/api/settings/admission-policy` on the web app for the same snapshot, or you can read the
-rules from the actual volume with the `operator_sql` helper above:
-
-```bash
-operator_sql -e 'const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync("/data/global.db", { readOnly: true }); console.log(JSON.stringify(db.prepare("SELECT version AS revision, value_json AS rules_json FROM settings WHERE setting_category = ? AND key = ?").get("security", "admission_rules")))'
-```
-
-Both direct reads report the policy `revision`; record it with the copy (`undefined` output means no
-managed rules were ever saved, revision 0). The copy contains managed rules only, not the deployment
-baseline. Separately read the serving container's admission configuration, normalize and union each
-baseline list with the managed list, and put that union in `.env` (or the AWS SSM source). Set
-unsafe mode false. Apply the reviewed configuration on current code; local Compose recreates the app
-with:
-
-```bash
-docker compose up -d --build app
-```
-
-On AWS, use its normal SSM/deployment workflow and Compose overlay rather than relying on a local
-`.env` edit that a later deployment would replace. Verify the **deployed** union and intended login
-eligibility. Then do the following in order; the old image must not start until the last step.
-
-1. Immediately before the restore, reload Settings (or repeat the direct read) on current code and
-   confirm the managed rules, any recorded revision, and the deployed union still match what you
-   reviewed. If anything changed, stop and repeat the review. This check runs against the live
-   database, which the restore replaces, so it cannot be repeated afterwards through Settings.
-2. Stop the app, so nothing writes while you work, and keep a copy of the live `global.db`.
-3. Restore a volume snapshot or `global.db` backup taken before `0115` was applied (see
-   [Data, backups and restore](#data-backups-and-restore)), or do not roll back and fix forward.
-   Migration `0115` drops `workspace_admission_policy`, `workspace_personal_access_token_policy`,
-   `model_preferences`, `integration_settings`, `integration_repo_settings`,
-   `integration_environment_settings`, `memory_preferences`, and `keyboard_shortcut_preferences`,
-   and nothing reverses it, so an image from before `0115` cannot serve traffic on the migrated
-   database, and the union above does not provide those tables. A restore replaces the whole file,
-   so it discards every write since the backup: settings edits, user and role changes, sessions, and
-   audit history. Re-enter by hand any later change you need; nothing reconciles them.
-4. Compare the restored managed rules with the copy and revision recorded in step 1. The backup
-   holds the rules as of its date, so a grant removed since then is back, and the baseline union
-   cannot remove it. Read the restored rules with the app still stopped:
-
-   ```bash
-   operator_sql -e 'const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync("/data/global.db", { readOnly: true }); console.log(JSON.stringify(db.prepare("SELECT revision, rules_json FROM workspace_admission_policy WHERE id = 1").get()))'
-   ```
-
-   Remove every grant the recorded copy does not contain (edit `rules_json`, writing to the file
-   with the app stopped; an empty copy means no managed grants), then repeat the read to verify the
-   result matches the copy.
-
-5. If the backup holds Slack or Linear `defaults.classificationModel`, remove it, as described in
-   the
-   [control plane README](../packages/control-plane/README.md#target-classification-slack-linear).
-6. Only now deploy the approved old image/source version with the union intact.
-
-A frontend-only rollback does not stop the new backend from enforcing managed rules.
+Rolling back across a schema change is not supported: an image from before migration `0115` cannot
+read a migrated `global.db`. Deploy a fixed image instead. See
+[rollback and recovery](AUTH.md#rollback-and-recovery) before restoring a backup.
 
 ### Recover
 
 For a valid but mistaken policy, add a known valid recovery email to the deployment baseline with
 unsafe mode false, deploy it on current code, and verify login and the account's active role. For
-unreadable or corrupt policy state, repair or restore the database first: even a baseline match
-fails closed when the managed policy cannot be read. A missing row is not that case: it reads as
-empty rules at revision 0, so the baseline alone applies. Do not delete the singleton or enable
-unsafe allow-all to work around it.
-
-Baseline copies added for rollback remain until a separate reviewed deployment removes them.
+corrupt or unreadable policy state, repair or restore the database first: even a baseline match
+fails closed when the managed policy cannot be read. A missing `security` / `admission_rules` row is
+not an error: it reads as no managed rules, leaving the deployment baseline. So do not delete the
+row or enable unsafe allow-all to work around a problem; deleting it drops every managed grant.
 
 The Next.js callback proxy allows 240 seconds, with `maxDuration = 300` on the auth route, because
 verified-email pagination can consume roughly 200 seconds before org checks/token/persistence work.

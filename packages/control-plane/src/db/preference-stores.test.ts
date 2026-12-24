@@ -6,7 +6,7 @@ import { createNodeSqlDatabase } from "../node/sqlite-database";
 import { DEFAULT_KEYBOARD_SHORTCUTS } from "@open-inspect/shared/types/keyboard-shortcuts";
 import { KeyboardShortcutPreferencesStore } from "./keyboard-shortcut-preferences";
 import { MemoryPreferenceStore } from "./memory-preferences";
-import { SettingOwnerNotFoundError } from "./settings-store";
+import { SettingTargetMissingError } from "./settings-store";
 import type { SqlDatabase } from "./sql-database";
 
 function createDatabase(): SqlDatabase {
@@ -37,7 +37,7 @@ describe("user preference stores", () => {
   it("refuses a personal memory preference for a user who no longer exists", async () => {
     const store = new MemoryPreferenceStore(db);
     await expect(store.set("gone", { includePersonalMemories: false })).rejects.toThrow(
-      SettingOwnerNotFoundError
+      SettingTargetMissingError
     );
     expect(await db.prepare("SELECT 1 FROM settings WHERE scope_id = 'gone'").first()).toBeNull();
   });
@@ -46,7 +46,7 @@ describe("user preference stores", () => {
     const store = new KeyboardShortcutPreferencesStore(db);
     await store.set("user_1", DEFAULT_KEYBOARD_SHORTCUTS);
     await expect(store.set("gone", DEFAULT_KEYBOARD_SHORTCUTS)).rejects.toThrow(
-      SettingOwnerNotFoundError
+      SettingTargetMissingError
     );
     expect(await db.prepare("SELECT 1 FROM settings WHERE scope_id = 'gone'").first()).toBeNull();
   });

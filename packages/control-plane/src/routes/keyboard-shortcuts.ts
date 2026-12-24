@@ -2,7 +2,7 @@ import { parseBody } from "./body";
 import { Hono } from "hono";
 import { keyboardShortcutPreferencesPayloadSchema } from "@open-inspect/shared/types/keyboard-shortcuts";
 import { KeyboardShortcutPreferencesStore } from "../db/keyboard-shortcut-preferences";
-import { SettingOwnerNotFoundError } from "../db/settings-store";
+import { SettingTargetMissingError } from "../db/settings-store";
 import { admit, dispatch } from "../routing/admit";
 import type { ControlPlaneHonoEnv } from "../routing/hono-env";
 import {
@@ -44,7 +44,7 @@ async function handleSetKeyboardShortcuts(
     );
     return json({ shortcuts });
   } catch (e) {
-    if (e instanceof SettingOwnerNotFoundError) return error("User not found", 404);
+    if (e instanceof SettingTargetMissingError) return error("User not found", 404);
     throw e;
   }
 }

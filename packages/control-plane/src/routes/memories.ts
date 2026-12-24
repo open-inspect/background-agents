@@ -25,7 +25,7 @@ import { createMemoryManagementPolicy } from "../authorization/memory-access-fac
 import { EnvironmentStore } from "../db/environments";
 import { MemoryPreferenceStore } from "../db/memory-preferences";
 import { MemoryRecordStore } from "../db/memory-records";
-import { SettingOwnerNotFoundError } from "../db/settings-store";
+import { SettingTargetMissingError } from "../db/settings-store";
 import { TeamMembershipStore } from "../db/team-memberships";
 import { toMemoryDto, toSelectionSummary } from "../memory/dto";
 import { MEMORY_NOT_FOUND, MemoryError } from "../memory/errors";
@@ -348,7 +348,7 @@ async function setPreferences(request: Request, _env: Env, _params: object, ctx:
   try {
     return json(await new MemoryPreferenceStore(ctx.db).set(ctx.principal.userId, body));
   } catch (e) {
-    if (e instanceof SettingOwnerNotFoundError) return error("User not found", 404);
+    if (e instanceof SettingTargetMissingError) return error("User not found", 404);
     throw e;
   }
 }

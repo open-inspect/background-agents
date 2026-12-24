@@ -152,6 +152,32 @@ function storedTarget(target: SettingTarget): [scopeType: SettingScope, scopeId:
 }
 
 /**
+ * The tables that own each scope's targets. A repository has none, so its settings are not tied
+ * to a row elsewhere.
+ */
+const TARGET_TABLES: Partial<Record<SettingScope, string>> = {
+  environment: "environments",
+  team: "teams",
+  user: "users",
+};
+
+/** True while the thing `target` names still exists. */
+function targetExists(target: SettingTarget = WORKSPACE_TARGET): SqlCondition | undefined {
+  const table = TARGET_TABLES[target.scope];
+  if (!table) return undefined;
+  const [, scopeId] = storedTarget(target);
+  return { sql: `EXISTS (SELECT 1 FROM ${table} WHERE id = ?)`, params: [scopeId] };
+}
+
+/** A write found no environment, team, or user to save a setting for. */
+export class SettingTargetMissingError extends Error {
+  constructor(scope: SettingScope) {
+    super(`The ${scope} this setting is for no longer exists`);
+    this.name = "SettingTargetMissingError";
+  }
+}
+
+/**
  * The condition that names one setting's row. Throws for a scope the definition does not allow.
  */
 export function settingRow(
@@ -255,8 +281,9 @@ export function currentSettingVersion(
 
 /**
  * Inserts the setting, or replaces its value and advances its version by one, but only while the
- * stored version is `expectedVersion` (0 meaning no row) and `guard`, when given, holds. Changes
- * nothing otherwise. Callers that must write an audit record in the same transaction pass a guard
+ * stored version is `expectedVersion` (0 meaning no row), `guard`, when given, holds, and the
+ * environment, team, or user it is for still exists. Changes nothing otherwise. `scope_id` has no
+ * foreign key, so this check is what keeps a late write from outliving its target. Callers that must write an audit record in the same transaction pass a guard
  * that checks it and run this inside the same `batch`.
  */
 export function upsertSetting(
@@ -276,7 +303,10 @@ export function upsertSetting(
     definition,
     input.expectedVersion === undefined ? "last_write_wins" : "versioned"
   );
-  const guard = input.guard ?? { sql: "1 = 1", params: [] };
+  const conditions = [input.guard, targetExists(input.target)].filter(
+    (condition) => condition !== undefined
+  );
+  const guardSql = conditions.map((condition) => `(${condition.sql})`).join(" AND ") || "1 = 1";
   const version =
     input.expectedVersion === undefined
       ? undefined
@@ -287,7 +317,7 @@ export function upsertSetting(
          (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at,
           updated_by_user_id_snapshot)
        SELECT ?, ?, ?, ?, ?, 1, ?, ?, ?
-       WHERE (${guard.sql})${version ? ` AND ${version.sql} = ?` : ""}
+       WHERE ${guardSql}${version ? ` AND ${version.sql} = ?` : ""}
        ON CONFLICT (scope_type, scope_id, setting_category, key) DO UPDATE SET
          value_json = excluded.value_json,
          version = settings.version + 1,
@@ -302,22 +332,9 @@ export function upsertSetting(
       input.now,
       input.now,
       input.actorUserId,
-      ...guard.params,
+      ...conditions.flatMap((condition) => condition.params),
       ...(version ? [...version.params, input.expectedVersion, input.expectedVersion] : [])
     );
-}
-
-/** A guarded save was skipped because the environment or user it belongs to no longer exists. */
-export class SettingOwnerNotFoundError extends Error {
-  constructor(readonly owner: "environment" | "user") {
-    super(`The ${owner} no longer exists`);
-    this.name = "SettingOwnerNotFoundError";
-  }
-}
-
-/** True while the row of `table` with this `id` exists; a guard that ties a write to its owner. */
-export function ownerExists(table: "environments" | "users", id: string): SqlCondition {
-  return { sql: `EXISTS (SELECT 1 FROM ${table} WHERE id = ?)`, params: [id] };
 }
 
 /**
@@ -360,7 +377,10 @@ export class SettingsStore {
     return row || definition.required ? parseSetting(definition, row, target?.scope) : null;
   }
 
-  /** Compare-and-set on the version the caller read; `conflict` leaves the stored value alone. */
+  /**
+   * Compare-and-set on the version the caller read; `conflict` leaves the stored value alone, and
+   * is also the answer when the target no longer exists.
+   */
   async put<T>(
     definition: SettingDefinition<T>,
     input: {
@@ -390,28 +410,21 @@ export class SettingsStore {
   }
 
   /**
-   * Save whatever is stored now, for a `last_write_wins` setting. With a `guard`, nothing is
-   * saved unless it holds when the row is written; the result says whether a row was written.
+   * Save whatever is stored now, for a `last_write_wins` setting. Throws
+   * `SettingTargetMissingError` rather than report a save that did not happen.
    */
   async set<T>(
     definition: SettingDefinition<T>,
-    input: {
-      target?: SettingTarget;
-      value: T;
-      actorUserId: string | null;
-      now: number;
-      guard?: SqlCondition;
-    }
-  ): Promise<boolean> {
+    input: { target?: SettingTarget; value: T; actorUserId: string | null; now: number }
+  ): Promise<void> {
     const scope = input.target?.scope ?? "workspace";
     const result = await upsertSetting(this.db, definition, {
       target: input.target,
       valueJson: JSON.stringify(schemaAt(definition, scope).parse(input.value)),
       actorUserId: input.actorUserId,
       now: input.now,
-      guard: input.guard,
     }).run();
-    return result.meta.changes > 0;
+    if (result.meta.changes === 0) throw new SettingTargetMissingError(scope);
   }
 
   /** Return a `last_write_wins` setting to its default. */

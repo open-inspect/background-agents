@@ -23,6 +23,7 @@ import {
   parseSetting,
   type SettingTarget,
   SettingsStore,
+  SettingTargetMissingError,
 } from "./settings-store";
 
 const migrations = fileURLToPath(
@@ -51,6 +52,13 @@ describe("SettingsStore (Node SQLite)", () => {
   beforeEach(() => {
     sqlite = new DatabaseSync(":memory:");
     applyMigrations(sqlite, migrations);
+    // The environments, teams, and users that these tests save settings for.
+    sqlite.exec(`
+      INSERT INTO environments (id, name) VALUES ('env_1', 'one'), ('same-id', 'two');
+      INSERT INTO teams (id, slug, name, created_at, updated_at)
+        VALUES ('same-id', 'same', 'Same', 1, 1), ('t', 't', 'T', 1, 1);
+      INSERT INTO users (id, created_at, updated_at) VALUES ('same-id', 1, 1);
+    `);
     db = createNodeSqlDatabase(sqlite);
     store = new SettingsStore(db);
   });
@@ -251,6 +259,42 @@ describe("SettingsStore (Node SQLite)", () => {
           )
           .run(scopeType, scopeId)
       ).toThrow();
+    });
+  });
+
+  describe("a target that no longer exists", () => {
+    const SCOPED = defineSetting({
+      ...EXAMPLE,
+      key: "preference",
+      scopes: ["environment", "team", "user"],
+      writePolicy: "last_write_wins",
+    });
+    const value = { max: 1, labels: [] };
+    const write = { value, actorUserId: null, now: 1 };
+
+    it.each(["environment", "team", "user"] as const)(
+      "saves nothing for a missing %s, and says so",
+      async (scope) => {
+        const target = { scope, id: "gone" };
+        await expect(store.set(SCOPED, { ...write, target })).rejects.toThrow(
+          SettingTargetMissingError
+        );
+        const versioned = { ...SCOPED, writePolicy: "versioned" as const };
+        expect((await store.put(versioned, { ...write, target, expectedVersion: 0 })).status).toBe(
+          "conflict"
+        );
+        expect(await store.find(SCOPED, target)).toBeNull();
+      }
+    );
+
+    it("does not overwrite a row left behind by its target", async () => {
+      const target = { scope: "environment", id: "same-id" } as const;
+      await store.set(SCOPED, { ...write, target });
+      sqlite.exec("DELETE FROM environments WHERE id = 'same-id'");
+      await expect(
+        store.set(SCOPED, { ...write, value: { max: 2, labels: [] }, target })
+      ).rejects.toThrow(SettingTargetMissingError);
+      expect((await store.get(SCOPED, target)).value.max).toBe(1);
     });
   });
 

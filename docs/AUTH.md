@@ -830,8 +830,9 @@ new setting is a new key, so it needs no migration.
 - **Scopes.** A row applies to the workspace, or to one repository, environment, team, or user
   (`scope_type`, `scope_id`). A definition lists the scopes it allows, the workspace alone by
   default. A read does not fall back to a wider scope; layering is the caller's job. `scope_id` has
-  no foreign key, so the first setting at a scope must also handle that thing's deletion (and, for
-  users, account merges). Secrets do not belong here.
+  no foreign key, so the store writes an environment, team, or user setting only while that row
+  exists, and the first setting at a scope must also handle that thing's deletion (and, for users,
+  account merges). Secrets do not belong here.
 
 Current settings:
 
@@ -861,47 +862,13 @@ deployment succeeds. Code from before `0115` cannot run against a migrated datab
 
 ### Rollback and Recovery
 
-Rolling back to old code that ignores managed rules drops every managed grant. Before such a
-rollback, stop concurrent deployments, baseline edits, and Settings policy edits, and
-disable/control automated rollback. Nothing locks the editor or deployment configuration for you.
+**Rolling back across a schema change is not supported**, including to any version before migration
+`0115`: older code cannot read a migrated database. Roll forward with a fix instead. If you restore
+a database backup, deploy current code against it, which applies the migrations the backup is
+missing. Everything written after the backup is lost, including settings changes and audit history.
 
-While still on new code, reload Settings, discard any unsaved draft, and copy the managed rules;
-protect the copy as sensitive data. If Settings is unavailable, a signed-in Owner or Administrator
-can open `/api/settings/admission-policy` on the web app for the same snapshot, or you can read the
-rules from the database:
-
-```bash
-npx wrangler d1 execute <D1-name> --remote --json \
-  --command "SELECT version AS revision, value_json AS rules_json FROM settings WHERE setting_category = 'security' AND key = 'admission_rules'"
-```
-
-Both direct reads report the policy `revision`; record it with the copy. An empty result means no
-managed rules have been saved (revision 0). The copy does not include the deployment baseline:
-separately retrieve the actual serving baseline, normalize and union each list with the managed
-rules, and deploy that complete union with unsafe mode false. Verify the deployed union, provider
-compatibility, and intended login eligibility. Immediately before old-code rollback, reload Settings
-(or repeat the direct read) and confirm the managed rules, any recorded revision, and the deployed
-union are unchanged. Stop if anything drifted.
-
-Old code also needs a compatible database. Migration `0115` drops `workspace_admission_policy`,
-`workspace_personal_access_token_policy`, `model_preferences`, `integration_settings`,
-`integration_repo_settings`, `integration_environment_settings`, `memory_preferences`, and
-`keyboard_shortcut_preferences`, and no migration reverses it, so code from before `0115` fails
-admission closed (and cannot authenticate tokens or read integration settings) against a migrated
-database. Before old code serves traffic, restore a database backup taken before `0115` was applied,
-or do not roll back and fix forward instead. A restore replaces the whole database, so it discards
-every write made since the backup: settings edits, user and role changes, sessions, and audit
-history. Before restoring, keep a read-only copy of the live database (including the `settings`
-table and audit history), and re-enter any later change you need by hand; nothing reconciles them
-for you. The restored policy table holds the rules as of the backup, so a grant removed since then
-returns with it, and old code combines it with the baseline, which cannot remove it. After the
-restore and before old code serves traffic, compare the restored managed rules
-(`SELECT revision, rules_json FROM workspace_admission_policy WHERE id = 1`) with the copy and
-revision recorded above, remove every grant the copy does not contain, and read the rules again to
-verify. The baseline union above must still be deployed. Then follow the steps in the
-[control plane README](../packages/control-plane/README.md) for removing settings the old code
-rejects. Only then should old code serve traffic. A frontend-only rollback leaves backend
-enforcement intact; restore a compatible editor to change managed rules.
+A frontend-only rollback leaves backend enforcement intact; restore a compatible editor to change
+managed rules.
 
 For a policy mistake, deploy a known valid recovery email in the baseline with unsafe mode false,
 then verify login and active administrative role. A corrupted/unavailable policy needs database

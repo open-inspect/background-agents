@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SettingTargetMissingError } from "../db/settings-store";
 import { HttpError, json } from "../http/responses";
 import { TEST_SERVICE_SECRETS } from "../router.test-support";
 import { createTestBackgroundTasks } from "../background-tasks.test-support";
@@ -91,6 +92,9 @@ describe("control-plane Hono app lifecycle", () => {
         publicRoute("/boom", async () => {
           throw new Error("boom");
         }),
+        publicRoute("/gone", async () => {
+          throw new SettingTargetMissingError("user");
+        }),
         publicRoute("/thrown-string", async () => {
           throw "not an Error";
         }),
@@ -101,6 +105,9 @@ describe("control-plane Hono app lifecycle", () => {
     const teapot = await app.fetch(new Request("https://cp.test/teapot"), env);
     expect(teapot.status).toBe(418);
     await expect(teapot.json()).resolves.toEqual({ error: "I am a teapot" });
+
+    const gone = await app.fetch(new Request("https://cp.test/gone"), env);
+    expect(gone.status).toBe(409);
 
     const boom = await app.fetch(new Request("https://cp.test/boom"), env);
     expect(boom.status).toBe(500);
