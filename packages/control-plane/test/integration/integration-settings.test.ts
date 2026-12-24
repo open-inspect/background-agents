@@ -110,7 +110,7 @@ describe("Integration settings API", () => {
       const endpoint = "https://test.local/integration-settings/sandbox";
       await env.DB.prepare(
         `INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at)
-         VALUES ('integrations', ?, ?, 1, ?, ?)`
+         VALUES (?, 'config', ?, 1, ?, ?)`
       )
         .bind("sandbox", JSON.stringify({ defaults: { sandboxTimeoutMs: 300_000 } }), 1, 1)
         .run();
@@ -130,7 +130,7 @@ describe("Integration settings API", () => {
       });
       expect(unrelatedSave.status).toBe(400);
       const persisted = await env.DB.prepare(
-        "SELECT value_json AS settings FROM settings WHERE scope_type = 'workspace' AND key = ?"
+        "SELECT value_json AS settings FROM settings WHERE scope_type = 'workspace' AND setting_category = ? AND key = 'config'"
       )
         .bind("sandbox")
         .first<{ settings: string }>();
@@ -144,7 +144,9 @@ describe("Integration settings API", () => {
       });
       expect(editedTimeout.status).toBe(400);
 
-      await env.DB.prepare("DELETE FROM settings WHERE scope_type = 'workspace' AND key = ?")
+      await env.DB.prepare(
+        "DELETE FROM settings WHERE scope_type = 'workspace' AND setting_category = ? AND key = 'config'"
+      )
         .bind("sandbox")
         .run();
       const newShortTimeout = await serviceFetch(endpoint, {

@@ -88,23 +88,23 @@ WHERE id = 1;
 DROP TABLE workspace_personal_access_token_policy;
 
 -- integration_settings (0007, which also holds `scm`) and its repo and environment overrides
--- (0007, 0038) become integrations/<integration_id> at workspace, repo, and environment scope.
+-- (0007, 0038) become <integration_id>/config at workspace, repo, and environment scope.
 INSERT INTO settings
   (setting_category, key, value_json, version, created_at, updated_at)
-SELECT 'integrations', integration_id, settings, 1, created_at, updated_at
+SELECT integration_id, 'config', settings, 1, created_at, updated_at
 FROM integration_settings;
 
 -- Repository IDs are written and looked up in lower case, so a row in any other case was never
 -- applied and is left behind.
 INSERT INTO settings
   (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at)
-SELECT 'repo', repo, 'integrations', integration_id, settings, 1, created_at, updated_at
+SELECT 'repo', repo, integration_id, 'config', settings, 1, created_at, updated_at
 FROM integration_repo_settings
 WHERE repo = LOWER(repo);
 
 INSERT INTO settings
   (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at)
-SELECT 'environment', environment_id, 'integrations', integration_id, settings, 1,
+SELECT 'environment', environment_id, integration_id, 'config', settings, 1,
   created_at, updated_at
 FROM integration_environment_settings;
 

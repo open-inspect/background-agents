@@ -656,8 +656,8 @@ Workspace settings (migration 0115):
 - `security` / `api_access_policy`: the API policy. Replaced
   `workspace_personal_access_token_policy`.
 - `models` / `enabled_models`: the enabled model list. Replaced `model_preferences`.
-- `integrations` / `<integration id>`: integration settings, resolved global (workspace scope), then
-  repo, then environment (sandbox, code-server). Replaced the three `integration*_settings` tables.
+- `<integration id>` / `config`: integration settings, resolved global (workspace scope), then repo,
+  then environment (sandbox, code-server). Replaced the three `integration*_settings` tables.
 - `preferences` / `include_personal_memories`, `preferences` / `keyboard_shortcuts`: user scope.
 
 Managed MCP (migration 0095):

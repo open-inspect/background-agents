@@ -21,12 +21,12 @@ import { integrationSettingsSchemas } from "@open-inspect/shared/types/integrati
 import { defineSetting, type SettingDefinition } from "./settings-store";
 
 /**
- * Categories of the settings defined here. Within a scope, `(category, key)` names one row.
+ * Categories of the settings defined here, besides the integration IDs, which are categories too.
+ * Within a scope, `(category, key)` names one row.
  */
 export const SETTING_CATEGORIES = {
   security: "security",
   models: "models",
-  integrations: "integrations",
   preferences: "preferences",
 } as const;
 
@@ -120,8 +120,8 @@ function integrationSettingDefinition(integrationId: keyof typeof integrationSet
   const levels = integrationSettingsSchemas[integrationId];
   const overrides: z.ZodType<object> = levels.repo;
   return defineSetting<object>({
-    category: SETTING_CATEGORIES.integrations,
-    key: integrationId,
+    category: integrationId,
+    key: "config",
     schema: levels.global,
     scopeSchemas: { repo: overrides, environment: overrides },
     defaultValue: () => ({}),
@@ -131,8 +131,10 @@ function integrationSettingDefinition(integrationId: keyof typeof integrationSet
 }
 
 /**
- * Each integration's settings (`scm` included): global at workspace scope, overrides at repo and
- * environment scope. `IntegrationSettingsStore` adds the rules that need more than the shape.
+ * Each integration's main settings document (`scm` included), at `<integration id>/config`: global
+ * at workspace scope, overrides at repo and environment scope. `IntegrationSettingsStore` adds the
+ * rules that need more than the shape. An integration's ID is its category, so a further setting
+ * of its own, single values included, is another key beside `config`.
  */
 export const INTEGRATION_SETTINGS = Object.fromEntries(
   (Object.keys(integrationSettingsSchemas) as Array<keyof typeof integrationSettingsSchemas>).map(

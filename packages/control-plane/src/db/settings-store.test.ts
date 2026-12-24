@@ -406,6 +406,23 @@ describe("SettingsStore (Node SQLite)", () => {
       ).rejects.toThrow("is last_write_wins");
     });
 
+    it("keeps a single-value setting beside an integration's config document", async () => {
+      const { slack } = INTEGRATION_SETTINGS;
+      const flag = defineSetting<boolean>({
+        category: slack.category,
+        key: "example_flag",
+        schema: z.boolean(),
+        defaultValue: () => false,
+        scopes: ["repo"],
+        writePolicy: "last_write_wins",
+      });
+      const repo = { scope: "repo", id: "a/b" } as const;
+      await store.set(slack, { target: repo, value: {}, actorUserId: null, now: 1 });
+      await store.set(flag, { target: repo, value: true, actorUserId: null, now: 2 });
+      expect((await store.get(flag, repo)).value).toBe(true);
+      expect(await store.list(slack, "repo")).toMatchObject([{ setting: { value: {} } }]);
+    });
+
     it("validates each scope with its own schema", async () => {
       const { github } = INTEGRATION_SETTINGS;
       const write = { value: { enabledRepos: [] }, actorUserId: null, now: 1 };
@@ -486,15 +503,15 @@ describe("SettingsStore (Node SQLite)", () => {
           )
           .all()
       ).toEqual([
-        { scope_type: "environment", scope_id: "env_1", key: "sandbox", value_json: "{}" },
-        { scope_type: "repo", scope_id: "acme/app", key: "github", value_json: "{}" },
+        { scope_type: "environment", scope_id: "env_1", key: "config", value_json: "{}" },
+        { scope_type: "repo", scope_id: "acme/app", key: "config", value_json: "{}" },
         {
           scope_type: "user",
           scope_id: "u1",
           key: "include_personal_memories",
           value_json: "false",
         },
-        { scope_type: "workspace", scope_id: "", key: "scm", value_json: "{}" },
+        { scope_type: "workspace", scope_id: "", key: "config", value_json: "{}" },
       ]);
       old.close();
     });

@@ -36,7 +36,7 @@ describe("resolveScmSettings", () => {
 
     await resolveScmSettings(db, { repoOwner: "Acme", repoName: "Web" });
 
-    expect(bindings).toContainEqual(["repo", "acme/web", "integrations", "scm"]);
+    expect(bindings).toContainEqual(["repo", "acme/web", "scm", "config"]);
   });
 
   it("merges global defaults with the per-repo override, override winning", async () => {

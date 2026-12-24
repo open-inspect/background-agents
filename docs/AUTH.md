@@ -840,7 +840,7 @@ Current settings:
 - `security` / `api_access_policy`: the API policy for personal access tokens, OAuth sign-in, and
   MCP.
 - `models` / `enabled_models`: the models members may pick.
-- `integrations` / `<integration id>` (including `scm`): integration and source-control settings, at
+- `<integration id>` / `config` (including `scm`): integration and source-control settings, at
   workspace, repo, and environment scope.
 - `preferences` / `include_personal_memories` and `preferences` / `keyboard_shortcuts`: per user.
   Account merges move them; a new user-scoped setting must be added to `user-merge.ts`.

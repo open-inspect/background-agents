@@ -388,7 +388,7 @@ function createIntegrationSettingsDbMock(
 ): SqlDatabase {
   return {
     prepare: vi.fn((query: string) => ({
-      bind: vi.fn((scope: string, repo: string, _category: string, integrationId: string) => ({
+      bind: vi.fn((scope: string, repo: string, integrationId: string) => ({
         first: vi.fn(async () => {
           if (query.includes("FROM settings") && scope === "workspace") {
             if (integrationId === "slack" && throwOnSlackSettings) {
