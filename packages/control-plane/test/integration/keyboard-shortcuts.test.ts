@@ -35,7 +35,7 @@ describe("keyboard shortcut preferences", () => {
     await expect(getResponse.json()).resolves.toEqual({ shortcuts: customShortcuts });
 
     const row = await env.DB.prepare(
-      "SELECT shortcuts FROM keyboard_shortcut_preferences WHERE user_id = ?"
+      "SELECT value_json AS shortcuts FROM settings WHERE scope_type = 'user' AND scope_id = ? AND key = 'keyboard_shortcuts'"
     )
       .bind("11111111111111111111111111111111")
       .first<{ shortcuts: string }>();

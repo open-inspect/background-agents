@@ -1,47 +1,62 @@
-import {
-  admissionRulesSchema,
-  parseStoredAdmissionPolicy,
-  type AdmissionRules,
-  type StoredAdmissionPolicy,
-} from "@open-inspect/shared/admission-settings";
+import { type AdmissionRules } from "@open-inspect/shared/admission-settings";
 import { BUILT_IN_ROLE_REGISTRY } from "@open-inspect/shared/rbac";
 import { z } from "zod";
 import type { SqlDatabase } from "./sql-database";
+import { ADMISSION_RULES_SETTING } from "./setting-definitions";
+import {
+  currentSettingVersion,
+  parseSetting,
+  selectSetting,
+  upsertSetting,
+  SettingsStore,
+  settingIsUnchanged,
+  currentSettingValue,
+  type Setting,
+} from "./settings-store";
 
 const mutationStatusSchema = z.enum([
   "applied",
   "no_op",
   "actor_authorization_changed",
   "conflict",
-  "unavailable",
 ]);
 
-/** Authoritative singleton reads and audit-guarded, atomic whole-document replacement. */
+/**
+ * The managed sign-in rules: the `security/admission_rules` setting, read as the empty
+ * rule set until saved, with audit-guarded, atomic whole-document replacement.
+ */
 export class AdmissionPolicyStore {
-  constructor(private readonly db: SqlDatabase) {}
+  private readonly settings: SettingsStore;
 
-  async get(): Promise<StoredAdmissionPolicy> {
-    return parseStoredAdmissionPolicy(
-      await this.db.prepare("SELECT * FROM workspace_admission_policy WHERE id = 1").first()
-    );
+  constructor(private readonly db: SqlDatabase) {
+    this.settings = new SettingsStore(db);
+  }
+
+  async get(): Promise<Setting<AdmissionRules>> {
+    return this.settings.get(ADMISSION_RULES_SETTING);
   }
 
   async replace(input: {
-    before: StoredAdmissionPolicy;
+    before: Setting<AdmissionRules>;
     expectedRevision: number;
     rules: AdmissionRules;
     actorUserId: string;
     requestId: string;
     now: number;
     deploymentHash: string;
-  }): Promise<{ status: z.infer<typeof mutationStatusSchema>; policy: StoredAdmissionPolicy }> {
-    const rules = admissionRulesSchema.parse(input.rules);
+  }): Promise<{ status: z.infer<typeof mutationStatusSchema>; policy: Setting<AdmissionRules> }> {
+    const rules = ADMISSION_RULES_SETTING.schema.parse(input.rules);
+    const rulesJson = JSON.stringify(rules);
     const before = input.before;
-    const unchanged = JSON.stringify(before.rules) === JSON.stringify(rules);
+    const unchanged = JSON.stringify(before.value) === rulesJson;
     const auditId = crypto.randomUUID();
+    const defaultJson = JSON.stringify(ADMISSION_RULES_SETTING.defaultValue());
+    const preimage = settingIsUnchanged(ADMISSION_RULES_SETTING, before);
+    const current = currentSettingVersion(ADMISSION_RULES_SETTING);
+    const stored = currentSettingValue(ADMISSION_RULES_SETTING);
     // The decision and historical snapshot are captured before the update in the same transaction.
-    // Comparing the validated document as well as revision prevents malformed out-of-band state
-    // from being silently repaired by a management write.
+    // Fencing on the exact stored row, as well as the revision, prevents malformed out-of-band
+    // state from being silently repaired by a management write.
     const results = await this.db.batch([
       this.db
         .prepare(
@@ -54,12 +69,7 @@ export class AdmissionPolicyStore {
             WHERE u.id = ? AND u.suspended_at IS NULL AND r.is_system = 1 AND
               ((r.id = ? AND r.key = 'owner') OR (r.id = ? AND r.key = 'administrator'))
           ) THEN 'actor_authorization_changed'
-          WHEN NOT EXISTS (SELECT 1 FROM workspace_admission_policy WHERE id = 1 AND schema_version = 1)
-            THEN 'unavailable'
-          WHEN NOT EXISTS (SELECT 1 FROM workspace_admission_policy
-            WHERE id = 1 AND revision = ? AND revision = ? AND rules_json = ?
-              AND updated_at IS ? AND updated_by_user_id_snapshot IS ?)
-            THEN 'conflict'
+          WHEN ? <> ? OR NOT (${preimage.sql}) THEN 'conflict'
           WHEN ? THEN 'no_op'
           ELSE 'applied' END)
         INSERT INTO authorization_audit_events
@@ -71,13 +81,13 @@ export class AdmissionPolicyStore {
             WHEN 'actor_authorization_changed' THEN 'denied' ELSE 'rejected' END,
           json_object(
             'requested', json_object('expectedRevision', ?),
-            'currentRevision', (SELECT revision FROM workspace_admission_policy WHERE id = 1),
-            'resultRevision', (SELECT revision FROM workspace_admission_policy WHERE id = 1)
+            'currentRevision', ${current.sql},
+            'resultRevision', ${current.sql}
               + CASE WHEN status = 'applied' THEN 1 ELSE 0 END,
             'deploymentHash', ?,
-            'before', json((SELECT rules_json FROM workspace_admission_policy WHERE id = 1)),
+            'before', json(COALESCE(${stored.sql}, ?)),
             'after', json(CASE WHEN status = 'applied' THEN ?
-              ELSE (SELECT rules_json FROM workspace_admission_policy WHERE id = 1) END)
+              ELSE COALESCE(${stored.sql}, ?) END)
           )
         FROM decision RETURNING reason_code AS status
       `
@@ -87,33 +97,41 @@ export class AdmissionPolicyStore {
           BUILT_IN_ROLE_REGISTRY.owner.id,
           BUILT_IN_ROLE_REGISTRY.administrator.id,
           input.expectedRevision,
-          before.revision,
-          before.rulesJson,
-          before.updatedAt,
-          before.updatedByUserId,
+          before.version,
+          ...preimage.params,
           unchanged ? 1 : 0,
           auditId,
           input.now,
           input.requestId,
           input.actorUserId,
           input.expectedRevision,
+          ...current.params,
+          ...current.params,
           input.deploymentHash,
-          JSON.stringify(rules)
+          ...stored.params,
+          defaultJson,
+          rulesJson,
+          ...stored.params,
+          defaultJson
         ),
-      this.db
-        .prepare(
-          `UPDATE workspace_admission_policy
-        SET rules_json = ?, revision = revision + 1, updated_at = ?, updated_by_user_id_snapshot = ?
-        WHERE id = 1 AND EXISTS (
-          SELECT 1 FROM authorization_audit_events WHERE id = ? AND operation_result = 'applied'
-        )`
-        )
-        .bind(JSON.stringify(rules), input.now, input.actorUserId, auditId),
-      this.db.prepare("SELECT * FROM workspace_admission_policy WHERE id = 1"),
+      upsertSetting(this.db, ADMISSION_RULES_SETTING, {
+        valueJson: rulesJson,
+        expectedVersion: input.expectedRevision,
+        actorUserId: input.actorUserId,
+        now: input.now,
+        guard: {
+          sql: "EXISTS (SELECT 1 FROM authorization_audit_events WHERE id = ? AND operation_result = 'applied')",
+          params: [auditId],
+        },
+      }),
+      selectSetting(this.db, ADMISSION_RULES_SETTING),
     ]);
     const status = mutationStatusSchema.parse(
       (results[0].results[0] as { status?: unknown })?.status
     );
-    return { status, policy: parseStoredAdmissionPolicy(results[2].results[0]) };
+    return {
+      status,
+      policy: parseSetting(ADMISSION_RULES_SETTING, results[2].results[0]),
+    };
   }
 }

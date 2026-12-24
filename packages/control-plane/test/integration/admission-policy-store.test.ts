@@ -6,18 +6,16 @@ import type { SqlStatement } from "../../src/db/sql-database";
 import { cleanD1Tables } from "./cleanup";
 import { seedActiveUser, sqlDatabase } from "./helpers";
 
-async function resetPolicy() {
-  await env.DB.prepare("DELETE FROM workspace_admission_policy").run();
+async function seedRules(rulesJson: string) {
   await env.DB.prepare(
-    "INSERT INTO workspace_admission_policy (id, schema_version, revision, rules_json) VALUES (1, 1, 0, ?)"
+    "INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at) VALUES ('security', 'admission_rules', ?, 1, 1, 1)"
   )
-    .bind(JSON.stringify(emptyAdmissionRules()))
+    .bind(rulesJson)
     .run();
 }
 
 beforeEach(async () => {
   await cleanD1Tables();
-  await resetPolicy();
   await seedActiveUser("admission-admin");
   await env.DB.prepare(
     "UPDATE user_role_assignments SET role_id = 'role_builtin_administrator' WHERE user_id = 'admission-admin'"
@@ -25,7 +23,6 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await env.DB.exec("DROP TRIGGER IF EXISTS fail_admission_audit");
-  await resetPolicy();
   await cleanD1Tables();
 });
 
@@ -46,7 +43,7 @@ describe("AdmissionPolicyStore (D1)", () => {
       (await store.replace({ ...input, before: await store.get(), expectedRevision: 1 })).status
     ).toBe("no_op");
     expect((await store.replace({ ...input, before: await store.get() })).status).toBe("conflict");
-    expect((await store.get()).revision).toBe(1);
+    expect((await store.get()).version).toBe(1);
     const audits = await env.DB.prepare(
       "SELECT operation_result, metadata_json FROM authorization_audit_events WHERE action = 'workspace.admission_policy_updated' ORDER BY rowid"
     ).all();
@@ -76,7 +73,7 @@ describe("AdmissionPolicyStore (D1)", () => {
     expect((await store.replace({ ...input, before: await store.get() })).status).toBe(
       "actor_authorization_changed"
     );
-    expect((await store.get()).revision).toBe(0);
+    expect((await store.get()).version).toBe(0);
   });
 
   it("does not change policy when D1 cannot insert the required audit", async () => {
@@ -85,7 +82,7 @@ describe("AdmissionPolicyStore (D1)", () => {
     );
     const store = new AdmissionPolicyStore(sqlDatabase(env.DB));
     await expect(store.replace({ ...input, before: await store.get() })).rejects.toThrow();
-    expect((await store.get()).revision).toBe(0);
+    expect((await store.get()).version).toBe(0);
   });
 
   it.each(["future-revision", "raw-json", "metadata"])(
@@ -95,28 +92,28 @@ describe("AdmissionPolicyStore (D1)", () => {
       const store = new AdmissionPolicyStore({
         prepare: db.prepare.bind(db),
         async batch<T>(statements: SqlStatement[]) {
-          if (change === "future-revision")
-            await env.DB.exec("UPDATE workspace_admission_policy SET revision = 1");
+          if (change === "future-revision") await seedRules(JSON.stringify(emptyAdmissionRules()));
           if (change === "raw-json")
             await env.DB.exec(
-              "UPDATE workspace_admission_policy SET rules_json = ' ' || rules_json"
+              "UPDATE settings SET value_json = ' ' || value_json WHERE key = 'admission_rules'"
             );
           if (change === "metadata")
-            await env.DB.exec("UPDATE workspace_admission_policy SET updated_at = 99");
+            await env.DB.exec("UPDATE settings SET updated_at = 99 WHERE key = 'admission_rules'");
           return db.batch<T>(statements);
         },
       });
+      if (change !== "future-revision") await seedRules(JSON.stringify(emptyAdmissionRules()));
       const before = await store.get();
       expect(
         (
           await store.replace({
             ...input,
             before,
-            expectedRevision: change === "future-revision" ? 1 : 0,
+            expectedRevision: 1,
           })
         ).status
       ).toBe("conflict");
-      expect((await store.get()).rules).toEqual(emptyAdmissionRules());
+      expect((await store.get()).value).toEqual(emptyAdmissionRules());
       expect(
         await env.DB.prepare(
           "SELECT operation_result FROM authorization_audit_events WHERE action = 'workspace.admission_policy_updated'"
@@ -125,8 +122,10 @@ describe("AdmissionPolicyStore (D1)", () => {
     }
   );
 
-  it("fails closed rather than recreating a missing singleton", async () => {
-    await env.DB.exec("DELETE FROM workspace_admission_policy");
-    await expect(new AdmissionPolicyStore(sqlDatabase(env.DB)).get()).rejects.toThrow();
+  it("reads the empty default when nothing is saved, and fails closed on a corrupt row", async () => {
+    const store = new AdmissionPolicyStore(sqlDatabase(env.DB));
+    expect(await store.get()).toMatchObject({ value: emptyAdmissionRules(), version: 0 });
+    await seedRules("broken");
+    await expect(store.get()).rejects.toThrow();
   });
 });

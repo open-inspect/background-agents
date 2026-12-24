@@ -1,27 +1,22 @@
 import {
-  DEFAULT_KEYBOARD_SHORTCUTS,
   KEYBOARD_SHORTCUT_PREFERENCES_VERSION,
   keyboardShortcutPreferencesSchema,
   type KeyboardShortcutPreferences,
 } from "@open-inspect/shared/types/keyboard-shortcuts";
-import { z } from "zod";
+import { KEYBOARD_SHORTCUTS_SETTING } from "./setting-definitions";
+import { SettingsStore } from "./settings-store";
 import type { SqlDatabase } from "./sql-database";
 
-const storedKeyboardShortcutPreferencesSchema = z.strictObject({
-  version: z.literal(KEYBOARD_SHORTCUT_PREFERENCES_VERSION),
-  shortcuts: keyboardShortcutPreferencesSchema,
-});
-
 export class KeyboardShortcutPreferencesStore {
-  constructor(private readonly db: SqlDatabase) {}
+  private readonly settings: SettingsStore;
+
+  constructor(db: SqlDatabase) {
+    this.settings = new SettingsStore(db);
+  }
 
   async get(userId: string): Promise<KeyboardShortcutPreferences> {
-    const row = await this.db
-      .prepare("SELECT shortcuts FROM keyboard_shortcut_preferences WHERE user_id = ?")
-      .bind(userId)
-      .first<{ shortcuts: string }>();
-    if (!row) return DEFAULT_KEYBOARD_SHORTCUTS;
-    return storedKeyboardShortcutPreferencesSchema.parse(JSON.parse(row.shortcuts)).shortcuts;
+    const target = { scope: "user", id: userId } as const;
+    return (await this.settings.get(KEYBOARD_SHORTCUTS_SETTING, target)).value.shortcuts;
   }
 
   async set(
@@ -29,21 +24,12 @@ export class KeyboardShortcutPreferencesStore {
     shortcuts: KeyboardShortcutPreferences
   ): Promise<KeyboardShortcutPreferences> {
     const validated = keyboardShortcutPreferencesSchema.parse(shortcuts);
-    await this.db
-      .prepare(
-        `INSERT INTO keyboard_shortcut_preferences (user_id, shortcuts, updated_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(user_id) DO UPDATE SET shortcuts = excluded.shortcuts, updated_at = excluded.updated_at`
-      )
-      .bind(
-        userId,
-        JSON.stringify({
-          version: KEYBOARD_SHORTCUT_PREFERENCES_VERSION,
-          shortcuts: validated,
-        }),
-        Date.now()
-      )
-      .run();
+    await this.settings.set(KEYBOARD_SHORTCUTS_SETTING, {
+      target: { scope: "user", id: userId },
+      value: { version: KEYBOARD_SHORTCUT_PREFERENCES_VERSION, shortcuts: validated },
+      actorUserId: userId,
+      now: Date.now(),
+    });
     return validated;
   }
 }

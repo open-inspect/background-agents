@@ -10,11 +10,11 @@ const logger = createLogger("auth:admission");
 
 export async function resolveEffectiveAdmissionPolicy(
   deployment: AdmissionPolicyConfig,
-  store: { get(): Promise<{ rules: AdmissionRules }> }
+  store: { get(): Promise<{ value: AdmissionRules }> }
 ): Promise<AdmissionPolicy> {
   let managed: AdmissionRules;
   try {
-    managed = (await store.get()).rules;
+    managed = (await store.get()).value;
   } catch {
     // Store failures can contain policy data; never forward their cause to logs or callers.
     logger.error("Admission policy read failed", { event: "auth.admission_policy_read_failed" });

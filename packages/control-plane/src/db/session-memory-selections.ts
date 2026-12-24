@@ -1,3 +1,5 @@
+import { sql } from "./sql-fragment";
+import { personalMemoriesOff } from "./memory-preferences";
 import { DEFAULT_HARNESS, type HarnessId } from "@open-inspect/shared/harnesses";
 import {
   memoryScopeSchema,
@@ -260,20 +262,20 @@ export class SessionMemorySelectionStore {
    * sessions. Does not read selection items. Returns null for nonexistent sessions.
    */
   async loadSession(sessionId: string): Promise<MemorySession | null> {
+    const off = personalMemoriesOff(sql`m.personal_owner_user_id`);
     const [sessions, repositories] = await this.db.batch([
       this.db
         .prepare(
           `SELECT s.user_id, s.owner_team_id, s.harness, s.repo_owner, s.repo_name, s.environment_id,
              s.parent_session_id,
-             CASE WHEN COALESCE(p.include_personal_memories, 1) = 1 AND owner.suspended_at IS NULL
+             CASE WHEN NOT ${off.text} AND owner.suspended_at IS NULL
                THEN m.personal_owner_user_id END AS personal_owner_user_id,
              m.personal_auto_save_eligible
            FROM sessions s LEFT JOIN session_memory_manifests m ON m.session_id = s.id
-           LEFT JOIN memory_preferences p ON p.user_id = m.personal_owner_user_id
            LEFT JOIN users owner ON owner.id = m.personal_owner_user_id
            WHERE s.id = ?`
         )
-        .bind(sessionId),
+        .bind(...off.values, sessionId),
       this.db
         .prepare(
           "SELECT repo_owner, repo_name, repo_id FROM session_repositories WHERE session_id = ? ORDER BY position"

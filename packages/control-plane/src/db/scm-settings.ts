@@ -13,8 +13,8 @@ import type { SqlDatabase } from "./sql-database";
  *
  * SCM settings are a top-level setting, NOT an integration — they are kept out
  * of the integration framework (`isValidIntegrationId`, `INTEGRATION_DEFINITIONS`).
- * For storage they reuse the generic `IntegrationSettingsStore` (and its
- * `integration_settings` / `integration_repo_settings` tables) under this fixed
+ * For storage they reuse the generic `IntegrationSettingsStore` (and the
+ * `settings` table) under this fixed
  * key, so there's no schema migration and no duplicated SQL.
  */
 const SCM_SETTINGS_KEY = "scm";
@@ -43,11 +43,11 @@ export class ScmSettingsStore {
     return this.store.getGlobal(SCM_SETTINGS_KEY);
   }
 
-  async setGlobal(config: ScmGlobalConfig): Promise<void> {
+  async setGlobal(config: ScmGlobalConfig, actorUserId: string | null): Promise<void> {
     const parsed = scmGlobalConfigSchema.safeParse(config);
     if (!parsed.success)
       throw new ScmSettingsValidationError(parsed.error.issues[0]?.message ?? "Invalid settings");
-    await this.store.setGlobal(SCM_SETTINGS_KEY, parsed.data);
+    await this.store.setGlobal(SCM_SETTINGS_KEY, parsed.data, { actorUserId });
   }
 
   deleteGlobal(): Promise<void> {
@@ -58,11 +58,15 @@ export class ScmSettingsStore {
     return this.store.getRepoSettings(SCM_SETTINGS_KEY, repo) as Promise<ScmRepoSettings | null>;
   }
 
-  async setRepoSettings(repo: string, settings: ScmRepoSettings): Promise<void> {
+  async setRepoSettings(
+    repo: string,
+    settings: ScmRepoSettings,
+    actorUserId: string | null
+  ): Promise<void> {
     const parsed = scmSettingsSchema.safeParse(settings);
     if (!parsed.success)
       throw new ScmSettingsValidationError(parsed.error.issues[0]?.message ?? "Invalid settings");
-    await this.store.setRepoSettings(SCM_SETTINGS_KEY, repo, parsed.data);
+    await this.store.setRepoSettings(SCM_SETTINGS_KEY, repo, parsed.data, { actorUserId });
   }
 
   deleteRepoSettings(repo: string): Promise<void> {

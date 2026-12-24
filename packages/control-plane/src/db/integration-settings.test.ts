@@ -1,3 +1,10 @@
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, URL as NodeURL } from "node:url";
+import { applyMigrations } from "../node/migrate";
+import { createNodeSqlDatabase } from "../node/sqlite-database";
+import { INTEGRATION_SETTINGS } from "./setting-definitions";
+import { upsertSetting, type SettingTarget } from "./settings-store";
+import type { SqlDatabase } from "./sql-database";
 import { TEST_MODELS } from "@open-inspect/shared/models";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -23,209 +30,28 @@ vi.mock("../model-provider-accounts/provider-selections", async (importOriginal)
 
 const ACCOUNT_ID = "a".repeat(32);
 
-type GlobalRow = {
-  integration_id: string;
-  settings: string;
-  created_at: number;
-  updated_at: number;
-};
-
-type RepoRow = {
-  integration_id: string;
-  repo: string;
-  settings: string;
-  created_at: number;
-  updated_at: number;
-};
-
-type EnvironmentRow = {
-  integration_id: string;
-  environment_id: string;
-  settings: string;
-  created_at: number;
-  updated_at: number;
-};
-
-const QUERY_PATTERNS = {
-  SELECT_GLOBAL: /^SELECT settings FROM integration_settings WHERE integration_id = \?$/,
-  UPSERT_GLOBAL: /^INSERT INTO integration_settings/,
-  DELETE_GLOBAL: /^DELETE FROM integration_settings WHERE integration_id = \?$/,
-  SELECT_REPO:
-    /^SELECT settings FROM integration_repo_settings WHERE integration_id = \? AND repo = \?$/,
-  UPSERT_REPO: /^INSERT INTO integration_repo_settings/,
-  DELETE_REPO: /^DELETE FROM integration_repo_settings WHERE integration_id = \? AND repo = \?$/,
-  LIST_REPO: /^SELECT repo, settings FROM integration_repo_settings WHERE integration_id = \?$/,
-  SELECT_ENVIRONMENT:
-    /^SELECT settings FROM integration_environment_settings WHERE integration_id = \? AND environment_id = \?$/,
-  UPSERT_ENVIRONMENT: /^INSERT INTO integration_environment_settings/,
-  DELETE_ENVIRONMENT:
-    /^DELETE FROM integration_environment_settings WHERE integration_id = \? AND environment_id = \?$/,
-} as const;
-
-function normalizeQuery(query: string): string {
-  return query.replace(/\s+/g, " ").trim();
+function createDatabase(): SqlDatabase {
+  const sqlite = new DatabaseSync(":memory:");
+  applyMigrations(
+    sqlite,
+    fileURLToPath(new NodeURL("../../../../terraform/d1/migrations", import.meta.url))
+  );
+  return createNodeSqlDatabase(sqlite);
 }
 
-class FakeD1Database {
-  private globalRows = new Map<string, GlobalRow>();
-  private repoRows = new Map<string, RepoRow>();
-  private environmentRows = new Map<string, EnvironmentRow>();
-
-  private repoKey(integrationId: string, repo: string): string {
-    return `${integrationId}:${repo}`;
-  }
-
-  prepare(query: string) {
-    return new FakePreparedStatement(this, query);
-  }
-
-  first(query: string, args: unknown[]) {
-    const normalized = normalizeQuery(query);
-
-    if (QUERY_PATTERNS.SELECT_GLOBAL.test(normalized)) {
-      const [integrationId] = args as [string];
-      const row = this.globalRows.get(integrationId);
-      return row ? { settings: row.settings } : null;
-    }
-
-    if (QUERY_PATTERNS.SELECT_REPO.test(normalized)) {
-      const [integrationId, repo] = args as [string, string];
-      const row = this.repoRows.get(this.repoKey(integrationId, repo));
-      return row ? { settings: row.settings } : null;
-    }
-
-    if (QUERY_PATTERNS.SELECT_ENVIRONMENT.test(normalized)) {
-      const [integrationId, environmentId] = args as [string, string];
-      const row = this.environmentRows.get(this.repoKey(integrationId, environmentId));
-      return row ? { settings: row.settings } : null;
-    }
-
-    throw new Error(`Unexpected first() query: ${query}`);
-  }
-
-  all(query: string, args: unknown[]) {
-    const normalized = normalizeQuery(query);
-
-    if (QUERY_PATTERNS.LIST_REPO.test(normalized)) {
-      const [integrationId] = args as [string];
-      const results: Array<{ repo: string; settings: string }> = [];
-      for (const row of this.repoRows.values()) {
-        if (row.integration_id === integrationId) {
-          results.push({ repo: row.repo, settings: row.settings });
-        }
-      }
-      return results;
-    }
-
-    throw new Error(`Unexpected all() query: ${query}`);
-  }
-
-  run(query: string, args: unknown[]) {
-    const normalized = normalizeQuery(query);
-
-    if (QUERY_PATTERNS.UPSERT_GLOBAL.test(normalized)) {
-      const [integrationId, settings, createdAt, updatedAt] = args as [
-        string,
-        string,
-        number,
-        number,
-      ];
-      const existing = this.globalRows.get(integrationId);
-      this.globalRows.set(integrationId, {
-        integration_id: integrationId,
-        settings,
-        created_at: existing ? existing.created_at : createdAt,
-        updated_at: updatedAt,
-      });
-      return { meta: { changes: 1 } };
-    }
-
-    if (QUERY_PATTERNS.UPSERT_REPO.test(normalized)) {
-      const [integrationId, repo, settings, createdAt, updatedAt] = args as [
-        string,
-        string,
-        string,
-        number,
-        number,
-      ];
-      const key = this.repoKey(integrationId, repo);
-      const existing = this.repoRows.get(key);
-      this.repoRows.set(key, {
-        integration_id: integrationId,
-        repo,
-        settings,
-        created_at: existing ? existing.created_at : createdAt,
-        updated_at: updatedAt,
-      });
-      return { meta: { changes: 1 } };
-    }
-
-    if (QUERY_PATTERNS.DELETE_GLOBAL.test(normalized)) {
-      const [integrationId] = args as [string];
-      this.globalRows.delete(integrationId);
-      return { meta: { changes: 1 } };
-    }
-
-    if (QUERY_PATTERNS.DELETE_REPO.test(normalized)) {
-      const [integrationId, repo] = args as [string, string];
-      this.repoRows.delete(this.repoKey(integrationId, repo));
-      return { meta: { changes: 1 } };
-    }
-
-    if (QUERY_PATTERNS.UPSERT_ENVIRONMENT.test(normalized)) {
-      const [integrationId, environmentId, settings, createdAt, updatedAt] = args as [
-        string,
-        string,
-        string,
-        number,
-        number,
-      ];
-      const key = this.repoKey(integrationId, environmentId);
-      const existing = this.environmentRows.get(key);
-      this.environmentRows.set(key, {
-        integration_id: integrationId,
-        environment_id: environmentId,
-        settings,
-        created_at: existing ? existing.created_at : createdAt,
-        updated_at: updatedAt,
-      });
-      return { meta: { changes: 1 } };
-    }
-
-    if (QUERY_PATTERNS.DELETE_ENVIRONMENT.test(normalized)) {
-      const [integrationId, environmentId] = args as [string, string];
-      this.environmentRows.delete(this.repoKey(integrationId, environmentId));
-      return { meta: { changes: 1 } };
-    }
-
-    throw new Error(`Unexpected mutation query: ${query}`);
-  }
-}
-
-class FakePreparedStatement {
-  private bound: unknown[] = [];
-
-  constructor(
-    private db: FakeD1Database,
-    private query: string
-  ) {}
-
-  bind(...args: unknown[]) {
-    this.bound = args;
-    return this;
-  }
-
-  async first<T>() {
-    return this.db.first(this.query, this.bound) as T | null;
-  }
-
-  async all<T>() {
-    return { results: this.db.all(this.query, this.bound) as T[] };
-  }
-
-  async run() {
-    return this.db.run(this.query, this.bound);
-  }
+/** Write a stored document directly, past the store's validation. */
+async function seedStored(
+  db: SqlDatabase,
+  integrationId: keyof typeof INTEGRATION_SETTINGS,
+  json: string,
+  target?: SettingTarget
+) {
+  await upsertSetting(db, INTEGRATION_SETTINGS[integrationId], {
+    target,
+    valueJson: json,
+    actorUserId: null,
+    now: 1,
+  }).run();
 }
 
 describe("isValidIntegrationId", () => {
@@ -242,12 +68,13 @@ describe("isValidIntegrationId", () => {
 });
 
 describe("IntegrationSettingsStore", () => {
-  let db: FakeD1Database;
+  let db: SqlDatabase;
+
   let store: IntegrationSettingsStore;
 
   beforeEach(() => {
-    db = new FakeD1Database();
-    store = new IntegrationSettingsStore(db as unknown as D1Database);
+    db = createDatabase();
+    store = new IntegrationSettingsStore(db);
   });
 
   describe("global CRUD", () => {
@@ -434,12 +261,7 @@ describe("IntegrationSettingsStore", () => {
     });
 
     it("rejects malformed stored global settings", async () => {
-      (db as unknown as { globalRows: Map<string, GlobalRow> }).globalRows.set("github", {
-        integration_id: "github",
-        settings: JSON.stringify({ enabledRepos: [42] }),
-        created_at: 1,
-        updated_at: 1,
-      });
+      await seedStored(db, "github", JSON.stringify({ enabledRepos: [42] }));
 
       await expect(store.getGlobal("github")).rejects.toThrow(IntegrationSettingsValidationError);
     });
@@ -574,12 +396,9 @@ describe("IntegrationSettingsStore", () => {
     });
 
     it("rejects malformed stored repo settings", async () => {
-      (db as unknown as { repoRows: Map<string, RepoRow> }).repoRows.set("github:acme/widgets", {
-        integration_id: "github",
-        repo: "acme/widgets",
-        settings: JSON.stringify({ autoReviewOnOpen: "false" }),
-        created_at: 1,
-        updated_at: 1,
+      await seedStored(db, "github", JSON.stringify({ autoReviewOnOpen: "false" }), {
+        scope: "repo",
+        id: "acme/widgets",
       });
 
       await expect(store.getRepoSettings("github", "acme/widgets")).rejects.toThrow(
@@ -588,12 +407,9 @@ describe("IntegrationSettingsStore", () => {
     });
 
     it("rejects malformed stored repo settings from list reads", async () => {
-      (db as unknown as { repoRows: Map<string, RepoRow> }).repoRows.set("github:acme/widgets", {
-        integration_id: "github",
-        repo: "acme/widgets",
-        settings: JSON.stringify({ autoReviewOnOpen: "false" }),
-        created_at: 1,
-        updated_at: 1,
+      await seedStored(db, "github", JSON.stringify({ autoReviewOnOpen: "false" }), {
+        scope: "repo",
+        id: "acme/widgets",
       });
 
       await expect(store.listRepoSettings("github")).rejects.toThrow(
@@ -848,16 +664,10 @@ describe("IntegrationSettingsStore", () => {
     });
 
     it("rejects malformed stored environment settings", async () => {
-      (db as unknown as { environmentRows: Map<string, EnvironmentRow> }).environmentRows.set(
-        "sandbox:env_1",
-        {
-          integration_id: "sandbox",
-          environment_id: "env_1",
-          settings: JSON.stringify({ buildTimeoutSeconds: "3600" }),
-          created_at: 1,
-          updated_at: 1,
-        }
-      );
+      await seedStored(db, "sandbox", JSON.stringify({ buildTimeoutSeconds: "3600" }), {
+        scope: "environment",
+        id: "env_1",
+      });
 
       await expect(store.getEnvironmentSettings("sandbox", "env_1")).rejects.toThrow(
         IntegrationSettingsValidationError
@@ -910,7 +720,7 @@ describe("IntegrationSettingsStore", () => {
     it("skips the environment layer for integrations that don't support it", async () => {
       await store.setGlobal("github", { defaults: { autoReviewOnOpen: true } });
 
-      // No SELECT against integration_environment_settings is issued (the fake
+      // No SELECT against environment row is made (the database
       // DB would answer it, but the resolved config must not change shape).
       const config = await store.getResolvedConfig("github", "acme/widgets", "env_1");
       expect(config.settings).toEqual({ autoReviewOnOpen: true });
@@ -953,12 +763,7 @@ describe("IntegrationSettingsStore", () => {
 
       it("preserves legacy global settings until an administrator selects a compatible model", async () => {
         const legacy = { defaults: { harness: "claude" as const }, enabledRepos: ["acme/widgets"] };
-        await db
-          .prepare(
-            "INSERT INTO integration_settings (integration_id, settings, created_at, updated_at) VALUES (?, ?, ?, ?)"
-          )
-          .bind(integrationId, JSON.stringify(legacy), 1, 1)
-          .run();
+        await seedStored(db, integrationId, JSON.stringify(legacy));
 
         expect(await store.getGlobal(integrationId)).toEqual(legacy);
         const edited = { ...legacy, enabledRepos: [] };
@@ -977,12 +782,10 @@ describe("IntegrationSettingsStore", () => {
 
       it("preserves legacy repository settings until an administrator selects a local model", async () => {
         const legacy = { harness: "claude" as const };
-        await db
-          .prepare(
-            "INSERT INTO integration_repo_settings (integration_id, repo, settings, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"
-          )
-          .bind(integrationId, "acme/widgets", JSON.stringify(legacy), 1, 1)
-          .run();
+        await seedStored(db, integrationId, JSON.stringify(legacy), {
+          scope: "repo",
+          id: "acme/widgets",
+        });
         await store.setGlobal(integrationId, {
           defaults: { model: TEST_MODELS.default },
         });
@@ -1200,13 +1003,7 @@ describe("IntegrationSettingsStore", () => {
     });
 
     it("does not grandfather an unchanged stored invalid global timeout", async () => {
-      await db
-        .prepare(
-          `INSERT INTO integration_settings (integration_id, settings, created_at, updated_at)
-           VALUES (?, ?, ?, ?)`
-        )
-        .bind("sandbox", JSON.stringify({ defaults: { sandboxTimeoutMs: 300_000 } }), 1, 1)
-        .run();
+      await seedStored(db, "sandbox", JSON.stringify({ defaults: { sandboxTimeoutMs: 300_000 } }));
 
       const stored = await store.getGlobal("sandbox");
       expect(stored).toEqual({ defaults: {} });
@@ -1854,7 +1651,7 @@ describe("IntegrationSettingsStore", () => {
 });
 
 describe("IntegrationSettingsStore connection checks", () => {
-  let db: FakeD1Database;
+  let db: SqlDatabase;
   let store: IntegrationSettingsStore;
   const noopOnly = {
     providerConnections: [{ id: "noop" as const, apiKey: true, subscription: false }],
@@ -1864,8 +1661,8 @@ describe("IntegrationSettingsStore connection checks", () => {
   };
 
   beforeEach(() => {
-    db = new FakeD1Database();
-    store = new IntegrationSettingsStore(db as unknown as D1Database);
+    db = createDatabase();
+    store = new IntegrationSettingsStore(db);
     providerSelectionMocks.parseAndValidateProviderSelections.mockClear();
   });
 
@@ -2035,14 +1832,14 @@ describe("IntegrationSettingsStore connection checks", () => {
 });
 
 describe("IntegrationSettingsStore classificationModel", () => {
-  let db: FakeD1Database;
+  let db: SqlDatabase;
   let store: IntegrationSettingsStore;
   const noopKey = { id: "noop" as const, apiKey: true, subscription: false };
   const required = { providerConnections: [noopKey], requireClassificationModel: true };
 
   beforeEach(() => {
-    db = new FakeD1Database();
-    store = new IntegrationSettingsStore(db as unknown as D1Database);
+    db = createDatabase();
+    store = new IntegrationSettingsStore(db);
   });
 
   it.each(["slack", "linear"] as const)(
@@ -2182,12 +1979,11 @@ describe("IntegrationSettingsStore classificationModel", () => {
       classificationModel: TEST_MODELS.default,
     });
     // A stored id that left the catalog also saves unchanged, but is never newly accepted.
-    (db as unknown as { globalRows: Map<string, GlobalRow> }).globalRows.set("linear", {
-      integration_id: "linear",
-      settings: JSON.stringify({ defaults: { classificationModel: "gpt-5.4-mini" } }),
-      created_at: 1,
-      updated_at: 1,
-    });
+    await seedStored(
+      db,
+      "linear",
+      JSON.stringify({ defaults: { classificationModel: "gpt-5.4-mini" } })
+    );
     await expect(
       store.setGlobal("linear", { defaults: { classificationModel: "gpt-5.4-mini" } }, required)
     ).resolves.toBeUndefined();

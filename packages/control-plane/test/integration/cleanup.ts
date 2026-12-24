@@ -24,7 +24,6 @@ export async function cleanD1TablesWithoutProviders(): Promise<void> {
     DELETE FROM memory_revisions;
     UPDATE memories SET supersedes_memory_id = NULL;
     DELETE FROM memories;
-    DELETE FROM memory_preferences;
     DELETE FROM auth_verifications;
     DELETE FROM auth_sessions;
     DELETE FROM automation_model_provider_auth;
@@ -71,11 +70,7 @@ export async function cleanD1TablesWithoutProviders(): Promise<void> {
     DELETE FROM repo_secrets;
     DELETE FROM global_secrets;
     DELETE FROM commit_signing_configuration;
-    DELETE FROM integration_settings;
-    DELETE FROM integration_repo_settings;
-    DELETE FROM model_preferences;
     DELETE FROM mcp_servers;
-    DELETE FROM keyboard_shortcut_preferences;
     DELETE FROM authorization_audit_events;
     DELETE FROM user_role_assignments;
     DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE is_system = 0);
@@ -84,8 +79,9 @@ export async function cleanD1TablesWithoutProviders(): Promise<void> {
     DELETE FROM oauth_authorization_codes;
     DELETE FROM personal_access_token_permissions;
     DELETE FROM personal_access_tokens;
-    UPDATE workspace_personal_access_token_policy SET enabled = 1, mcp_enabled = 1, oauth_enabled = 1, max_lifetime_days = NULL, allowed_permissions_json = NULL, oauth_client_ids_json = NULL, revision = 0, updated_at = NULL, updated_by_user_id_snapshot = NULL;
     DELETE FROM users;
+    DELETE FROM settings;
+    INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at) VALUES ('security', 'api_access_policy', '{"enabled":true,"mcpEnabled":true,"oauthEnabled":true,"maxLifetimeDays":null,"allowedPermissions":null,"oauthClientIds":null}', 0, 0, 0);
     DELETE FROM image_builds;
     DELETE FROM environment_secrets;
     DELETE FROM environment_repositories;

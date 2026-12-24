@@ -284,19 +284,8 @@ provider has no such model for the key). Other provider failures (a timeout, ano
 refusal, or malformed output) answer 502 `classification_failed`; a settings or credential storage
 failure answers 503 `classification_unavailable`. See `@open-inspect/shared/classification`.
 
-**Rolling back to an image without classification settings:** the previous image's strict settings
-schema rejects `defaults.classificationModel`, so every read of the Slack and Linear settings rows
-fails there once a model is saved. Before restoring that image, remove only that key from both rows,
-which keeps the other settings:
-
-```sql
-UPDATE integration_settings
-SET settings = json_remove(settings, '$.defaults.classificationModel')
-WHERE integration_id IN ('slack', 'linear');
-```
-
-Run it with `wrangler d1 execute <database> --remote --command "…"`. After rolling forward again,
-choose the classification model in each integration's settings.
+**Rolling back to an image without classification settings:** such an image also predates migration
+`0115`, so it cannot run against a migrated database. Restore a database backup along with it.
 
 ### Image Builds
 
@@ -638,9 +627,6 @@ sessions index, repo metadata, and encrypted secrets:
   Replaces the former `repo_images` and `environment_images` tables (dropped in migrations
   0039/0040). The control-plane scheduler naturally rebuilds enabled scopes; no legacy backfill job
   is required.
-- `integration_environment_settings`: environment-level integration-setting overrides (sandbox,
-  code-server), the top layer above `integration_settings` (global) and `integration_repo_settings`
-  (per-repo).
 
 Automations:
 
@@ -660,11 +646,20 @@ Automations:
   firing-time repository snapshot (`repo_owner/repo_name/repo_id/base_branch`) and the session
   linkage. Firing keys live on the invocation, not the run.
 
-Sign-in rules:
+Workspace settings (migration 0115):
 
-- `workspace_admission_policy`: the single row of managed sign-in rules (`rules_json`, `revision`,
-  `updated_at`, `updated_by_user_id_snapshot`), added in migration 0093. Migration 0094 dropped its
-  `writes_frozen` column.
+- `settings`: one row per setting, keyed by `(scope_type, scope_id, setting_category, key)`, holding
+  a JSON `value_json`, a row `version` (starts at 1, advances on every change), `created_at`,
+  `updated_at`, and `updated_by_user_id_snapshot`. A setting with no row reads as the default its
+  definition names (version 0); see `src/db/setting-definitions.ts` and `SettingsStore`.
+- `security` / `admission_rules`: the managed sign-in rules. This replaced the single-row
+  `workspace_admission_policy` table (migrations 0093 and 0094), which 0115 migrated and dropped.
+- `security` / `api_access_policy`: the API policy. Replaced
+  `workspace_personal_access_token_policy`.
+- `models` / `enabled_models`: the enabled model list. Replaced `model_preferences`.
+- `integrations` / `<integration id>`: integration settings, resolved global (workspace scope), then
+  repo, then environment (sandbox, code-server). Replaced the three `integration*_settings` tables.
+- `preferences` / `include_personal_memories`, `preferences` / `keyboard_shortcuts`: user scope.
 
 Managed MCP (migration 0095):
 
@@ -683,9 +678,6 @@ Personal access tokens:
   cleartext `display_prefix`, `expires_at` (required), and minute-resolution `last_used_at`.
   Deleting the owner deletes their tokens.
 - `personal_access_token_permissions`: a token's grant, one row per RBAC permission.
-- `workspace_personal_access_token_policy`: the single API policy row (`enabled`, `mcp_enabled`,
-  `oauth_enabled`, `oauth_client_ids_json`, `max_lifetime_days`, `allowed_permissions_json`,
-  `revision`); a `NULL` limit means the system's own.
 
 ## Browser Authentication
 

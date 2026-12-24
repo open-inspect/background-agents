@@ -94,7 +94,7 @@ describe("SCM settings routes", () => {
 
   it.each([
     ["GET", "/scm-settings", undefined, "getGlobal", []],
-    ["PUT", "/scm-settings", { settings: {} }, "setGlobal", [{}]],
+    ["PUT", "/scm-settings", { settings: {} }, "setGlobal", [{}, "user-1"]],
     ["DELETE", "/scm-settings", undefined, "deleteGlobal", []],
     ["GET", "/scm-settings/repos", undefined, "listRepoSettings", []],
     [
@@ -102,7 +102,7 @@ describe("SCM settings routes", () => {
       "/scm-settings/repos/acme/web",
       { settings: { alwaysUseDraftMode: true } },
       "setRepoSettings",
-      ["acme/web", { alwaysUseDraftMode: true }],
+      ["acme/web", { alwaysUseDraftMode: true }, "user-1"],
     ],
     ["DELETE", "/scm-settings/repos/acme/web", undefined, "deleteRepoSettings", ["acme/web"]],
   ] as const)("routes %s %s to the store", async (method, path, body, storeMethod, args) => {
