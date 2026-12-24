@@ -1,68 +1,40 @@
 /**
- * The workspace's personal access token policy: a single row, replaced whole under a revision
- * compare-and-set, with its audit event written in the same transaction as the change.
+ * The workspace's personal access token policy: the `security/api_access_policy` workspace
+ * setting, replaced whole under a version compare-and-set, with its audit event written in the same transaction as the change.
  */
 
-import { PERMISSION_IDS } from "@open-inspect/shared/rbac";
 import {
-  isOAuthClientIdUrl,
   personalAccessTokenPolicySchema,
   type PersonalAccessTokenPolicy,
   type PersonalAccessTokenPolicySnapshot,
 } from "@open-inspect/shared/types/personal-access-tokens";
 import { rolePermissionPredicate } from "../authorization/permission-sql";
 import type { SqlDatabase } from "./sql-database";
+import { API_ACCESS_POLICY_SETTING } from "./workspace-setting-definitions";
+import {
+  currentWorkspaceSettingVersion,
+  parseWorkspaceSetting,
+  selectWorkspaceSetting,
+  upsertWorkspaceSetting,
+  WorkspaceSettingsStore,
+  type WorkspaceSetting,
+} from "./workspace-settings-store";
 
-interface PolicyRow {
-  enabled: number;
-  mcp_enabled: number;
-  oauth_enabled: number;
-  max_lifetime_days: number | null;
-  allowed_permissions_json: string | null;
-  oauth_client_ids_json: string | null;
-  revision: number;
-  updated_at: number | null;
-  updated_by_user_id_snapshot: string | null;
-}
-
-/**
- * Registered permissions in registry order. A stored ceiling naming a permission since removed
- * from the registry keeps the rest, rather than failing every token's authentication.
- */
-function storedCeiling(json: string | null): PersonalAccessTokenPolicy["allowedPermissions"] {
-  if (json === null) return null;
-  const parsed: unknown = JSON.parse(json);
-  if (!Array.isArray(parsed)) throw new Error("Stored token permission ceiling is not a list");
-  const named = new Set(parsed.filter((value): value is string => typeof value === "string"));
-  return PERMISSION_IDS.filter((permission) => named.has(permission));
-}
-
-/**
- * The stored client list. Entries are validated when written; one that no longer parses (the rules
- * tightened since) is dropped rather than failing every sign-in.
- */
-function storedOAuthClientIds(json: string | null): string[] | null {
-  if (json === null) return null;
-  const parsed: unknown = JSON.parse(json);
-  if (!Array.isArray(parsed)) throw new Error("Stored OAuth client list is not a list");
-  return parsed.filter(
-    (value): value is string => typeof value === "string" && isOAuthClientIdUrl(value)
-  );
-}
-
-function toSnapshot(row: PolicyRow): PersonalAccessTokenPolicySnapshot {
+function toSnapshot(
+  setting: WorkspaceSetting<PersonalAccessTokenPolicySnapshotRules>
+): PersonalAccessTokenPolicySnapshot {
   return {
-    enabled: row.enabled === 1,
-    mcpEnabled: row.mcp_enabled === 1,
-    oauthEnabled: row.oauth_enabled === 1,
-    maxLifetimeDays: row.max_lifetime_days,
-    allowedPermissions: storedCeiling(row.allowed_permissions_json),
-    oauthClientIds: storedOAuthClientIds(row.oauth_client_ids_json),
-    revision: row.revision,
-    updatedAt: row.updated_at,
-    updatedByUserId: row.updated_by_user_id_snapshot,
+    ...setting.value,
+    revision: setting.version,
+    updatedAt: setting.updatedAt,
+    updatedByUserId: setting.updatedByUserId,
   };
 }
+
+type PersonalAccessTokenPolicySnapshotRules = Omit<
+  PersonalAccessTokenPolicySnapshot,
+  "revision" | "updatedAt" | "updatedByUserId"
+>;
 
 function rulesOf(policy: PersonalAccessTokenPolicy): PersonalAccessTokenPolicy {
   return {
@@ -81,18 +53,14 @@ export type ReplacePersonalAccessTokenPolicyResult =
   | { status: "conflict"; policy: PersonalAccessTokenPolicySnapshot };
 
 export class PersonalAccessTokenPolicyStore {
-  constructor(private readonly db: SqlDatabase) {}
+  private readonly settings: WorkspaceSettingsStore;
+
+  constructor(private readonly db: SqlDatabase) {
+    this.settings = new WorkspaceSettingsStore(db);
+  }
 
   async get(): Promise<PersonalAccessTokenPolicySnapshot> {
-    const row = await this.db
-      .prepare(
-        `SELECT enabled, mcp_enabled, oauth_enabled, max_lifetime_days, allowed_permissions_json, oauth_client_ids_json,
-                revision, updated_at, updated_by_user_id_snapshot
-           FROM workspace_personal_access_token_policy WHERE id = 1`
-      )
-      .first<PolicyRow>();
-    if (!row) throw new Error("Personal access token policy row is missing");
-    return toSnapshot(row);
+    return toSnapshot(await this.settings.get(API_ACCESS_POLICY_SETTING));
   }
 
   /**
@@ -123,10 +91,6 @@ export class PersonalAccessTokenPolicyStore {
       oauthClientIds:
         parsed.oauthClientIds === undefined ? before.oauthClientIds : parsed.oauthClientIds,
     };
-    const ceiling =
-      after.allowedPermissions === null
-        ? null
-        : JSON.stringify(PERMISSION_IDS.filter((p) => after.allowedPermissions!.includes(p)));
     const permission = rolePermissionPredicate("workspace.personal_access_tokens.manage");
     const actor = `EXISTS (
       SELECT 1 FROM users u
@@ -136,7 +100,8 @@ export class PersonalAccessTokenPolicyStore {
     )`;
     const actorValues = [input.actorUserId, ...permission.values];
     const auditId = crypto.randomUUID();
-    const [authorization, , updated] = await this.db.batch([
+    const current = currentWorkspaceSettingVersion(API_ACCESS_POLICY_SETTING);
+    const [authorization, , write, stored] = await this.db.batch([
       // Capture the denial in the same snapshot as the writes, not in a later authorization read.
       this.db.prepare(`SELECT ${actor} AS authorized`).bind(...actorValues),
       this.db
@@ -147,9 +112,7 @@ export class PersonalAccessTokenPolicyStore {
            SELECT ?, ?, ?, 'user', ?, 'workspace.personal_access_token_policy_updated',
                   'personal_access_token_policy', 'workspace',
                   'workspace.personal_access_token_policy_updated', 'applied', ?
-           WHERE ${actor} AND EXISTS (
-             SELECT 1 FROM workspace_personal_access_token_policy WHERE id = 1 AND revision = ?
-           )`
+           WHERE ${actor} AND ${current.sql} = ?`
         )
         .bind(
           auditId,
@@ -162,38 +125,29 @@ export class PersonalAccessTokenPolicyStore {
             after,
           }),
           ...actorValues,
+          ...current.params,
           input.expectedRevision
         ),
-      this.db
-        .prepare(
-          `UPDATE workspace_personal_access_token_policy
-              SET enabled = ?, mcp_enabled = ?, oauth_enabled = ?, max_lifetime_days = ?, allowed_permissions_json = ?,
-                  oauth_client_ids_json = ?, revision = revision + 1, updated_at = ?, updated_by_user_id_snapshot = ?
-             WHERE id = 1 AND revision = ? AND EXISTS (
-               SELECT 1 FROM authorization_audit_events WHERE id = ? AND operation_result = 'applied'
-             )
-        RETURNING enabled, mcp_enabled, oauth_enabled, max_lifetime_days, allowed_permissions_json,
-                  oauth_client_ids_json, revision, updated_at, updated_by_user_id_snapshot`
-        )
-        .bind(
-          after.enabled ? 1 : 0,
-          after.mcpEnabled ? 1 : 0,
-          after.oauthEnabled ? 1 : 0,
-          after.maxLifetimeDays,
-          ceiling,
-          after.oauthClientIds === null ? null : JSON.stringify(after.oauthClientIds),
-          input.now,
-          input.actorUserId,
-          input.expectedRevision,
-          auditId
-        ),
+      upsertWorkspaceSetting(this.db, API_ACCESS_POLICY_SETTING, {
+        valueJson: JSON.stringify(API_ACCESS_POLICY_SETTING.schema.parse(after)),
+        expectedVersion: input.expectedRevision,
+        actorUserId: input.actorUserId,
+        now: input.now,
+        guard: {
+          sql: "EXISTS (SELECT 1 FROM authorization_audit_events WHERE id = ? AND operation_result = 'applied')",
+          params: [auditId],
+        },
+      }),
+      selectWorkspaceSetting(this.db, API_ACCESS_POLICY_SETTING),
     ]);
     if (!(authorization.results[0] as { authorized: number }).authorized) {
       return { status: "actor_authorization_changed", policy: before };
     }
     // The row this update wrote, not a later read another administrator's save could overtake.
-    const [written] = updated.results as PolicyRow[];
-    if (written) return { status: "applied", policy: toSnapshot(written) };
+    if (write!.meta.changes > 0) {
+      const written = parseWorkspaceSetting(API_ACCESS_POLICY_SETTING, stored!.results[0]);
+      return { status: "applied", policy: toSnapshot(written) };
+    }
     return { status: "conflict", policy: await this.get() };
   }
 }

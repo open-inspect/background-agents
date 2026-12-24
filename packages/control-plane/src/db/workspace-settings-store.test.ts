@@ -1,3 +1,6 @@
+import { copyFileSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, URL as NodeURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -5,7 +8,11 @@ import { z } from "zod";
 import { applyMigrations } from "../node/migrate";
 import { createNodeSqlDatabase } from "../node/sqlite-database";
 import type { SqlDatabase } from "./sql-database";
-import { ADMISSION_RULES_SETTING } from "./workspace-setting-definitions";
+import {
+  ADMISSION_RULES_SETTING,
+  API_ACCESS_POLICY_SETTING,
+  ENABLED_MODELS_SETTING,
+} from "./workspace-setting-definitions";
 import {
   defineWorkspaceSetting,
   parseWorkspaceSetting,
@@ -216,6 +223,63 @@ describe("WorkspaceSettingsStore (Node SQLite)", () => {
     expect(ADMISSION_RULES_SETTING).toMatchObject({
       category: "security",
       key: "admission_rules",
+    });
+  });
+
+  describe("migration 0115", () => {
+    function migrate(seed: string) {
+      const before = mkdtempSync(join(tmpdir(), "migrations-"));
+      for (const name of readdirSync(migrations))
+        if (name < "0115") copyFileSync(join(migrations, name), join(before, name));
+      const old = new DatabaseSync(":memory:");
+      applyMigrations(old, before);
+      rmSync(before, { recursive: true });
+      old.exec(seed);
+      applyMigrations(old, migrations);
+      return { old, settings: new WorkspaceSettingsStore(createNodeSqlDatabase(old)) };
+    }
+
+    it("stores nothing for an installation that never edited its settings", () => {
+      const { old } = migrate("SELECT 1");
+      expect(old.prepare("SELECT * FROM workspace_settings").all()).toEqual([]);
+      old.close();
+    });
+
+    it("carries over enabled models and the API policy with their revisions", async () => {
+      const { old, settings } = migrate(`
+        INSERT INTO model_preferences (id, enabled_models, updated_at, revision)
+          VALUES ('global', '["openai/gpt-5.4"]', 20, 3);
+        UPDATE workspace_personal_access_token_policy SET enabled = 0, max_lifetime_days = 30,
+          allowed_permissions_json = '["sessions.read"]', revision = 5, updated_at = 40,
+          updated_by_user_id_snapshot = 'editor';
+      `);
+      expect(await settings.get(ENABLED_MODELS_SETTING)).toMatchObject({
+        value: ["openai/gpt-5.4"],
+        version: 3,
+        updatedAt: 20,
+      });
+      expect(await settings.get(API_ACCESS_POLICY_SETTING)).toMatchObject({
+        value: {
+          enabled: false,
+          mcpEnabled: true,
+          oauthEnabled: true,
+          maxLifetimeDays: 30,
+          allowedPermissions: ["sessions.read"],
+          oauthClientIds: null,
+        },
+        version: 5,
+        updatedAt: 40,
+        updatedByUserId: "editor",
+      });
+      old.close();
+    });
+
+    it("leaves unreadable model preferences to the default", () => {
+      const { old } = migrate(
+        "INSERT INTO model_preferences (id, enabled_models, updated_at) VALUES ('global', 'broken', 1)"
+      );
+      expect(old.prepare("SELECT * FROM workspace_settings").all()).toEqual([]);
+      old.close();
     });
   });
 });

@@ -73,7 +73,6 @@ export async function cleanD1TablesWithoutProviders(): Promise<void> {
     DELETE FROM commit_signing_configuration;
     DELETE FROM integration_settings;
     DELETE FROM integration_repo_settings;
-    DELETE FROM model_preferences;
     DELETE FROM mcp_servers;
     DELETE FROM keyboard_shortcut_preferences;
     DELETE FROM authorization_audit_events;
@@ -84,7 +83,6 @@ export async function cleanD1TablesWithoutProviders(): Promise<void> {
     DELETE FROM oauth_authorization_codes;
     DELETE FROM personal_access_token_permissions;
     DELETE FROM personal_access_tokens;
-    UPDATE workspace_personal_access_token_policy SET enabled = 1, mcp_enabled = 1, oauth_enabled = 1, max_lifetime_days = NULL, allowed_permissions_json = NULL, oauth_client_ids_json = NULL, revision = 0, updated_at = NULL, updated_by_user_id_snapshot = NULL;
     DELETE FROM users;
     DELETE FROM workspace_settings;
     DELETE FROM image_builds;

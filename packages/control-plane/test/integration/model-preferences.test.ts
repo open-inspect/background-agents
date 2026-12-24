@@ -6,24 +6,25 @@ import { serviceFetch } from "./helpers";
 
 async function seedPreferences(enabledModels: unknown): Promise<void> {
   await env.DB.prepare(
-    "INSERT INTO model_preferences (id, enabled_models, updated_at) VALUES ('global', ?, ?)"
+    `INSERT INTO workspace_settings (setting_category, key, value_json, version, created_at, updated_at)
+      VALUES ('models', 'enabled_models', ?, 1, ?, ?)`
   )
-    .bind(JSON.stringify(enabledModels), Date.now())
+    .bind(JSON.stringify(enabledModels), Date.now(), Date.now())
     .run();
 }
 
 async function getStoredModels(): Promise<unknown> {
   const row = await env.DB.prepare(
-    "SELECT enabled_models FROM model_preferences WHERE id = 'global'"
-  ).first<{ enabled_models: string }>();
-  return row ? JSON.parse(row.enabled_models) : null;
+    "SELECT value_json FROM workspace_settings WHERE key = 'enabled_models'"
+  ).first<{ value_json: string }>();
+  return row ? JSON.parse(row.value_json) : null;
 }
 
 async function getStoredRevision(): Promise<number | null> {
   const row = await env.DB.prepare(
-    "SELECT revision FROM model_preferences WHERE id = 'global'"
-  ).first<{ revision: number }>();
-  return row?.revision ?? null;
+    "SELECT version FROM workspace_settings WHERE key = 'enabled_models'"
+  ).first<{ version: number }>();
+  return row?.version ?? null;
 }
 
 function patchPreferences(changes: Array<{ modelId: string; enabled: boolean }>) {

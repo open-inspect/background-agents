@@ -792,7 +792,15 @@ a new key, so it needs no migration.
   the sign-in allowlist does.
 - **Scope.** Workspace-wide configuration only: not secrets, and not per-user preferences.
 
-Current settings: `security` / `admission_rules` (the managed sign-in rules above).
+Current settings:
+
+- `security` / `admission_rules`: the managed sign-in rules above.
+- `security` / `api_access_policy`: the API policy for personal access tokens, OAuth sign-in, and
+  MCP.
+- `models` / `enabled_models`: the models members may pick.
+
+Migration `0115` moved these out of their own tables and dropped them, so a Worker older than the
+migration cannot read them. Deploy the Worker together with the migration.
 
 ### Rollback and Recovery
 
