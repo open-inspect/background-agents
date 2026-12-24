@@ -34,6 +34,7 @@ export function ActionBar({
   primaryRepo,
   onArchive,
   onUnarchive,
+  queuedPromptCount,
   capabilities,
 }: ActionBarProps) {
   const { previewArtifact, previewUrl, prLinks, mediaCount } = resolveSessionActions(
@@ -45,6 +46,7 @@ export function ActionBar({
     sessionStatus,
     onArchive,
     onUnarchive,
+    queuedPromptCount,
   });
 
   return (
@@ -148,6 +150,7 @@ export function ActionBar({
           open={controls.showArchiveDialog}
           onOpenChange={controls.setShowArchiveDialog}
           onConfirm={controls.handleConfirmArchive}
+          queuedPromptCount={controls.queuedPromptCount}
         />
       )}
     </>

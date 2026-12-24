@@ -15,6 +15,7 @@ import type { SessionStatus } from "@open-inspect/shared/types/sessions";
 import { MAX_WEB_PROMPT_CHARS } from "@open-inspect/shared/types/websocket";
 import type { PromptSkillSuggestionSource } from "@/lib/prompt-skill-completion";
 import type { ModelCategory, ReasoningEffort, ValidModel } from "@open-inspect/shared/models";
+import type { SessionActionProps } from "@/components/session-actions";
 import type { SessionCapabilities } from "@/lib/session-capabilities";
 import type { HarnessId } from "@open-inspect/shared/harnesses";
 
@@ -24,8 +25,9 @@ type SessionPromptComposerProps = {
     status: SessionStatus;
     artifacts: Artifact[];
     primaryRepo?: { repoOwner: string; repoName: string } | null;
-    onArchive: () => void | Promise<void>;
+    onArchive: SessionActionProps["onArchive"];
     onUnarchive: () => void | Promise<void>;
+    queuedPromptCount?: number;
     capabilities: SessionCapabilities;
     /** Agent harness the session runs on; fixed at create. */
     harness: HarnessId;
@@ -112,6 +114,7 @@ export function SessionPromptComposer({
             primaryRepo={session.primaryRepo}
             onArchive={session.onArchive}
             onUnarchive={session.onUnarchive}
+            queuedPromptCount={session.queuedPromptCount}
             capabilities={session.capabilities}
           />
         </div>

@@ -637,6 +637,69 @@ describe("session runtime proxy routes", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  describe("archive", () => {
+    async function archive(init: RequestInit) {
+      const requests: Request[] = [];
+      const fetch = vi.fn(async (request: Request) => {
+        requests.push(request);
+        return Response.json({ status: "archived" });
+      });
+      const response = await dispatch(
+        new Request("https://test.local/sessions/session-1/archive", { method: "POST", ...init }),
+        createEnv(fetch)
+      );
+      return { response, requests, fetch };
+    }
+
+    it.each([
+      ["a bodyless request", {}, {}],
+      ["an empty object", { body: "{}" }, {}],
+      [
+        "the discard option",
+        { body: JSON.stringify({ discardQueuedPrompts: true }) },
+        { discardQueuedPrompts: true },
+      ],
+      [
+        "an explicit decline",
+        { body: JSON.stringify({ discardQueuedPrompts: false }) },
+        { discardQueuedPrompts: false },
+      ],
+      ["only the option it defines", { body: JSON.stringify({ userId: "someone" }) }, {}],
+    ])("forwards %s to the runtime", async (_name, init, forwarded) => {
+      const { response, requests } = await archive({ headers: JSON_HEADERS, ...init });
+
+      expect(response.status).toBe(200);
+      expect(new URL(requests[0].url).pathname).toBe(SessionInternalPaths.archive);
+      await expect(requests[0].json()).resolves.toEqual(forwarded);
+    });
+
+    it.each([
+      ["malformed JSON", "{"],
+      ["a non-boolean option", JSON.stringify({ discardQueuedPrompts: "true" })],
+    ])("rejects %s without reaching the runtime", async (_name, body) => {
+      const { response, fetch } = await archive({ headers: JSON_HEADERS, body });
+
+      expect(response.status).toBe(400);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("keeps archiving under the lifecycle permission, discarding included", async () => {
+      const fetch = vi.fn(async () => Response.json({ status: "archived" }));
+
+      const response = await dispatch(
+        new Request("https://test.local/sessions/session-1/archive", {
+          method: "POST",
+          headers: JSON_HEADERS,
+          body: JSON.stringify({ discardQueuedPrompts: true }),
+        }),
+        createEnv(fetch, { permissions: ["sessions.read"] })
+      );
+
+      expect(response.status).toBe(403);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+  });
+
   it("only rewrites runtime 404 responses to the configured not-found response", async () => {
     const fetch = vi.fn(async () => Response.json({ error: "runtime failed" }, { status: 500 }));
 

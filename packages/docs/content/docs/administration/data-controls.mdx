@@ -32,23 +32,27 @@ You can archive from the session page's action bar (**Archive**) or from a sessi
 > **Archive session**
 > Archive this session? You can restore archived sessions from Settings > Data Controls.
 
-Click **Archive** to confirm or **Cancel** to keep the session.
+Click **Archive** to confirm or **Cancel** to keep the session. When prompts are queued behind the current work, the dialog says that archiving discards them, and the button reads **Discard and archive**.
 
 What archiving does:
 
 - The session's status becomes `archived`. It disappears from the inbox and from the default sessions list, which exclude archived sessions.
 - The session can no longer be prompted. Archived is not a promptable status, and follow-ups are refused until the session is restored.
 - The session's history, diffs, pull requests, and attribution are kept.
-- Archiving requests a preserve-and-stop shutdown rather than leaving the sandbox running until its inactivity timeout. State capture and provider shutdown may finish after the archive request returns, and either may fail. Queued or running work must finish or be stopped before archiving.
+- Archiving requests a preserve-and-stop shutdown rather than leaving the sandbox running until its inactivity timeout. State capture and provider shutdown may finish after the archive request returns, and either may fail. Running work must finish or be stopped before archiving.
+- Prompts that have not started are discarded when you confirm that. Each one is marked failed with "Session was archived before this prompt started", and whatever it owed its origin is settled: a Slack or Linear thread is told it failed, a GitHub review's pending commit status is replaced with a failure, and an automation run is completed as failed. Restoring the session does not bring them back.
 
-Two situations are refused:
+Three situations are refused:
 
-| Situation                              | Result                                                                                     |
-| -------------------------------------- | ------------------------------------------------------------------------------------------ |
-| The session is cancelled               | "Cancelled sessions cannot be archived." Cancelled is already a terminal state.            |
-| The session has queued or running work | "Cannot archive a session with queued work." Wait for the turn to finish or stop it first. |
+| Situation                                                       | Result                                                                                                                  |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| The session is cancelled                                        | "Cancelled sessions cannot be archived." Cancelled is already a terminal state.                                         |
+| Queued or running work, and the request did not ask to discard  | "Cannot archive a session with queued work." Wait for the turn to finish or stop it first, or confirm the discard.      |
+| A prompt is running, and the request asked to discard the queue | "Cannot archive a session while a prompt is processing." A running prompt is never discarded; stop it or let it finish. |
 
-In the web app a refused archive shows the refusal reason in an error toast.
+In the web app a refused archive shows the refusal reason in an error toast. Only the session page offers to discard queued prompts; archiving from the sessions list and the batch endpoint never discards them.
+
+The control plane's `POST /sessions/{id}/archive` takes an optional `{ "discardQueuedPrompts": true }` body, under the same lifecycle permission as the plain archive. Removing a single queued prompt is unchanged and stays limited to web and API prompts without a callback.
 
 Archiving a child session does not affect its parent. A child that is archived must be restored before its parent can send it another prompt; see [Child sessions](/sessions/child-sessions).
 

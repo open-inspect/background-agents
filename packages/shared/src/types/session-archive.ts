@@ -13,6 +13,17 @@ export const sessionBatchArchiveRequestSchema = z.strictObject({
 
 export type SessionBatchArchiveRequest = z.infer<typeof sessionBatchArchiveRequestSchema>;
 
+/**
+ * Body of a single-session archive request. Archive refuses while prompts are queued unless the
+ * caller explicitly asks to discard the ones that have not started. A prompt that is processing
+ * is never discarded.
+ */
+export const sessionArchiveRequestSchema = z.object({
+  discardQueuedPrompts: z.boolean().optional(),
+});
+
+export type SessionArchiveRequest = z.infer<typeof sessionArchiveRequestSchema>;
+
 /** Outcomes decided by the session that owns the lifecycle state. */
 export const sessionArchiveOutcomeSchema = z.enum([
   "archived",
@@ -31,7 +42,11 @@ export const SESSION_ARCHIVE_HTTP_STATUS = {
 } as const satisfies Record<SessionArchiveOutcome, number>;
 
 /** The single-session endpoint also retains its existing status/error fields. */
-export const sessionArchiveResponseSchema = z.object({ outcome: sessionArchiveOutcomeSchema });
+export const sessionArchiveResponseSchema = z.object({
+  outcome: sessionArchiveOutcomeSchema,
+  /** Queued prompts this archive discarded; absent on refusals and older control planes. */
+  discardedPrompts: z.number().int().nonnegative().optional(),
+});
 
 export const sessionBatchArchiveResultSchema = z.strictObject({
   sessionId: z.string(),

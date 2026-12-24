@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { PullRequestDisplayStatus } from "@open-inspect/shared/types/artifacts";
 import { prArtifactBelongsToRepo } from "@open-inspect/shared/types/repositories";
+import type { SessionArchiveRequest } from "@open-inspect/shared/types/session-archive";
 import type { SessionStatus } from "@open-inspect/shared/types/sessions";
 import { toast } from "sonner";
 import { truncateBranch } from "@/lib/format";
@@ -17,8 +18,11 @@ export interface SessionActionProps {
   artifacts: Artifact[];
   /** Labels PRs on other repositories with their repo in multi-repo sessions. */
   primaryRepo?: { repoOwner: string; repoName: string } | null;
-  onArchive?: () => void | Promise<void>;
+  /** Receives the discard option only when the user was told archiving discards queued prompts. */
+  onArchive?: (options: SessionArchiveRequest) => void | Promise<void>;
   onUnarchive?: () => void | Promise<void>;
+  /** Prompts waiting to start, which archiving discards. */
+  queuedPromptCount?: number;
   capabilities: SessionCapabilities;
 }
 
@@ -84,7 +88,11 @@ export function useSessionActionControls({
   sessionStatus,
   onArchive,
   onUnarchive,
-}: Pick<SessionActionProps, "sessionId" | "sessionStatus" | "onArchive" | "onUnarchive">) {
+  queuedPromptCount = 0,
+}: Pick<
+  SessionActionProps,
+  "sessionId" | "sessionStatus" | "onArchive" | "onUnarchive" | "queuedPromptCount"
+>) {
   const [isArchiving, setIsArchiving] = useState(false);
   const [showArchiveDialog, setShowArchiveDialog] = useState(false);
   const isArchived = sessionStatus === "archived";
@@ -109,7 +117,7 @@ export function useSessionActionControls({
     setShowArchiveDialog(false);
     setIsArchiving(true);
     try {
-      if (onArchive) await onArchive();
+      if (onArchive) await onArchive(queuedPromptCount > 0 ? { discardQueuedPrompts: true } : {});
     } catch {
       toast.error("Failed to archive session");
     } finally {
@@ -132,6 +140,7 @@ export function useSessionActionControls({
     isArchiving,
     showArchiveDialog,
     setShowArchiveDialog,
+    queuedPromptCount,
     handleArchiveToggle,
     handleConfirmArchive,
     handleCopyLink,

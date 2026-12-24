@@ -1,6 +1,7 @@
 import {
   sessionArchiveResponseSchema,
   type SessionArchiveOutcome,
+  type SessionArchiveRequest,
 } from "@open-inspect/shared/types/session-archive";
 import { toast } from "sonner";
 import { browserApiFetch } from "@/lib/browser-api-fetch";
@@ -42,15 +43,25 @@ async function archiveSessionErrorMessage(response: Response): Promise<string> {
 /**
  * Archives a session via the API.
  *
- * Returns `true` when the request succeeds. Callers are responsible for
- * updating any client-side caches or navigation state.
+ * Queued prompts refuse the archive unless `discardQueuedPrompts` is set, which callers do only
+ * after telling the user that archiving discards them. Returns `true` when the request succeeds.
+ * Callers are responsible for updating any client-side caches or navigation state.
  */
-export async function archiveSession(sessionId: string): Promise<boolean> {
+export async function archiveSession(
+  sessionId: string,
+  options: SessionArchiveRequest = {}
+): Promise<boolean> {
   try {
     const response = await browserApiFetch(
       `/api/sessions/${encodeURIComponent(sessionId)}/archive`,
       {
         method: "POST",
+        ...(options.discardQueuedPrompts
+          ? {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ discardQueuedPrompts: true }),
+            }
+          : {}),
       }
     );
     if (!response.ok) {

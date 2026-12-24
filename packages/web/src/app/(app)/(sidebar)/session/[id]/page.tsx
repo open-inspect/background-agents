@@ -21,6 +21,7 @@ import { archiveSession } from "@/lib/archive-session";
 import { browserApiFetch, type BrowserApiPath } from "@/lib/browser-api-fetch";
 import { sessionActionErrorMessage } from "@/lib/session-action-error";
 import { toast } from "sonner";
+import type { SessionArchiveRequest } from "@open-inspect/shared/types/session-archive";
 import {
   isArchivedSessionListKey,
   isUnarchivedSessionListKey,
@@ -121,6 +122,10 @@ function SessionContent({
     reconnect,
     loadOlderEvents,
   } = socket;
+  const queuedPromptCount = useMemo(
+    () => promptQueue.filter((item) => item.status === "pending").length,
+    [promptQueue]
+  );
   const latestTerminalMessageId = useMemo(() => findLatestTerminalMessageId(events), [events]);
   useMarkSessionRead(sessionId, latestTerminalMessageId);
   const { profiles, participants: profiledParticipants } = useSessionParticipantProfiles(
@@ -380,6 +385,7 @@ function SessionContent({
             primaryRepo={primaryRepo}
             onArchive={handleArchive}
             onUnarchive={handleUnarchive}
+            queuedPromptCount={queuedPromptCount}
             capabilities={capabilities}
           />
         </div>
@@ -393,6 +399,7 @@ function SessionContent({
             primaryRepo,
             onArchive: handleArchive,
             onUnarchive: handleUnarchive,
+            queuedPromptCount,
             capabilities,
             harness: sessionHarness,
           }}
@@ -467,6 +474,7 @@ function SessionContent({
           primaryRepo,
           onArchive: handleArchive,
           onUnarchive: handleUnarchive,
+          queuedPromptCount,
           capabilities,
         }}
         optimisticTitle={optimisticTitle}
@@ -629,20 +637,23 @@ function SessionContent({
 function useSessionListActions(sessionId: string) {
   const router = useRouter();
 
-  const handleArchive = useCallback(async () => {
-    const didArchive = await archiveSession(sessionId);
-    if (didArchive) {
-      await mutate<SessionListResponse>(
-        isUnarchivedSessionListKey,
-        (current) =>
-          current
-            ? { ...current, sessions: removeSessionFromList(current.sessions, sessionId) }
-            : current,
-        { revalidate: false, populateCache: true }
-      );
-      router.push("/");
-    }
-  }, [router, sessionId]);
+  const handleArchive = useCallback(
+    async (options: SessionArchiveRequest) => {
+      const didArchive = await archiveSession(sessionId, options);
+      if (didArchive) {
+        await mutate<SessionListResponse>(
+          isUnarchivedSessionListKey,
+          (current) =>
+            current
+              ? { ...current, sessions: removeSessionFromList(current.sessions, sessionId) }
+              : current,
+          { revalidate: false, populateCache: true }
+        );
+        router.push("/");
+      }
+    },
+    [router, sessionId]
+  );
 
   const { trigger: handleUnarchive } = useSWRMutation(
     `/api/sessions/${sessionId}/unarchive`,

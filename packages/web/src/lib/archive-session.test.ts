@@ -28,6 +28,50 @@ describe("archiveSession", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  it("asks the server to discard queued prompts only when told to", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(Response.json({ status: "archived", outcome: "archived" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(archiveSession("session-1", { discardQueuedPrompts: true })).resolves.toBe(true);
+    await expect(archiveSession("session-2", {})).resolves.toBe(true);
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/sessions/session-1/archive", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ discardQueuedPrompts: true }),
+      mode: "same-origin",
+      credentials: "same-origin",
+    });
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/sessions/session-2/archive", {
+      method: "POST",
+      mode: "same-origin",
+      credentials: "same-origin",
+    });
+  });
+
+  it("toasts why archiving is refused while a prompt is processing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            error: "Cannot archive a session while a prompt is processing",
+            outcome: "skipped_queued_work",
+          },
+          { status: 409 }
+        )
+      )
+    );
+
+    await expect(archiveSession("session-1", { discardQueuedPrompts: true })).resolves.toBe(false);
+
+    expect(toast.error).toHaveBeenCalledWith(
+      "Cannot archive a session while a prompt is processing"
+    );
+  });
+
   it("toasts the server error reason when archiving is refused for queued work or cancellation", async () => {
     const fetchMock = vi
       .fn()
