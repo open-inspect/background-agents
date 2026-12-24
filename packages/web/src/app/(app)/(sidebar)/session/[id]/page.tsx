@@ -122,8 +122,8 @@ function SessionContent({
     reconnect,
     loadOlderEvents,
   } = socket;
-  const queuedPromptCount = useMemo(
-    () => promptQueue.filter((item) => item.status === "pending").length,
+  const queuedPromptIds = useMemo(
+    () => promptQueue.filter((item) => item.status === "pending").map((item) => item.messageId),
     [promptQueue]
   );
   const latestTerminalMessageId = useMemo(() => findLatestTerminalMessageId(events), [events]);
@@ -385,7 +385,7 @@ function SessionContent({
             primaryRepo={primaryRepo}
             onArchive={handleArchive}
             onUnarchive={handleUnarchive}
-            queuedPromptCount={queuedPromptCount}
+            queuedPromptIds={queuedPromptIds}
             capabilities={capabilities}
           />
         </div>
@@ -399,7 +399,7 @@ function SessionContent({
             primaryRepo,
             onArchive: handleArchive,
             onUnarchive: handleUnarchive,
-            queuedPromptCount,
+            queuedPromptIds,
             capabilities,
             harness: sessionHarness,
           }}
@@ -474,7 +474,7 @@ function SessionContent({
           primaryRepo,
           onArchive: handleArchive,
           onUnarchive: handleUnarchive,
-          queuedPromptCount,
+          queuedPromptIds,
           capabilities,
         }}
         optimisticTitle={optimisticTitle}

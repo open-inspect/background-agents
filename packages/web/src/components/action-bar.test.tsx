@@ -81,7 +81,7 @@ describe("ActionBar", () => {
   });
 
   describe("archiving", () => {
-    function renderActionBar(props: { queuedPromptCount?: number; onArchive?: () => void }) {
+    function renderActionBar(props: { queuedPromptIds?: string[]; onArchive?: () => void }) {
       render(
         <ActionBar
           sessionId="session-1"
@@ -96,7 +96,7 @@ describe("ActionBar", () => {
 
     it("confirms a plain archive without mentioning queued prompts", async () => {
       const onArchive = vi.fn();
-      renderActionBar({ queuedPromptCount: 0, onArchive });
+      renderActionBar({ queuedPromptIds: [], onArchive });
 
       const dialog = await screen.findByRole("alertdialog");
       expect(dialog).toHaveTextContent("Archive this session?");
@@ -108,7 +108,7 @@ describe("ActionBar", () => {
 
     it("says archiving discards queued prompts before it does, and asks to discard them", async () => {
       const onArchive = vi.fn();
-      renderActionBar({ queuedPromptCount: 2, onArchive });
+      renderActionBar({ queuedPromptIds: ["m1", "m2"], onArchive });
 
       const dialog = await screen.findByRole("alertdialog");
       expect(dialog).toHaveTextContent(
@@ -119,13 +119,13 @@ describe("ActionBar", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Discard and archive" }));
       await waitFor(() =>
-        expect(onArchive).toHaveBeenCalledExactlyOnceWith({ discardQueuedPrompts: true })
+        expect(onArchive).toHaveBeenCalledExactlyOnceWith({ discardQueuedPromptIds: ["m1", "m2"] })
       );
     });
 
     it("does not archive when the user backs out of the warning", async () => {
       const onArchive = vi.fn();
-      renderActionBar({ queuedPromptCount: 1, onArchive });
+      renderActionBar({ queuedPromptIds: ["m1"], onArchive });
 
       expect(await screen.findByRole("alertdialog")).toHaveTextContent(
         "Archiving discards 1 queued prompt that has not started, and it will not run"
@@ -144,7 +144,7 @@ describe("ActionBar", () => {
           sessionStatus="active"
           artifacts={[]}
           capabilities={FULL_CAPABILITIES}
-          queuedPromptCount={3}
+          queuedPromptIds={["m1", "m2", "m3"]}
           onArchive={onArchive}
           triggerRef={{ current: null }}
           onOpenDetails={vi.fn()}
@@ -162,7 +162,9 @@ describe("ActionBar", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: "Discard and archive" }));
       await waitFor(() =>
-        expect(onArchive).toHaveBeenCalledExactlyOnceWith({ discardQueuedPrompts: true })
+        expect(onArchive).toHaveBeenCalledExactlyOnceWith({
+          discardQueuedPromptIds: ["m1", "m2", "m3"],
+        })
       );
     });
   });

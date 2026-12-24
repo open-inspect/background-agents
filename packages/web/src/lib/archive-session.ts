@@ -43,8 +43,8 @@ async function archiveSessionErrorMessage(response: Response): Promise<string> {
 /**
  * Archives a session via the API.
  *
- * Queued prompts refuse the archive unless `discardQueuedPrompts` is set, which callers do only
- * after telling the user that archiving discards them. Returns `true` when the request succeeds.
+ * Queued prompts refuse the archive unless `discardQueuedPromptIds` names every pending prompt, which
+ * callers do only after telling the user that archiving discards those prompts. Returns `true` when the request succeeds.
  * Callers are responsible for updating any client-side caches or navigation state.
  */
 export async function archiveSession(
@@ -56,10 +56,10 @@ export async function archiveSession(
       `/api/sessions/${encodeURIComponent(sessionId)}/archive`,
       {
         method: "POST",
-        ...(options.discardQueuedPrompts
+        ...(options.discardQueuedPromptIds?.length
           ? {
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ discardQueuedPrompts: true }),
+              body: JSON.stringify({ discardQueuedPromptIds: options.discardQueuedPromptIds }),
             }
           : {}),
       }

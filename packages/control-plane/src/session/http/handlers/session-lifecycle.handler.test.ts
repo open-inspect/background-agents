@@ -37,6 +37,11 @@ function createHandler({
     {
       getPendingOrProcessingCount: () => pendingOrProcessing,
       getProcessingMessage: () => (processing ? { id: "running" } : null),
+      listPendingMessagesWithCreatedAt: () =>
+        Array.from({ length: pendingOrProcessing - (processing ? 1 : 0) }, (_, index) => ({
+          id: `p${index + 1}`,
+          created_at: index,
+        })),
     } as MessageRepository,
     { beginTransition, confirmIndexStatus } as unknown as SessionStatusService,
     {} as SessionTitleService,
@@ -91,7 +96,6 @@ describe("SessionLifecycleHandler.archive", () => {
     ["no body", undefined],
     ["an empty body", archiveRequest("")],
     ["an empty object", archiveRequest({})],
-    ["an explicit false", archiveRequest({ discardQueuedPrompts: false })],
   ])("refuses queued work without discarding it for %s", async (_name, request) => {
     const { handler, beginTransition, preserveForArchive, discardPendingPrompts } = createHandler({
       pendingOrProcessing: 2,
@@ -114,7 +118,9 @@ describe("SessionLifecycleHandler.archive", () => {
       createHandler({ pendingOrProcessing: 2 });
     beginTransition.mockResolvedValue(true);
 
-    const response = await handler.archive(archiveRequest({ discardQueuedPrompts: true }));
+    const response = await handler.archive(
+      archiveRequest({ discardQueuedPromptIds: ["p1", "p2"] })
+    );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
@@ -134,13 +140,66 @@ describe("SessionLifecycleHandler.archive", () => {
     );
   });
 
+  it.each([
+    ["an empty confirmation", []],
+    ["a confirmation missing a prompt that arrived since", ["p1"]],
+  ])("refuses, discarding nothing, on %s", async (_name, confirmed) => {
+    const { handler, beginTransition, discardPendingPrompts } = createHandler({
+      pendingOrProcessing: 2,
+    });
+
+    const response = await handler.archive(archiveRequest({ discardQueuedPromptIds: confirmed }));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: "The queued prompts changed since you confirmed discarding them",
+      outcome: "skipped_queued_work",
+    });
+    expect(discardPendingPrompts).not.toHaveBeenCalled();
+    expect(beginTransition).not.toHaveBeenCalled();
+  });
+
+  it("archives when a confirmed prompt has since left the queue", async () => {
+    const { handler, beginTransition, discardPendingPrompts } = createHandler({
+      pendingOrProcessing: 1,
+    });
+    beginTransition.mockResolvedValue(true);
+
+    const response = await handler.archive(
+      archiveRequest({ discardQueuedPromptIds: ["p1", "already-finished"] })
+    );
+
+    expect(response.status).toBe(200);
+    expect(discardPendingPrompts).toHaveBeenCalledOnce();
+  });
+
+  it("reports the committed discard when the index projection is unavailable", async () => {
+    const { handler, beginTransition, confirmIndexStatus } = createHandler({
+      pendingOrProcessing: 2,
+    });
+    beginTransition.mockResolvedValue(true);
+    confirmIndexStatus.mockRejectedValue(new Error("index down"));
+
+    const response = await handler.archive(
+      archiveRequest({ discardQueuedPromptIds: ["p1", "p2"] })
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: "Session archive projection unavailable",
+      discardedPrompts: 2,
+    });
+  });
+
   it("keeps refusing while a prompt is processing, even when asked to discard", async () => {
     const { handler, beginTransition, preserveForArchive, discardPendingPrompts } = createHandler({
       pendingOrProcessing: 2,
       processing: true,
     });
 
-    const response = await handler.archive(archiveRequest({ discardQueuedPrompts: true }));
+    const response = await handler.archive(
+      archiveRequest({ discardQueuedPromptIds: ["p1", "p2"] })
+    );
 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
@@ -158,9 +217,9 @@ describe("SessionLifecycleHandler.archive", () => {
       throw new Error("local status write failed");
     });
 
-    await expect(handler.archive(archiveRequest({ discardQueuedPrompts: true }))).rejects.toThrow(
-      "local status write failed"
-    );
+    await expect(
+      handler.archive(archiveRequest({ discardQueuedPromptIds: ["p1", "p2"] }))
+    ).rejects.toThrow("local status write failed");
 
     expect(publish).not.toHaveBeenCalled();
   });
@@ -171,7 +230,9 @@ describe("SessionLifecycleHandler.archive", () => {
       status: "cancelled",
     });
 
-    const response = await handler.archive(archiveRequest({ discardQueuedPrompts: true }));
+    const response = await handler.archive(
+      archiveRequest({ discardQueuedPromptIds: ["p1", "p2"] })
+    );
 
     expect(response.status).toBe(409);
     expect(discardPendingPrompts).not.toHaveBeenCalled();
@@ -179,7 +240,7 @@ describe("SessionLifecycleHandler.archive", () => {
 
   it.each([
     ["malformed JSON", archiveRequest("{")],
-    ["a non-boolean flag", archiveRequest({ discardQueuedPrompts: "true" })],
+    ["a non-list option", archiveRequest({ discardQueuedPromptIds: "p1" })],
   ])("rejects %s", async (_name, request) => {
     const { handler, beginTransition } = createHandler({ pendingOrProcessing: 1 });
 

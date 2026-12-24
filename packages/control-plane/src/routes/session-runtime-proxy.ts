@@ -8,7 +8,10 @@ import type {
   SessionParticipantProfile,
 } from "@open-inspect/shared/types/sessions";
 import { sessionBudgetUpdateSchema } from "@open-inspect/shared/types/session-api";
-import { sessionArchiveRequestSchema } from "@open-inspect/shared/types/session-archive";
+import {
+  MAX_SESSION_ARCHIVE_REQUEST_BODY_BYTES,
+  sessionArchiveRequestSchema,
+} from "@open-inspect/shared/types/session-archive";
 import {
   redactSessionSnapshotSandboxAccess,
   sessionSnapshotSchema,
@@ -323,8 +326,10 @@ async function readTitleBody(request: Request): Promise<{ title?: string; reject
  */
 async function readArchiveBody(
   request: Request
-): Promise<{ discardQueuedPrompts?: boolean; rejection?: Response }> {
-  const text = await request.text();
+): Promise<{ discardQueuedPromptIds?: string[]; rejection?: Response }> {
+  const bytes = await readBodyCapped(request.body, MAX_SESSION_ARCHIVE_REQUEST_BODY_BYTES);
+  if (bytes === null) return { rejection: error("Request body too large", 413) };
+  const text = new TextDecoder().decode(bytes);
   if (!text.trim()) return {};
   let raw: unknown;
   try {
@@ -334,7 +339,7 @@ async function readArchiveBody(
   }
   const parsed = sessionArchiveRequestSchema.safeParse(raw);
   if (!parsed.success) return { rejection: error(bodyIssue(parsed.error), 400) };
-  return { discardQueuedPrompts: parsed.data.discardQueuedPrompts };
+  return { discardQueuedPromptIds: parsed.data.discardQueuedPromptIds };
 }
 
 function lifecycleProxy(internalPath: SessionInternalPath): ProxyHandler {

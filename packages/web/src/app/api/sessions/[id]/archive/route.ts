@@ -1,20 +1,18 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import {
+  MAX_SESSION_ARCHIVE_REQUEST_BODY_BYTES,
   sessionArchiveRequestSchema,
   type SessionArchiveRequest,
 } from "@open-inspect/shared/types/session-archive";
 import { readBodyCapped } from "@open-inspect/shared/http-body";
 import { controlPlaneUserFetch } from "@/lib/control-plane";
 
-// The only field is a boolean, so a legitimate body is a few dozen bytes.
-const MAX_ARCHIVE_BODY_BYTES = 1024;
-
 /** A bodyless request is a plain archive; a body must carry only what archive understands. */
 async function readArchiveRequest(
   request: NextRequest
 ): Promise<SessionArchiveRequest | "too_large" | null> {
-  const bytes = await readBodyCapped(request.body, MAX_ARCHIVE_BODY_BYTES);
+  const bytes = await readBodyCapped(request.body, MAX_SESSION_ARCHIVE_REQUEST_BODY_BYTES);
   if (bytes === null) return "too_large";
   const text = new TextDecoder().decode(bytes);
   if (!text.trim()) return {};
@@ -25,7 +23,7 @@ async function readArchiveRequest(
     return null;
   }
   const parsed = sessionArchiveRequestSchema.safeParse(raw);
-  return parsed.success ? { discardQueuedPrompts: parsed.data.discardQueuedPrompts } : null;
+  return parsed.success ? { discardQueuedPromptIds: parsed.data.discardQueuedPromptIds } : null;
 }
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {

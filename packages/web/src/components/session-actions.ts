@@ -18,11 +18,11 @@ export interface SessionActionProps {
   artifacts: Artifact[];
   /** Labels PRs on other repositories with their repo in multi-repo sessions. */
   primaryRepo?: { repoOwner: string; repoName: string } | null;
-  /** Receives the discard option only when the user was told archiving discards queued prompts. */
+  /** Receives the prompts to discard only when the user was told archiving discards them. */
   onArchive?: (options: SessionArchiveRequest) => void | Promise<void>;
   onUnarchive?: () => void | Promise<void>;
   /** Prompts waiting to start, which archiving discards. */
-  queuedPromptCount?: number;
+  queuedPromptIds?: readonly string[];
   capabilities: SessionCapabilities;
 }
 
@@ -88,10 +88,10 @@ export function useSessionActionControls({
   sessionStatus,
   onArchive,
   onUnarchive,
-  queuedPromptCount = 0,
+  queuedPromptIds = [],
 }: Pick<
   SessionActionProps,
-  "sessionId" | "sessionStatus" | "onArchive" | "onUnarchive" | "queuedPromptCount"
+  "sessionId" | "sessionStatus" | "onArchive" | "onUnarchive" | "queuedPromptIds"
 >) {
   const [isArchiving, setIsArchiving] = useState(false);
   const [showArchiveDialog, setShowArchiveDialog] = useState(false);
@@ -117,7 +117,10 @@ export function useSessionActionControls({
     setShowArchiveDialog(false);
     setIsArchiving(true);
     try {
-      if (onArchive) await onArchive(queuedPromptCount > 0 ? { discardQueuedPrompts: true } : {});
+      if (onArchive)
+        await onArchive(
+          queuedPromptIds.length > 0 ? { discardQueuedPromptIds: [...queuedPromptIds] } : {}
+        );
     } catch {
       toast.error("Failed to archive session");
     } finally {
@@ -140,7 +143,7 @@ export function useSessionActionControls({
     isArchiving,
     showArchiveDialog,
     setShowArchiveDialog,
-    queuedPromptCount,
+    queuedPromptCount: queuedPromptIds.length,
     handleArchiveToggle,
     handleConfirmArchive,
     handleCopyLink,

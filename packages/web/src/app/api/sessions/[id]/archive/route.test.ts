@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const controlPlaneUserFetch = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/control-plane", () => ({ controlPlaneUserFetch }));
 
+import { MAX_SESSION_ARCHIVE_REQUEST_BODY_BYTES } from "@open-inspect/shared/types/session-archive";
 import { POST } from "./route";
 
 function archiveRequest(body?: string) {
@@ -26,13 +27,13 @@ describe("POST /api/sessions/[id]/archive", () => {
     ["an empty object", "{}", {}],
     [
       "the discard option",
-      JSON.stringify({ discardQueuedPrompts: true }),
-      { discardQueuedPrompts: true },
+      JSON.stringify({ discardQueuedPromptIds: ["m1"] }),
+      { discardQueuedPromptIds: ["m1"] },
     ],
     [
       "nothing but the option",
-      JSON.stringify({ userId: "x", discardQueuedPrompts: true }),
-      { discardQueuedPrompts: true },
+      JSON.stringify({ userId: "x", discardQueuedPromptIds: ["m1"] }),
+      { discardQueuedPromptIds: ["m1"] },
     ],
   ])("forwards %s", async (_name, body, forwarded) => {
     const response = await POST(archiveRequest(body), params);
@@ -46,7 +47,7 @@ describe("POST /api/sessions/[id]/archive", () => {
 
   it.each([
     ["malformed JSON", "{"],
-    ["a non-boolean option", JSON.stringify({ discardQueuedPrompts: "true" })],
+    ["a non-list option", JSON.stringify({ discardQueuedPromptIds: "m1" })],
   ])("rejects %s without calling the control plane", async (_name, body) => {
     const response = await POST(archiveRequest(body), params);
 
@@ -55,7 +56,10 @@ describe("POST /api/sessions/[id]/archive", () => {
   });
 
   it("refuses an oversized body without reading it all or calling the control plane", async () => {
-    const response = await POST(archiveRequest(JSON.stringify({ pad: "x".repeat(2048) })), params);
+    const response = await POST(
+      archiveRequest(JSON.stringify({ pad: "x".repeat(MAX_SESSION_ARCHIVE_REQUEST_BODY_BYTES) })),
+      params
+    );
 
     expect(response.status).toBe(413);
     expect(controlPlaneUserFetch).not.toHaveBeenCalled();

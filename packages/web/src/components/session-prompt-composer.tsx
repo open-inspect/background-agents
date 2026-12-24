@@ -27,7 +27,7 @@ type SessionPromptComposerProps = {
     primaryRepo?: { repoOwner: string; repoName: string } | null;
     onArchive: SessionActionProps["onArchive"];
     onUnarchive: () => void | Promise<void>;
-    queuedPromptCount?: number;
+    queuedPromptIds?: readonly string[];
     capabilities: SessionCapabilities;
     /** Agent harness the session runs on; fixed at create. */
     harness: HarnessId;
@@ -114,7 +114,7 @@ export function SessionPromptComposer({
             primaryRepo={session.primaryRepo}
             onArchive={session.onArchive}
             onUnarchive={session.onUnarchive}
-            queuedPromptCount={session.queuedPromptCount}
+            queuedPromptIds={session.queuedPromptIds}
             capabilities={session.capabilities}
           />
         </div>

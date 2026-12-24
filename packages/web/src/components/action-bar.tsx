@@ -34,7 +34,7 @@ export function ActionBar({
   primaryRepo,
   onArchive,
   onUnarchive,
-  queuedPromptCount,
+  queuedPromptIds,
   capabilities,
 }: ActionBarProps) {
   const { previewArtifact, previewUrl, prLinks, mediaCount } = resolveSessionActions(
@@ -46,7 +46,7 @@ export function ActionBar({
     sessionStatus,
     onArchive,
     onUnarchive,
-    queuedPromptCount,
+    queuedPromptIds,
   });
 
   return (

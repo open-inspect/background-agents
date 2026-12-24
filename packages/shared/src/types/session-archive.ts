@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_UNFINISHED_PROMPTS } from "./prompts";
 
 /** Maximum number of explicitly selected sessions in one archive request. */
 export const MAX_SESSION_ARCHIVE_BATCH_SIZE = 25;
@@ -13,13 +14,20 @@ export const sessionBatchArchiveRequestSchema = z.strictObject({
 
 export type SessionBatchArchiveRequest = z.infer<typeof sessionBatchArchiveRequestSchema>;
 
+/** The only field is a bounded list of IDs, so a larger body is refused before it is parsed. */
+export const MAX_SESSION_ARCHIVE_REQUEST_BODY_BYTES = 4 * 1024;
+
 /**
  * Body of a single-session archive request. Archive refuses while prompts are queued unless the
- * caller explicitly asks to discard the ones that have not started. A prompt that is processing
- * is never discarded.
+ * caller names the pending prompts the user confirmed discarding. A pending prompt outside that
+ * set refuses the archive, so the discard never exceeds what was shown, and a prompt that is
+ * processing is never discarded.
  */
 export const sessionArchiveRequestSchema = z.object({
-  discardQueuedPrompts: z.boolean().optional(),
+  discardQueuedPromptIds: z
+    .array(z.string().min(1).max(256))
+    .max(MAX_UNFINISHED_PROMPTS)
+    .optional(),
 });
 
 export type SessionArchiveRequest = z.infer<typeof sessionArchiveRequestSchema>;

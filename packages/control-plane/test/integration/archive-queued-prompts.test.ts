@@ -9,6 +9,7 @@ import { initNamedSession, queryDO, seedSandboxAuth } from "./helpers";
 
 const AUTH_TOKEN = "archive-queued-token";
 const SANDBOX_ID = "archive-queued-sandbox";
+const ALL_PROMPT_IDS = ["msg-review", "msg-slack", "msg-web"];
 const REVIEW_CONTEXT = JSON.stringify({
   source: "github_review",
   repositoryId: 12345,
@@ -144,7 +145,6 @@ describe("archiving a session with queued prompts", () => {
   it.each([
     ["no body", undefined],
     ["an empty object", {}],
-    ["discard declined", { discardQueuedPrompts: false }],
   ])("is refused with %s, leaving the queue alone", async (_name, body) => {
     const { stub } = await seedWedgedSession("archive-refused");
 
@@ -169,7 +169,7 @@ describe("archiving a session with queued prompts", () => {
       .spyOn(CallbackNotificationService.prototype, "notifyComplete")
       .mockResolvedValue();
 
-    const response = await archive(stub, { discardQueuedPrompts: true });
+    const response = await archive(stub, { discardQueuedPromptIds: ALL_PROMPT_IDS });
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
@@ -198,7 +198,7 @@ describe("archiving a session with queued prompts", () => {
   it("does not revive discarded prompts on unarchive", async () => {
     const { stub } = await seedWedgedSession("archive-unarchive");
     vi.spyOn(CallbackNotificationService.prototype, "notifyComplete").mockResolvedValue();
-    await archive(stub, { discardQueuedPrompts: true });
+    await archive(stub, { discardQueuedPromptIds: ALL_PROMPT_IDS });
 
     const restored = await stub.fetch("http://internal/internal/unarchive", { method: "POST" });
 
@@ -212,6 +212,28 @@ describe("archiving a session with queued prompts", () => {
     ]);
   });
 
+  it("refuses, discarding nothing, when a prompt arrived after the confirmed set", async () => {
+    const { stub } = await seedWedgedSession("archive-unconfirmed");
+    const notifyComplete = vi
+      .spyOn(CallbackNotificationService.prototype, "notifyComplete")
+      .mockResolvedValue();
+
+    const response = await archive(stub, { discardQueuedPromptIds: ["msg-review", "msg-slack"] });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: "The queued prompts changed since you confirmed discarding them",
+      outcome: "skipped_queued_work",
+    });
+    expect(await sessionStatus(stub)).toBe("active");
+    expect((await messages(stub)).map((message) => message.status)).toEqual([
+      "pending",
+      "pending",
+      "pending",
+    ]);
+    expect(notifyComplete).not.toHaveBeenCalled();
+  });
+
   it("keeps refusing while a prompt is processing, and discards nothing", async () => {
     const { stub } = await seedWedgedSession("archive-processing");
     await queryDO(stub, "UPDATE messages SET status = 'processing' WHERE id = 'msg-review'");
@@ -219,7 +241,7 @@ describe("archiving a session with queued prompts", () => {
       .spyOn(CallbackNotificationService.prototype, "notifyComplete")
       .mockResolvedValue();
 
-    const response = await archive(stub, { discardQueuedPrompts: true });
+    const response = await archive(stub, { discardQueuedPromptIds: ALL_PROMPT_IDS });
 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
@@ -238,7 +260,7 @@ describe("archiving a session with queued prompts", () => {
   it("rejects a malformed discard flag without changing anything", async () => {
     const { stub } = await seedWedgedSession("archive-bad-flag");
 
-    const response = await archive(stub, { discardQueuedPrompts: "yes" });
+    const response = await archive(stub, { discardQueuedPromptIds: "yes" });
 
     expect(response.status).toBe(400);
     expect(await sessionStatus(stub)).toBe("active");

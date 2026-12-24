@@ -34,13 +34,15 @@ describe("archiveSession", () => {
       .mockResolvedValue(Response.json({ status: "archived", outcome: "archived" }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(archiveSession("session-1", { discardQueuedPrompts: true })).resolves.toBe(true);
+    await expect(archiveSession("session-1", { discardQueuedPromptIds: ["m1"] })).resolves.toBe(
+      true
+    );
     await expect(archiveSession("session-2", {})).resolves.toBe(true);
 
     expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/sessions/session-1/archive", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ discardQueuedPrompts: true }),
+      body: JSON.stringify({ discardQueuedPromptIds: ["m1"] }),
       mode: "same-origin",
       credentials: "same-origin",
     });
@@ -65,7 +67,9 @@ describe("archiveSession", () => {
       )
     );
 
-    await expect(archiveSession("session-1", { discardQueuedPrompts: true })).resolves.toBe(false);
+    await expect(archiveSession("session-1", { discardQueuedPromptIds: ["m1"] })).resolves.toBe(
+      false
+    );
 
     expect(toast.error).toHaveBeenCalledWith(
       "Cannot archive a session while a prompt is processing"

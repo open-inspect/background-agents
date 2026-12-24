@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_SESSION_ARCHIVE_REQUEST_BODY_BYTES } from "@open-inspect/shared/types/session-archive";
 import { SANDBOX_ERROR_BODY_MAX_BYTES } from "@open-inspect/shared/types/sandbox-events";
 import type { PermissionId } from "@open-inspect/shared/rbac";
 import { BUILT_IN_ROLE_REGISTRY } from "@open-inspect/shared/rbac";
@@ -655,14 +656,9 @@ describe("session runtime proxy routes", () => {
       ["a bodyless request", {}, {}],
       ["an empty object", { body: "{}" }, {}],
       [
-        "the discard option",
-        { body: JSON.stringify({ discardQueuedPrompts: true }) },
-        { discardQueuedPrompts: true },
-      ],
-      [
-        "an explicit decline",
-        { body: JSON.stringify({ discardQueuedPrompts: false }) },
-        { discardQueuedPrompts: false },
+        "the confirmed prompts",
+        { body: JSON.stringify({ discardQueuedPromptIds: ["m1", "m2"] }) },
+        { discardQueuedPromptIds: ["m1", "m2"] },
       ],
       ["only the option it defines", { body: JSON.stringify({ userId: "someone" }) }, {}],
     ])("forwards %s to the runtime", async (_name, init, forwarded) => {
@@ -675,11 +671,21 @@ describe("session runtime proxy routes", () => {
 
     it.each([
       ["malformed JSON", "{"],
-      ["a non-boolean option", JSON.stringify({ discardQueuedPrompts: "true" })],
+      ["a non-list option", JSON.stringify({ discardQueuedPromptIds: "m1" })],
     ])("rejects %s without reaching the runtime", async (_name, body) => {
       const { response, fetch } = await archive({ headers: JSON_HEADERS, body });
 
       expect(response.status).toBe(400);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("refuses an oversized body without reaching the runtime", async () => {
+      const { response, fetch } = await archive({
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ pad: "x".repeat(MAX_SESSION_ARCHIVE_REQUEST_BODY_BYTES) }),
+      });
+
+      expect(response.status).toBe(413);
       expect(fetch).not.toHaveBeenCalled();
     });
 
@@ -690,7 +696,7 @@ describe("session runtime proxy routes", () => {
         new Request("https://test.local/sessions/session-1/archive", {
           method: "POST",
           headers: JSON_HEADERS,
-          body: JSON.stringify({ discardQueuedPrompts: true }),
+          body: JSON.stringify({ discardQueuedPromptIds: ["m1"] }),
         }),
         createEnv(fetch, { permissions: ["sessions.read"] })
       );

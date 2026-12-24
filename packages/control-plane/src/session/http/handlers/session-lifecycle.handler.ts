@@ -191,7 +191,8 @@ export class SessionLifecycleHandler {
     // The checks and the commit below share one synchronous turn: nothing may start a prompt
     // between them.
     if (this.messageRepository.getPendingOrProcessingCount() > 0) {
-      if (!body.discardQueuedPrompts) {
+      const confirmed = body.discardQueuedPromptIds;
+      if (!confirmed) {
         return archiveResponse("skipped_queued_work", {
           error: "Cannot archive a session with queued work",
         });
@@ -199,6 +200,16 @@ export class SessionLifecycleHandler {
       if (this.messageRepository.getProcessingMessage()) {
         return archiveResponse("skipped_queued_work", {
           error: "Cannot archive a session while a prompt is processing",
+        });
+      }
+      const confirmedIds = new Set(confirmed);
+      if (
+        this.messageRepository
+          .listPendingMessagesWithCreatedAt()
+          .some((message) => !confirmedIds.has(message.id))
+      ) {
+        return archiveResponse("skipped_queued_work", {
+          error: "The queued prompts changed since you confirmed discarding them",
         });
       }
     }
@@ -214,7 +225,11 @@ export class SessionLifecycleHandler {
     try {
       await this.statusService.confirmIndexStatus("archived");
     } catch {
-      return Response.json({ error: "Session archive projection unavailable" }, { status: 503 });
+      // The discard has committed and been published; only the index projection is behind.
+      return Response.json(
+        { error: "Session archive projection unavailable", discardedPrompts: discard.count },
+        { status: 503 }
+      );
     }
 
     return archiveResponse(session.status === "archived" ? "already_archived" : "archived", {
