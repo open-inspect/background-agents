@@ -124,11 +124,26 @@ export async function readResponseBytesWithinLimit(
 }
 
 /**
+ * Classify a failure to finish reading a response body: a stalled or dropped
+ * connection, so transient. The provider had already answered, so a request that
+ * creates something may have succeeded. Retry only reads on this error alone.
+ */
+export function responseBodyError(context: string, error: unknown): SourceControlProviderError {
+  return new SourceControlProviderError(
+    `${context}: ${error instanceof Error ? error.message : String(error)}`,
+    "transient",
+    undefined,
+    error instanceof Error ? error : undefined
+  );
+}
+
+/**
  * Parse a provider API response body against its wire schema.
  *
  * A body that is not JSON or does not match the schema throws a permanent
  * SourceControlProviderError naming the offending fields — provider/schema
  * drift must fail loudly rather than flow onward as apparently-valid state.
+ * A body that could not be read to its end throws a transient one.
  */
 export async function parseProviderResponse<Schema extends z.ZodType>(
   response: Response,
@@ -138,7 +153,8 @@ export async function parseProviderResponse<Schema extends z.ZodType>(
   let raw: unknown;
   try {
     raw = await response.json();
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw responseBodyError(context, error);
     throw new SourceControlProviderError(`${context}: response body is not JSON`, "permanent");
   }
 

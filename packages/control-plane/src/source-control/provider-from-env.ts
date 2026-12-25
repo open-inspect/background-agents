@@ -30,5 +30,15 @@ export function createSourceControlProviderFromEnv(env: Env): SourceControlProvi
           },
         }
       : {}),
+    ...(env.BITBUCKET_ACCESS_TOKEN
+      ? {
+          bitbucket: {
+            branchesCache,
+            accessToken: env.BITBUCKET_ACCESS_TOKEN,
+            workspace: env.BITBUCKET_WORKSPACE ?? "",
+            userAgent,
+          },
+        }
+      : {}),
   });
 }

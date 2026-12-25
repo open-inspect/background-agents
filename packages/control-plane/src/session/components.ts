@@ -15,7 +15,7 @@ import { SessionMcpContext } from "./mcp-context";
  * Everything is constructed eagerly, including the two provider factories.
  * Both throw on misconfigured deployments (`createSandboxProviderFromEnv` on
  * missing provider credentials, `createSourceControlProviderFromEnv` on an
- * invalid `SCM_PROVIDER`, GitLab without a token, or Bitbucket) — and that
+ * invalid `SCM_PROVIDER`, or GitLab or Bitbucket without credentials) — and that
  * throw is deliberate: a misconfigured deployment fails every session request
  * at initialization, before any session state is written, instead of running
  * degraded and surfacing the error at the first spawn or PR operation.
