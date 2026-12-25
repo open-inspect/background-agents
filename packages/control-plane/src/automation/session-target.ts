@@ -5,6 +5,7 @@ import type { Logger } from "../logger";
 import type { RequestContext } from "../routes/shared";
 import { EnvironmentStore } from "../db/environments";
 import { resolveEnvironmentTarget, resolveSessionRepositories } from "../repos/resolve";
+import { assertAutomationRepositoriesSupported } from "./scm-support";
 
 /**
  * The repository fields of a run's SessionInitInput, ready to spread into the
@@ -32,6 +33,9 @@ export interface AutomationSessionTarget {
  * - Otherwise: the run's firing-time repository snapshot (null fields for
  *   repo-less runs); the automation's live selection may already have been
  *   edited past it.
+ *
+ * Throws when the run opens repositories the deployment's provider cannot
+ * serve to a sandbox, which also covers a retry of a run resolved earlier.
  */
 export async function resolveAutomationSessionTarget(
   env: Env,
@@ -39,6 +43,8 @@ export async function resolveAutomationSessionTarget(
   ctx: RequestContext,
   log: Logger
 ): Promise<AutomationSessionTarget> {
+  if (run.environment_id || run.repo_owner) assertAutomationRepositoriesSupported(env);
+
   if (run.environment_id) {
     const environmentInputs = await resolveEnvironmentTarget(
       new EnvironmentStore(ctx.db),
