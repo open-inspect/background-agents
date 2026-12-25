@@ -1012,13 +1012,24 @@ Optional variables:
   `generated_worker_secrets` in the Terraform outputs).
 
 - `SCM_PROVIDER` - Source control provider for this deployment (`github`, `bitbucket`, or `gitlab`,
-  default: `github`). `bitbucket` returns explicit `501 Not Implemented` responses until
-  implemented.
+  default: `github`). With `bitbucket`, importing skills from a repository, assigning skills to
+  repositories, repository memories, and granting a team every repository work. Granting a team a
+  single repository does not work yet, because choosing one needs the repository listing. Repository
+  listing, sessions and sandbox git credentials still return explicit `501 Not Implemented`
+  responses, and automations that open a repository or environment fail without starting a session.
+  Scheduled image rebuilds are skipped.
 - `GITLAB_ACCESS_TOKEN` - Personal Access Token for GitLab API access (required when
   `SCM_PROVIDER=gitlab`). Must have `read_api` scope for reads and `api` scope to create merge
   requests and push branches.
 - `GITLAB_NAMESPACE` - GitLab group namespace to scope repository listing (optional). When set,
   `GET /repos` lists projects within the group instead of all projects the token has access to.
+- `BITBUCKET_ACCESS_TOKEN` - Bitbucket Cloud repository, project, or workspace access token
+  (required when `SCM_PROVIDER=bitbucket`). Must have the `repository:write` and `pullrequest:write`
+  scopes. Sandboxes do not receive this token yet, because sandbox git credentials do not support
+  Bitbucket.
+- `BITBUCKET_WORKSPACE` - Slug of the Bitbucket workspace this deployment serves (required when
+  `SCM_PROVIDER=bitbucket`). Repositories outside it are treated as inaccessible, and so are public
+  repositories that the token has no explicit write access to.
 
 See
 [scripts/cloudflare-deploy/deploy.env.example](../../scripts/cloudflare-deploy/deploy.env.example)

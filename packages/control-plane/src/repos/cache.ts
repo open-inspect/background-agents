@@ -13,7 +13,12 @@ export const REPOS_CACHE_KEY = "repos:list:v3";
 export async function reposCacheIdentity(
   env: Pick<
     Env,
-    "SCM_PROVIDER" | "GITHUB_APP_INSTALLATION_ID" | "GITLAB_NAMESPACE" | "GITLAB_ACCESS_TOKEN"
+    | "SCM_PROVIDER"
+    | "GITHUB_APP_INSTALLATION_ID"
+    | "GITLAB_NAMESPACE"
+    | "GITLAB_ACCESS_TOKEN"
+    | "BITBUCKET_WORKSPACE"
+    | "BITBUCKET_ACCESS_TOKEN"
   >
 ): Promise<string> {
   const provider = resolveScmProviderFromEnv(env.SCM_PROVIDER);
@@ -21,6 +26,9 @@ export async function reposCacheIdentity(
   if (provider === "github") identity = [provider, env.GITHUB_APP_INSTALLATION_ID ?? ""];
   if (provider === "gitlab") {
     identity = [provider, env.GITLAB_NAMESPACE ?? "", env.GITLAB_ACCESS_TOKEN ?? ""];
+  }
+  if (provider === "bitbucket") {
+    identity = [provider, env.BITBUCKET_WORKSPACE ?? "", env.BITBUCKET_ACCESS_TOKEN ?? ""];
   }
   return await sha256Hex(JSON.stringify(identity));
 }
@@ -47,6 +55,8 @@ export async function readCachedInstallationRepositories(
     | "GITHUB_APP_INSTALLATION_ID"
     | "GITLAB_NAMESPACE"
     | "GITLAB_ACCESS_TOKEN"
+    | "BITBUCKET_WORKSPACE"
+    | "BITBUCKET_ACCESS_TOKEN"
   >
 ): Promise<InstallationRepository[]> {
   const scmIdentity = await reposCacheIdentity(env);

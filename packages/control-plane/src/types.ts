@@ -55,6 +55,10 @@ export interface EnvConfig {
   GITLAB_ACCESS_TOKEN?: string;
   GITLAB_NAMESPACE?: string; // Group namespace to scope repository listing
 
+  // Bitbucket Cloud secrets (for git operations and API access when SCM_PROVIDER=bitbucket)
+  BITBUCKET_ACCESS_TOKEN?: string;
+  BITBUCKET_WORKSPACE?: string; // Workspace slug every repository must belong to
+
   // Variables
   DEPLOYMENT_NAME: string;
   APP_NAME?: string; // Display name for user-visible UI, PR footers, and HTTP User-Agent headers
