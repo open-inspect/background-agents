@@ -4,6 +4,7 @@ import type { Team } from "@open-inspect/shared/types/teams";
 import type { AutomationRow, AutomationRunRow } from "../db/automation-store";
 import type { RequestContext } from "../routes/shared";
 import { createLogger } from "../logger";
+import { UnsupportedScmProviderError } from "../automation/scm-support";
 import { HarnessAdmissionError } from "../harness-admission";
 import { ProviderAccountSelectionPolicyError } from "../model-provider-accounts/selection-policy";
 import {
@@ -284,6 +285,14 @@ describe("AutomationRunLaunchService", () => {
     expect(deps.store.claimRunSession).not.toHaveBeenCalled();
     expect(deps.store.failLaunchOrRetry).not.toHaveBeenCalled();
     expect(child.status).toBe("failed");
+  });
+
+  it("does not retry a run whose SCM provider cannot open its repositories", async () => {
+    const { deps, service, child, input } = launcherHarness();
+    deps.sessions.create.mockRejectedValue(new UnsupportedScmProviderError("unsupported provider"));
+    await service.launch(automation, child, input);
+    expect(deps.store.failLaunchOrRetry).not.toHaveBeenCalled();
+    expect(child).toMatchObject({ status: "failed", failure_reason: "unsupported provider" });
   });
 
   it("records revoked authority as unauthorized without retrying", async () => {

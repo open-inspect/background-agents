@@ -2,6 +2,7 @@ import type { AutomationRepositoryInsert } from "../db/automation-store";
 import type { Env } from "../types";
 import { createSourceControlProviderFromEnv, type SourceControlProvider } from "../source-control";
 import { DEFAULT_BASE_BRANCH } from "../repos/default-branch";
+import { assertAutomationRepositoriesSupported } from "./scm-support";
 
 /** A repository resolved for one firing: access checked, branch defaulted. */
 interface ResolvedAutomationRepository {
@@ -28,7 +29,8 @@ export interface AutomationRepositoryResolution {
 /**
  * Resolve an automation's selected repositories concurrently at firing time.
  * One inaccessible repository never blocks its siblings — it resolves to an
- * error entry and the caller pre-fails that child run.
+ * error entry and the caller pre-fails that child run. A provider that cannot
+ * serve sandboxes fails every repository the same way.
  */
 export async function resolveAutomationRepositories(
   env: Env,
@@ -36,6 +38,13 @@ export async function resolveAutomationRepositories(
   sourceControlProvider?: SourceControlProvider
 ): Promise<AutomationRepositoryResolution[]> {
   if (repositories.length === 0) return [];
+
+  try {
+    assertAutomationRepositoriesSupported(env);
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    return repositories.map((requested) => ({ requested, repository: null, error }));
+  }
 
   const provider = sourceControlProvider ?? createSourceControlProviderFromEnv(env);
 
