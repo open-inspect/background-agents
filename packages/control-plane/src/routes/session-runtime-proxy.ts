@@ -9,6 +9,10 @@ import type {
 } from "@open-inspect/shared/types/sessions";
 import { sessionBudgetUpdateSchema } from "@open-inspect/shared/types/session-api";
 import {
+  MAX_SESSION_ARCHIVE_REQUEST_BODY_BYTES,
+  sessionArchiveRequestSchema,
+} from "@open-inspect/shared/types/session-archive";
+import {
   redactSessionSnapshotSandboxAccess,
   sessionSnapshotSchema,
 } from "@open-inspect/shared/types/server-messages";
@@ -38,7 +42,7 @@ import {
   SCM_AGNOSTIC_USER_OR_SERVICE_ROUTE,
   SCM_CREDENTIALS_ROUTE,
 } from "./shared";
-import { parseBody, parseJsonBody } from "./body";
+import { bodyIssue, parseBody, parseJsonBody } from "./body";
 import { type SessionRouteContext, dispatchSession } from "./session-route";
 import { canManageSessionBudget } from "../session/budget-authorization";
 
@@ -316,6 +320,28 @@ async function readTitleBody(request: Request): Promise<{ title?: string; reject
   return { title: body.title };
 }
 
+/**
+ * Archive accepts a bodyless request, and forwards only the one option it defines: what else the
+ * caller sent is not the runtime's to read.
+ */
+async function readArchiveBody(
+  request: Request
+): Promise<{ discardQueuedPromptIds?: string[]; rejection?: Response }> {
+  const bytes = await readBodyCapped(request.body, MAX_SESSION_ARCHIVE_REQUEST_BODY_BYTES);
+  if (bytes === null) return { rejection: error("Request body too large", 413) };
+  const text = new TextDecoder().decode(bytes);
+  if (!text.trim()) return {};
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { rejection: error("Invalid JSON body", 400) };
+  }
+  const parsed = sessionArchiveRequestSchema.safeParse(raw);
+  if (!parsed.success) return { rejection: error(bodyIssue(parsed.error), 400) };
+  return { discardQueuedPromptIds: parsed.data.discardQueuedPromptIds };
+}
+
 function lifecycleProxy(internalPath: SessionInternalPath): ProxyHandler {
   return async (request, _env, params, ctx) => {
     let body = {};
@@ -323,6 +349,11 @@ function lifecycleProxy(internalPath: SessionInternalPath): ProxyHandler {
       const { title, rejection } = await readTitleBody(request);
       if (rejection) return rejection;
       body = { title };
+    }
+    if (internalPath === SessionInternalPaths.archive) {
+      const { rejection, ...archive } = await readArchiveBody(request);
+      if (rejection) return rejection;
+      body = archive;
     }
 
     return ctx.sessionRuntime.fetch(params.id, internalPath, {

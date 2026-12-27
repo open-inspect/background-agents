@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_SESSION_ARCHIVE_REQUEST_BODY_BYTES } from "@open-inspect/shared/types/session-archive";
 import { SANDBOX_ERROR_BODY_MAX_BYTES } from "@open-inspect/shared/types/sandbox-events";
 import type { PermissionId } from "@open-inspect/shared/rbac";
 import { BUILT_IN_ROLE_REGISTRY } from "@open-inspect/shared/rbac";
@@ -635,6 +636,74 @@ describe("session runtime proxy routes", () => {
       error: "Field 'userId' is not accepted from verified callers",
     });
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  describe("archive", () => {
+    async function archive(init: RequestInit) {
+      const requests: Request[] = [];
+      const fetch = vi.fn(async (request: Request) => {
+        requests.push(request);
+        return Response.json({ status: "archived" });
+      });
+      const response = await dispatch(
+        new Request("https://test.local/sessions/session-1/archive", { method: "POST", ...init }),
+        createEnv(fetch)
+      );
+      return { response, requests, fetch };
+    }
+
+    it.each([
+      ["a bodyless request", {}, {}],
+      ["an empty object", { body: "{}" }, {}],
+      [
+        "the confirmed prompts",
+        { body: JSON.stringify({ discardQueuedPromptIds: ["m1", "m2"] }) },
+        { discardQueuedPromptIds: ["m1", "m2"] },
+      ],
+      ["only the option it defines", { body: JSON.stringify({ userId: "someone" }) }, {}],
+    ])("forwards %s to the runtime", async (_name, init, forwarded) => {
+      const { response, requests } = await archive({ headers: JSON_HEADERS, ...init });
+
+      expect(response.status).toBe(200);
+      expect(new URL(requests[0].url).pathname).toBe(SessionInternalPaths.archive);
+      await expect(requests[0].json()).resolves.toEqual(forwarded);
+    });
+
+    it.each([
+      ["malformed JSON", "{"],
+      ["a non-list option", JSON.stringify({ discardQueuedPromptIds: "m1" })],
+    ])("rejects %s without reaching the runtime", async (_name, body) => {
+      const { response, fetch } = await archive({ headers: JSON_HEADERS, body });
+
+      expect(response.status).toBe(400);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("refuses an oversized body without reaching the runtime", async () => {
+      const { response, fetch } = await archive({
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ pad: "x".repeat(MAX_SESSION_ARCHIVE_REQUEST_BODY_BYTES) }),
+      });
+
+      expect(response.status).toBe(413);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("keeps archiving under the lifecycle permission, discarding included", async () => {
+      const fetch = vi.fn(async () => Response.json({ status: "archived" }));
+
+      const response = await dispatch(
+        new Request("https://test.local/sessions/session-1/archive", {
+          method: "POST",
+          headers: JSON_HEADERS,
+          body: JSON.stringify({ discardQueuedPromptIds: ["m1"] }),
+        }),
+        createEnv(fetch, { permissions: ["sessions.read"] })
+      );
+
+      expect(response.status).toBe(403);
+      expect(fetch).not.toHaveBeenCalled();
+    });
   });
 
   it("only rewrites runtime 404 responses to the configured not-found response", async () => {

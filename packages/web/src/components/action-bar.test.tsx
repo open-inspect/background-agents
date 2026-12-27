@@ -80,6 +80,117 @@ describe("ActionBar", () => {
     expect(screen.getByRole("button", { name: "More session actions" })).toBeInTheDocument();
   });
 
+  describe("archiving", () => {
+    function renderActionBar(props: { queuedPromptIds?: string[]; onArchive?: () => void }) {
+      render(
+        <ActionBar
+          sessionId="session-1"
+          sessionStatus="active"
+          artifacts={[]}
+          capabilities={FULL_CAPABILITIES}
+          {...props}
+        />
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    }
+
+    it("confirms a plain archive without mentioning queued prompts", async () => {
+      const onArchive = vi.fn();
+      renderActionBar({ queuedPromptIds: [], onArchive });
+
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveTextContent("Archive this session?");
+      expect(dialog).not.toHaveTextContent(/discard/i);
+
+      fireEvent.click(screen.getByRole("button", { name: "Archive", hidden: false }));
+      await waitFor(() => expect(onArchive).toHaveBeenCalledExactlyOnceWith({}));
+    });
+
+    it("says archiving discards queued prompts before it does, and asks to discard them", async () => {
+      const onArchive = vi.fn();
+      renderActionBar({ queuedPromptIds: ["m1", "m2"], onArchive });
+
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveTextContent(
+        "Archiving discards 2 queued prompts that have not started, and they will not run if the session is restored."
+      );
+      // Nothing is sent until the user confirms.
+      expect(onArchive).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Discard and archive" }));
+      await waitFor(() =>
+        expect(onArchive).toHaveBeenCalledExactlyOnceWith({ discardQueuedPromptIds: ["m1", "m2"] })
+      );
+    });
+
+    it("discards the prompts the dialog warned about, not ones that replaced them", async () => {
+      const onArchive = vi.fn();
+      const props = {
+        sessionId: "session-1",
+        sessionStatus: "active" as const,
+        artifacts: [],
+        capabilities: FULL_CAPABILITIES,
+        onArchive,
+      };
+      const { rerender } = render(<ActionBar {...props} queuedPromptIds={["a"]} />);
+      fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+      expect(await screen.findByRole("alertdialog")).toHaveTextContent("1 queued prompt");
+
+      // Another client removes A and queues B while the dialog is open.
+      rerender(<ActionBar {...props} queuedPromptIds={["b"]} />);
+      fireEvent.click(screen.getByRole("button", { name: "Discard and archive" }));
+
+      await waitFor(() =>
+        expect(onArchive).toHaveBeenCalledExactlyOnceWith({ discardQueuedPromptIds: ["a"] })
+      );
+    });
+
+    it("does not archive when the user backs out of the warning", async () => {
+      const onArchive = vi.fn();
+      renderActionBar({ queuedPromptIds: ["m1"], onArchive });
+
+      expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+        "Archiving discards 1 queued prompt that has not started, and it will not run"
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      expect(onArchive).not.toHaveBeenCalled();
+    });
+
+    it("carries the warning into the mobile menu", async () => {
+      const onArchive = vi.fn();
+      render(
+        <MobileSessionActions
+          sessionId="session-1"
+          sessionStatus="active"
+          artifacts={[]}
+          capabilities={FULL_CAPABILITIES}
+          queuedPromptIds={["m1", "m2", "m3"]}
+          onArchive={onArchive}
+          triggerRef={{ current: null }}
+          onOpenDetails={vi.fn()}
+          onOpenMedia={vi.fn()}
+        />
+      );
+      fireEvent.pointerDown(screen.getByRole("button", { name: "Session actions" }), {
+        button: 0,
+        ctrlKey: false,
+      });
+      fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
+
+      expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+        "Archiving discards 3 queued prompts"
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Discard and archive" }));
+      await waitFor(() =>
+        expect(onArchive).toHaveBeenCalledExactlyOnceWith({
+          discardQueuedPromptIds: ["m1", "m2", "m3"],
+        })
+      );
+    });
+  });
+
   it("renders View PR for hydrated PR artifacts", () => {
     render(
       <ActionBar

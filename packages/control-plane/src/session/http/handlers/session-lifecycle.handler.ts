@@ -2,11 +2,14 @@ import type { SandboxCancellation } from "../../../sandbox/lifecycle/ports";
 import type { SessionStatus } from "@open-inspect/shared/types/sessions";
 import {
   SESSION_ARCHIVE_HTTP_STATUS,
+  sessionArchiveRequestSchema,
   type SessionArchiveOutcome,
+  type SessionArchiveRequest,
 } from "@open-inspect/shared/types/session-archive";
 import type { SessionCoreRepository } from "../../session-core-repository";
 import type { SandboxStateReader } from "../../sandbox-ports";
 import type { MessageRepository } from "../../message-repository";
+import type { PendingPromptDiscard } from "../../message-queue";
 import type { SessionStatusService } from "../../session-status-service";
 import type { SessionTitleService } from "../../title-service";
 import { resolvePublicSessionId } from "../../public-session-id";
@@ -27,10 +30,26 @@ function isCancellable(status: SessionStatus): boolean {
   return !isSessionInactive(status);
 }
 
+const ARCHIVE_DISCARDED_PROMPT_ERROR = "Session was archived before this prompt started";
+
+/** A bodyless request is a plain archive; anything else must match the schema. */
+async function readArchiveRequest(
+  request: Request | undefined
+): Promise<SessionArchiveRequest | null> {
+  const text = request ? await request.text() : "";
+  if (!text.trim()) return {};
+  try {
+    const parsed = sessionArchiveRequestSchema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Preserve the legacy response fields while deriving status from the shared decision. */
 function archiveResponse(
   outcome: SessionArchiveOutcome,
-  fields: { error: string } | { status: "archived" }
+  fields: { error: string } | { status: "archived"; discardedPrompts: number }
 ): Response {
   return Response.json({ ...fields, outcome }, { status: SESSION_ARCHIVE_HTTP_STATUS[outcome] });
 }
@@ -68,7 +87,8 @@ export class SessionLifecycleHandler {
     private readonly titleService: SessionTitleService,
     private readonly sandboxLifecycle: SandboxCancellation,
     private readonly durableObjectId: string,
-    private readonly cancelSession: () => Promise<void>
+    private readonly cancelSession: () => Promise<void>,
+    private readonly discardPendingPrompts: (error: string) => PendingPromptDiscard
   ) {}
 
   getState(): Response {
@@ -143,8 +163,20 @@ export class SessionLifecycleHandler {
     return Response.json({ title: result.title });
   }
 
-  /** Archive the session after route-level lifecycle authorization has succeeded. */
-  async archive(): Promise<Response> {
+  /**
+   * Archive the session after route-level lifecycle authorization has succeeded.
+   *
+   * Queued work refuses an archive unless the caller asks to discard it, and a prompt that is
+   * processing refuses it either way: that work is running, and only a stop or its own end
+   * settles it. A discarding archive closes the pending prompts and commits `archived` in one
+   * transaction, so no prompt can dispatch between the two.
+   */
+  async archive(request?: Request): Promise<Response> {
+    const body = await readArchiveRequest(request);
+    if (!body) {
+      return Response.json({ error: "Invalid request body" }, { status: 400 });
+    }
+
     const session = this.sessionCoreRepository.getSession();
     if (!session) {
       return Response.json({ error: "Session not found" }, { status: 404 });
@@ -156,26 +188,55 @@ export class SessionLifecycleHandler {
       });
     }
 
+    // The checks and the commit below share one synchronous turn: nothing may start a prompt
+    // between them.
     if (this.messageRepository.getPendingOrProcessingCount() > 0) {
-      return archiveResponse("skipped_queued_work", {
-        error: "Cannot archive a session with queued work",
-      });
+      const confirmed = body.discardQueuedPromptIds;
+      if (!confirmed) {
+        return archiveResponse("skipped_queued_work", {
+          error: "Cannot archive a session with queued work",
+        });
+      }
+      if (this.messageRepository.getProcessingMessage()) {
+        return archiveResponse("skipped_queued_work", {
+          error: "Cannot archive a session while a prompt is processing",
+        });
+      }
+      const confirmedIds = new Set(confirmed);
+      if (
+        this.messageRepository
+          .listPendingMessagesWithCreatedAt()
+          .some((message) => !confirmedIds.has(message.id))
+      ) {
+        return archiveResponse("skipped_queued_work", {
+          error: "The queued prompts changed since you confirmed discarding them",
+        });
+      }
     }
 
     // Commit archived before starting preservation, but do not await its index
     // projection: reconnects must see draining in the same turn.
-    await Promise.all([
-      this.statusService.beginTransition("archived"),
-      this.sandboxLifecycle.preserveForArchive(),
-    ]);
+    // The projections reach stores a rollback cannot undo, so they start only after the commit.
+    const { discard, startProjection } = this.sessionCoreRepository.transaction(() => ({
+      discard: this.discardPendingPrompts(ARCHIVE_DISCARDED_PROMPT_ERROR),
+      startProjection: this.statusService.prepareTransition("archived"),
+    }));
+    const projection = startProjection();
+    discard.publish();
+    await Promise.all([projection, this.sandboxLifecycle.preserveForArchive()]);
     try {
       await this.statusService.confirmIndexStatus("archived");
     } catch {
-      return Response.json({ error: "Session archive projection unavailable" }, { status: 503 });
+      // The discard has committed and been published; only the index projection is behind.
+      return Response.json(
+        { error: "Session archive projection unavailable", discardedPrompts: discard.count },
+        { status: 503 }
+      );
     }
 
     return archiveResponse(session.status === "archived" ? "already_archived" : "archived", {
       status: "archived",
+      discardedPrompts: discard.count,
     });
   }
 

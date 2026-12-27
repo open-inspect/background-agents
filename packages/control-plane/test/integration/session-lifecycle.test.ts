@@ -146,8 +146,9 @@ describe("POST /internal/unarchive", () => {
   // The handler unit test mocks the settle service, so these are what actually
   // pin each message state to the status it produces.
   // Only terminal message states appear here: a session with a pending or
-  // processing message cannot be archived at all (the archive handler 409s), so
-  // an archived session always has zero queued work.
+  // processing message cannot be archived unless the caller asks to discard the pending
+  // ones (the archive handler 409s otherwise, and always while one is processing), so an
+  // archived session always has zero queued work.
   it.each([["failed", "failed"]] as const)(
     "unarchive settles a %s message to %s",
     async (messageStatus, expected) => {

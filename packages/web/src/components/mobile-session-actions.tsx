@@ -172,6 +172,7 @@ export function MobileSessionActions({
           open={controls.showArchiveDialog}
           onOpenChange={controls.setShowArchiveDialog}
           onConfirm={controls.handleConfirmArchive}
+          queuedPromptCount={controls.queuedPromptCount}
         />
       )}
     </>

@@ -65,7 +65,7 @@ import { getAvatarUrl } from "./participant-service";
 import { resolveParticipantName } from "./participant-name";
 import type { AlarmScheduler, BackgroundTasks, SessionWebSocket } from "../platform-ports";
 import type { ExecutionStopCoordinator } from "./execution-stop-coordinator";
-import type { MessageFailureService } from "./message-failure-service";
+import type { MessageFailureService, RecordedMessageFailure } from "./message-failure-service";
 import { sandboxBootPhaseLogFields } from "../sandbox/boot-phase";
 import { resolveGitAuthorIdentity } from "./identity";
 import { validateReasoningEffort } from "./reasoning-effort";
@@ -93,6 +93,12 @@ type LookupAutofixResponse = Extract<GitHubAutofixSessionResponse, { kind: "foun
 type UserMessageEventWithOrigin = Extract<SandboxEvent, { type: "user_message" }> & {
   origin?: GitHubAutofixOrigin;
 };
+
+/** Pending prompts closed in storage, whose callbacks and clients are told by `publish`. */
+export interface PendingPromptDiscard {
+  count: number;
+  publish: () => void;
+}
 
 export class SessionNotPromptableError extends Error {
   constructor(readonly sessionStatus: SessionRow["status"]) {
@@ -891,6 +897,29 @@ export class SessionMessageQueue {
     this.broadcastPromptQueue();
     const sandboxWs = this.wsManager.getSandboxSocket();
     if (sandboxWs) this.wsManager.send(sandboxWs, { type: "stop" });
+  }
+
+  /**
+   * Fail every pending prompt without touching the one processing. Synchronous so the caller can
+   * commit it in the same transaction as the status change that makes them undispatchable; nothing
+   * is announced until `publish`, which runs once that has committed. Each prompt then settles
+   * like any failed one: its callback (Slack, Linear, a GitHub review's commit status, an
+   * automation run) is told it failed, and unarchiving finds it terminal rather than queued.
+   */
+  discardPendingPrompts(error: string): PendingPromptDiscard {
+    const now = Date.now();
+    const failures: RecordedMessageFailure[] = [];
+    for (const message of this.messageRepository.listPendingMessagesWithCreatedAt()) {
+      const failure = this.messageFailures.record(message.id, error, now, "pending");
+      if (failure) failures.push(failure);
+    }
+    return {
+      count: failures.length,
+      publish: () => {
+        for (const failure of failures) this.messageFailures.deliver(failure);
+        if (failures.length > 0) this.broadcastPromptQueue();
+      },
+    };
   }
 
   /**

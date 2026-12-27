@@ -2769,6 +2769,81 @@ describe("SessionMessageQueue", () => {
     );
   });
 
+  describe("discardPendingPrompts", () => {
+    it("closes every pending prompt without touching the processing one, announcing only on publish", async () => {
+      const h = buildQueue();
+      h.repository.listPendingMessagesWithCreatedAt.mockReturnValue([
+        { id: "msg-review", created_at: 700 },
+        { id: "msg-web", created_at: 800 },
+      ]);
+      h.repository.getProcessingMessageWithCreatedAt.mockReturnValue({
+        id: "msg-processing",
+        created_at: 600,
+      });
+
+      const discard = h.queue.discardPendingPrompts("Session was archived");
+
+      expect(discard.count).toBe(2);
+      expect(h.repository.recordMessageCompletion).toHaveBeenCalledTimes(2);
+      expect(h.repository.recordMessageCompletion).toHaveBeenCalledWith(
+        expect.objectContaining({ messageId: "msg-review", success: false }),
+        expect.any(Number),
+        "pending"
+      );
+      expect(h.repository.recordMessageCompletion).not.toHaveBeenCalledWith(
+        expect.objectContaining({ messageId: "msg-processing" }),
+        expect.any(Number),
+        expect.anything()
+      );
+      // Recorded in storage, but nothing is told until the caller's commit succeeds.
+      await h.backgroundTasks.settle();
+      expect(h.callbackService.notifyComplete).not.toHaveBeenCalled();
+      expect(h.broadcast).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "prompt_queue_updated" })
+      );
+
+      discard.publish();
+      await h.backgroundTasks.settle();
+
+      expect(h.callbackService.notifyComplete).toHaveBeenCalledWith(
+        "msg-review",
+        false,
+        "Session was archived"
+      );
+      expect(h.callbackService.notifyComplete).toHaveBeenCalledWith(
+        "msg-web",
+        false,
+        "Session was archived"
+      );
+      expect(h.broadcast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "prompt_queue_updated" })
+      );
+    });
+
+    it("skips a prompt that moved on before it was recorded", () => {
+      const h = buildQueue();
+      h.repository.listPendingMessagesWithCreatedAt.mockReturnValue([
+        { id: "msg-gone", created_at: 700 },
+        { id: "msg-kept", created_at: 800 },
+      ]);
+      h.repository.recordMessageCompletion.mockReturnValueOnce(null as never);
+
+      expect(h.queue.discardPendingPrompts("Session was archived").count).toBe(1);
+    });
+
+    it("publishes nothing when no prompt is pending", async () => {
+      const h = buildQueue();
+
+      const discard = h.queue.discardPendingPrompts("Session was archived");
+      discard.publish();
+      await h.backgroundTasks.settle();
+
+      expect(discard.count).toBe(0);
+      expect(h.callbackService.notifyComplete).not.toHaveBeenCalled();
+      expect(h.broadcast).not.toHaveBeenCalled();
+    });
+  });
+
   it("fails the named pending prompt with the boot failure and leaves the rest queued", async () => {
     const h = buildQueue();
     h.repository.getMessageById.mockReturnValue(
