@@ -63,6 +63,21 @@ afterAll(() => {
 
 beforeEach(async () => {
   await cleanD1Tables();
+  // A test may delete or rewrite the singleton policy row; start each one from the seeded state.
+  await env.DB.prepare(
+    `INSERT OR REPLACE INTO workspace_admission_policy
+       (id, schema_version, revision, rules_json)
+     VALUES (1, 1, 0, ?)`
+  )
+    .bind(
+      JSON.stringify({
+        allowedGitHubUsers: [],
+        allowedEmails: [],
+        allowedEmailDomains: [],
+        allowedGitHubOrganizations: [],
+      })
+    )
+    .run();
   membershipStatus = "active";
 });
 
@@ -361,6 +376,18 @@ describe("POST /internal/github-organization-member-removed", () => {
 
     expect(response.status).toBe(503);
     expect((await memberState(userId)).user?.suspended_at).toBeNull();
+  });
+
+  it("accepts an Enterprise Managed User login, which contains an underscore", async () => {
+    const userId = await signInAsOctocat(ORG_ONLY_POLICY);
+    membershipStatus = "removed";
+
+    const response = await reportRemoval(ORG_ONLY_POLICY, {
+      organization: "acme",
+      user: { id: GITHUB_USER_ID, login: "mona-cat_octo" },
+    });
+
+    await expect(response.json()).resolves.toEqual({ status: "suspended", userId });
   });
 
   it("rejects a malformed body and any service but the GitHub bot", async () => {

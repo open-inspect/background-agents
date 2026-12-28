@@ -225,6 +225,23 @@ describe("POST /integration-settings/github/app-configuration/check", () => {
     expect(report.problems.map(({ code }) => code)).toContain("usage_unavailable");
   });
 
+  it("keeps the settings usage when only the admission policy cannot be read", async () => {
+    mocks.getGlobal.mockResolvedValue({
+      defaults: { autofix: { enabled: true, reviewsEnabled: true } },
+    });
+    mocks.getAdmissionPolicy.mockRejectedValue(new Error("D1 unavailable"));
+    const withoutReviews = snapshot();
+    withoutReviews.installation!.events = GRANTED.events.filter(
+      (event) => event !== "pull_request_review"
+    );
+    mocks.introspect.mockResolvedValue({ ok: true, snapshot: withoutReviews });
+
+    const report = githubAppConfigurationReportSchema.parse(await (await call(createEnv())).json());
+
+    expect(report.status).toBe("action_required");
+    expect(report.problems.map(({ code }) => code)).not.toContain("usage_unavailable");
+  });
+
   it("answers a GitHub failure as an unavailable report, not an error status", async () => {
     mocks.introspect.mockResolvedValue({ ok: false, failure: { kind: "unreachable" } });
 

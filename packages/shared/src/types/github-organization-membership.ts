@@ -14,7 +14,9 @@ export const githubOrganizationMemberRemovedSchema = z
     organization: githubLoginSchema,
     user: z.object({
       id: z.string().regex(/^[1-9]\d*$/, { error: "Invalid GitHub user ID" }),
-      login: githubLoginSchema,
+      // Enterprise Managed User logins contain underscores, which githubLoginSchema rejects.
+      // The login is informational; the ID is what identifies the person.
+      login: z.string().trim().min(1),
     }),
   })
   .strict();

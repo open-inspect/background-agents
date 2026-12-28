@@ -1222,8 +1222,10 @@ After the GitHub bot worker is deployed, configure the GitHub App for webhook de
    - **Check suites**
    - **Workflow runs** _(required for GitHub workflow-run automations)_
    - **Organization** _(recommended with `ALLOWED_GITHUB_ORGS` or organization sign-in rules, so
-     removing someone from the organization suspends them straight away; GitHub offers it only once
-     the App has the Organization permission Members: **Read-only**)_
+     removing someone from the organization rechecks their access straight away and suspends them if
+     no other rule still admits them, see
+     [Organization membership changes](AUTH.md#organization-membership-changes); GitHub offers it
+     only once the App has the Organization permission Members: **Read-only**)_
 5. Click **Save changes**
 
 Then open **Settings > Integrations > GitHub** in the web app and run **Check GitHub App
