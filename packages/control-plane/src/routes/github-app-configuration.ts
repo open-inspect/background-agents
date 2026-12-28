@@ -8,9 +8,12 @@
  */
 
 import { resolveAppName } from "@open-inspect/shared";
+import { mergeAdmissionRules } from "@open-inspect/shared/admission-settings";
 import { Hono } from "hono";
 import { getGitHubAppConfig } from "../auth/github-app";
+import { admissionPolicyConfigFromEnv } from "../auth/user/admission-policy";
 import { introspectGitHubApp } from "../auth/github-app-introspection";
+import { AdmissionPolicyStore } from "../db/admission-policy-store";
 import { AutomationStore } from "../db/automation-store";
 import { IntegrationSettingsStore } from "../db/integration-settings";
 import { createLogger } from "../logger";
@@ -32,19 +35,32 @@ import {
 
 const logger = createLogger("router:github-app-configuration");
 
-async function loadUsageSources(ctx: RequestContext): Promise<GitHubAppUsageSources | null> {
+async function hasGitHubOrganizationRules(env: Env, ctx: RequestContext): Promise<boolean> {
+  const managed = (await new AdmissionPolicyStore(ctx.db).get()).rules;
+  return (
+    mergeAdmissionRules(admissionPolicyConfigFromEnv(env), managed).allowedGitHubOrganizations
+      .length > 0
+  );
+}
+
+async function loadUsageSources(
+  env: Env,
+  ctx: RequestContext
+): Promise<GitHubAppUsageSources | null> {
   try {
     const settings = new IntegrationSettingsStore(ctx.db);
-    const [global, repoOverrides, automations] = await Promise.all([
+    const [global, repoOverrides, automations, githubOrganizationRules] = await Promise.all([
       settings.getGlobal("github"),
       settings.listRepoSettings("github"),
       new AutomationStore(ctx.db).getGitHubEventUsage(),
+      hasGitHubOrganizationRules(env, ctx),
     ]);
     return {
       global,
       repoOverrides,
       automationEventTypes: automations.eventTypes,
       commitStatusAutomations: automations.commitStatusAutomations,
+      githubOrganizationRules,
     };
   } catch (e) {
     logger.warn("github_app_configuration.usage_unavailable", {
@@ -78,7 +94,7 @@ async function handleCheckGitHubAppConfiguration(
     ? introspectGitHubApp(config, resolveAppName(env))
     : Promise.resolve({ ok: false, failure: { kind: "credentials_missing" } });
   const [usageSources, accessibleRepositories, outcome] = await Promise.all([
-    loadUsageSources(ctx),
+    loadUsageSources(env, ctx),
     loadAccessibleRepositories(env),
     introspection,
   ]);

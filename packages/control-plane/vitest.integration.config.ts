@@ -263,6 +263,15 @@ export default defineConfig({
       ) {
         return false;
       }
+      // Likewise a refusal thrown by the sign-in resolver while an account endpoint such as
+      // `accountInfo` rechecks admission: the caller awaits and handles it, and the pool still
+      // reports the intermediate rejection.
+      if (
+        (error.name === "AdmissionDeniedError" || error.name === "AdmissionUnavailableError") &&
+        betterAuthStack?.includes("/better-auth/dist/api/routes/")
+      ) {
+        return false;
+      }
     },
   },
 });

@@ -126,6 +126,10 @@
       "import": "./dist/types/github-app-configuration.js",
       "types": "./dist/types/github-app-configuration.d.ts"
     },
+    "./types/github-organization-membership": {
+      "import": "./dist/types/github-organization-membership.js",
+      "types": "./dist/types/github-organization-membership.d.ts"
+    },
     "./types/github-autofix": {
       "import": "./dist/types/github-autofix.js",
       "types": "./dist/types/github-autofix.d.ts"

@@ -36,10 +36,11 @@ and organizations apply only to GitHub sign-in, and GitHub still requires a veri
 one of those rules matches. An organization match requires active membership.
 
 These rules are checked when you sign in and on other operations that recheck eligibility, such as
-internal GitHub account-info resolution. Removing someone from an allowlist or GitHub organization
-does not end an ordinary existing browser session; an Administrator or Owner can suspend the member
-when access must be revoked. See [Suspension](#suspension) for live-connection timing and
-limitations.
+internal GitHub account-info resolution. Removing someone from an allowlist does not end an ordinary
+existing browser session; an Administrator or Owner can suspend the member when access must be
+revoked. Removing someone from a GitHub organization is the exception when the GitHub App delivers
+organization events: see [Organization membership changes](#organization-membership-changes). See
+[Suspension](#suspension) for live-connection timing and limitations.
 
 Authentication does not make someone an Owner or Administrator. Every admitted user has exactly one
 workspace role, and new users receive the Member role by default.
@@ -114,6 +115,34 @@ Each admission evaluation reads the current SQL policy; cached auth runtimes do 
 rules. An evaluation already holding an older snapshot may finish under it. A missing, malformed, or
 unreadable policy fails admission closed even for a deployment-matching recovery account. There is
 no environment-only or unsafe-mode fallback on database failure.
+
+### Organization membership changes
+
+When the GitHub App is subscribed to the **Organization** event and the GitHub bot is deployed,
+GitHub reports each `member_removed` to Open-Inspect, which then rechecks the member instead of
+waiting for their next sign-in:
+
+1. It looks the person up by their GitHub user ID, never their login. Someone with no linked GitHub
+   account, or already suspended, is left alone.
+2. It acts only when the organization the person was removed from has an organization rule in the
+   effective policy (deployment and settings rules together). A removal from any other organization
+   cannot have changed anyone's access.
+3. It runs the same admission check as sign-in with the member's stored GitHub credential, against
+   the current policy. A member that another rule still admits, such as a username, an email domain,
+   or another organization, stays active.
+4. If nothing admits them any more, it suspends them as the `github-bot` service: sessions are
+   invalidated and the rest follows [Suspension](#suspension). The workspace audit log records a
+   `workspace.member_status_updated` event with reason `admission_revoked`, the organization, and
+   the GitHub user ID, with no acting user.
+
+The final active Owner is never suspended this way; the attempt is logged and the Owner must be
+handled by hand. If the policy or the member's GitHub credential cannot be read, nothing is
+suspended and an error is logged; redelivering the event from the GitHub App's advanced settings
+retries it. A member with no stored GitHub credential, such as someone known only through the GitHub
+bot who has never signed in, cannot be rechecked and is left alone.
+
+Subscribing needs the Organization permission **Members: Read-only**, and each installation's owner
+must approve it. **Check GitHub App configuration** reports a missing subscription.
 
 ### Authentication Time Budgets
 

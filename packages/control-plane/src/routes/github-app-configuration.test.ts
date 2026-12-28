@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { emptyAdmissionRules } from "@open-inspect/shared/admission-settings";
 import { githubAppConfigurationReportSchema } from "@open-inspect/shared/types/github-app-configuration";
 import type * as AuthenticateModule from "../auth/authenticate";
 import type { GitHubAppSnapshot } from "../auth/github-app-introspection";
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   getGlobal: vi.fn(),
   listRepoSettings: vi.fn(),
   getGitHubEventUsage: vi.fn(),
+  getAdmissionPolicy: vi.fn(),
   readCachedRepositories: vi.fn(),
 }));
 
@@ -35,6 +37,11 @@ vi.mock("../db/integration-settings", () => ({
 vi.mock("../db/automation-store", () => ({
   AutomationStore: vi.fn().mockImplementation(function () {
     return { getGitHubEventUsage: mocks.getGitHubEventUsage };
+  }),
+}));
+vi.mock("../db/admission-policy-store", () => ({
+  AdmissionPolicyStore: vi.fn().mockImplementation(function () {
+    return { get: mocks.getAdmissionPolicy };
   }),
 }));
 vi.mock("../repos/cache", () => ({
@@ -74,6 +81,7 @@ const GRANTED = {
     "check_suite",
     "workflow_run",
     "issues",
+    "organization",
   ],
   permissions: {
     contents: "write",
@@ -126,6 +134,7 @@ describe("POST /integration-settings/github/app-configuration/check", () => {
       eventTypes: [],
       commitStatusAutomations: false,
     });
+    mocks.getAdmissionPolicy.mockResolvedValue({ revision: 0, rules: emptyAdmissionRules() });
     mocks.readCachedRepositories.mockResolvedValue([]);
     mocks.introspect.mockResolvedValue({ ok: true, snapshot: snapshot() });
   });
@@ -161,6 +170,31 @@ describe("POST /integration-settings/github/app-configuration/check", () => {
       pendingApproval: true,
     });
   });
+
+  it.each([
+    ["a deployment", { ALLOWED_GITHUB_ORGS: "acme" }, emptyAdmissionRules()],
+    ["a settings", {}, { ...emptyAdmissionRules(), allowedGitHubOrganizations: ["acme"] }],
+  ])(
+    "reports the organization subscription that %s organization rule makes worth having",
+    async (_source, envOverrides, managedRules) => {
+      mocks.getAdmissionPolicy.mockResolvedValue({ revision: 1, rules: managedRules });
+      const withoutOrganization = snapshot();
+      withoutOrganization.installation!.events = GRANTED.events.filter(
+        (event) => event !== "organization"
+      );
+      mocks.introspect.mockResolvedValue({ ok: true, snapshot: withoutOrganization });
+
+      const report = githubAppConfigurationReportSchema.parse(
+        await (await call(createEnv(envOverrides))).json()
+      );
+
+      expect(report.status).toBe("warnings");
+      expect(report.events.find(({ event }) => event === "organization")).toMatchObject({
+        severity: "recommended",
+        state: "missing",
+      });
+    }
+  );
 
   it("introspects with the stored credentials and never echoes them", async () => {
     const response = await call(createEnv());

@@ -412,3 +412,23 @@ describe("AdmissionPolicy", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("AdmissionPolicy.hasGitHubOrganizationRule", () => {
+  it("matches a configured organization regardless of case or padding", () => {
+    const policy = new AdmissionPolicy({ ...BASE_CONFIG, allowedGitHubOrganizations: ["Acme"] });
+
+    expect(policy.hasGitHubOrganizationRule(" ACME ")).toBe(true);
+    expect(policy.hasGitHubOrganizationRule("other")).toBe(false);
+  });
+
+  it("does not treat unsafe allow-all or other rule types as an organization rule", () => {
+    const policy = new AdmissionPolicy({
+      ...BASE_CONFIG,
+      allowedGitHubUsers: ["acme"],
+      allowedEmailDomains: ["acme"],
+      unsafeAllowAllUsers: true,
+    });
+
+    expect(policy.hasGitHubOrganizationRule("acme")).toBe(false);
+  });
+});

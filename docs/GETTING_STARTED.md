@@ -549,8 +549,10 @@ The core path uses GitHub sign-in. To add or switch to Google, see
 > any configured username, email domain, exact email, or active GitHub org membership grants access.
 > Use `ALLOWED_EMAILS` for individual users on shared domains (e.g. a specific `person@gmail.com`)
 > where `ALLOWED_EMAIL_DOMAINS` would admit too many. `ALLOWED_GITHUB_ORGS` checks membership at
-> sign-in only with the signing-in user's OAuth token; existing sessions last until session expiry.
-> Org rules request no new OAuth scopes or `read:org`; GitHub Apps using org rules need Organization
+> sign-in with the signing-in user's OAuth token; existing sessions last until session expiry unless
+> the GitHub App also delivers the **Organization** event, which rechecks a removed member at once
+> (see [Organization membership changes](AUTH.md#organization-membership-changes)). Org rules
+> request no new OAuth scopes or `read:org`; GitHub Apps using org rules need Organization
 > permissions: Members read-only. After deployment, Owners and Administrators can add rules under
 > **Settings > Workspace access > Who can sign in**; those rules add to these lists and cannot
 > remove anything from them. See [Sign-In Allowlist](AUTH.md#sign-in-allowlist). The same rules
@@ -1219,6 +1221,9 @@ After the GitHub bot worker is deployed, configure the GitHub App for webhook de
    - **Pull request review comments**
    - **Check suites**
    - **Workflow runs** _(required for GitHub workflow-run automations)_
+   - **Organization** _(recommended with `ALLOWED_GITHUB_ORGS` or organization sign-in rules, so
+     removing someone from the organization suspends them straight away; GitHub offers it only once
+     the App has the Organization permission Members: **Read-only**)_
 5. Click **Save changes**
 
 Then open **Settings > Integrations > GitHub** in the web app and run **Check GitHub App

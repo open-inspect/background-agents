@@ -21,7 +21,13 @@ import type { ParseInlinePromptFlagsResult } from "@open-inspect/shared/inline-p
 import { REVIEW_SUPERSEDED_CODE } from "@open-inspect/shared/types/session-api";
 
 export type HandlerResult =
-  | { outcome: "processed"; session_id: string; message_id: string; handler_action: string }
+  | {
+      outcome: "processed";
+      handler_action: string;
+      /** Absent for a handler that starts no session. */
+      session_id?: string;
+      message_id?: string;
+    }
   | { outcome: "skipped"; skip_reason: string };
 
 /**
