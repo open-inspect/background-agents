@@ -4,6 +4,12 @@ New features, integrations, and notable improvements to Open-Inspect — newest 
 
 ## December 28, 2026
 
+**Kimi K3.2 Flash and Claude Sonnet 5.6 default.** Adds `opencode-go/kimi-k3.2-flash` and
+`kimi-code-plan-global/k3.2-flash` to the model picker, and moves the deployment default model (and
+Linear bot's default) from `anthropic/claude-sonnet-5-5` to `anthropic/claude-sonnet-5-6`. This
+changes the model for every session, automation, and integration that has no explicit model. See
+[Choosing a model](packages/docs/content/docs/models/choosing-a-model.mdx).
+
 **Personal access tokens can download session media.** Tokens with **Read sessions** can now
 download screenshots and video recordings from sessions their owner can see. See
 [Personal access tokens](packages/docs/content/docs/integrations/personal-access-tokens.mdx#what-a-token-can-do).

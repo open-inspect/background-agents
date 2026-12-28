@@ -32,7 +32,7 @@ export const DEFAULTS = Object.freeze({
   APP_NAME: "Open-Inspect",
   SLACK_BOT_DEFAULT_MODEL: "claude-haiku-5-5",
   GH_BOT_DEFAULT_MODEL: "anthropic/claude-haiku-5-5",
-  LINEAR_BOT_DEFAULT_MODEL: "claude-sonnet-5-5",
+  LINEAR_BOT_DEFAULT_MODEL: "claude-sonnet-5-6",
   MODAL_ENVIRONMENT: "main",
   SANDBOX_INACTIVITY_TIMEOUT_MS: "600000",
   SANDBOX_UNATTENDED_INACTIVITY_TIMEOUT_MS: "120000",

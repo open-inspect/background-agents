@@ -30,6 +30,7 @@
   "opencode-go/glm-5.3-fast": ["low", "high", "max"],
   "opencode-go/glm-5.3-flash": ["low", "high", "max"],
   "opencode-go/glm-5.3": ["low", "high", "max"],
+  "opencode-go/kimi-k3.2-flash": ["low", "high", "max"],
   "opencode-go/kimi-k3.1-pro": ["low", "high", "max"],
   "opencode-go/kimi-k3.1-pro-fast": ["low", "high", "max"],
   "opencode-go/kimi-k3": ["max"],

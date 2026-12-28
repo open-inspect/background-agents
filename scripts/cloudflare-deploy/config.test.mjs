@@ -237,7 +237,7 @@ test("bot default models keep their previous defaults", () => {
   });
   assert.equal(worker(p, "github-bot").wrangler.vars.DEFAULT_MODEL, "anthropic/claude-haiku-5-5");
   assert.equal(worker(p, "slack-bot").wrangler.vars.DEFAULT_MODEL, "claude-haiku-5-5");
-  assert.equal(worker(p, "linear-bot").wrangler.vars.DEFAULT_MODEL, "claude-sonnet-5-5");
+  assert.equal(worker(p, "linear-bot").wrangler.vars.DEFAULT_MODEL, "claude-sonnet-5-6");
   assert.equal(
     worker(p, "linear-bot").wrangler.vars.WORKER_URL,
     "https://open-inspect-linear-bot-acme.acct.workers.dev"

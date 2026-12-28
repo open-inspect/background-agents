@@ -96,6 +96,7 @@ const GO_MODELS = [
   "opencode-go/glm-5.3-fast",
   "opencode-go/glm-5.3-flash",
   "opencode-go/glm-5.3",
+  "opencode-go/kimi-k3.2-flash",
   "opencode-go/kimi-k3.1-pro",
   "opencode-go/kimi-k3.1-pro-fast",
   "opencode-go/kimi-k3",
@@ -119,6 +120,7 @@ const GO_MODELS = [
 
 const DEEPSEEK_MODELS = ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"] as const;
 const KIMI_CODE_PLAN_MODELS = [
+  "kimi-code-plan-global/k3.2-flash",
   "kimi-code-plan-global/k3.1-pro",
   "kimi-code-plan-global/k3.1-pro-highspeed",
   "kimi-code-plan-global/kimi-for-coding",
@@ -687,6 +689,7 @@ describe("model utilities", () => {
       "opencode/glm-5.3-fast",
       "opencode/deepseek-v4.1-flash-fast",
       "opencode-go/glm-5.3-fast",
+      "opencode-go/kimi-k3.2-flash",
       "opencode-go/kimi-k3.1-pro-fast",
       "opencode-go/deepseek-v4.1-flash-fast",
     ]) {
@@ -695,6 +698,7 @@ describe("model utilities", () => {
         default: undefined,
       });
     }
+    expect(getReasoningConfig("kimi-code-plan-global/k3.2-flash")).toBeUndefined();
     expect(getReasoningConfig("opencode/minimax-m3.1-flash")).toEqual({
       efforts: ["low", "medium", "high", "xhigh", "max"],
       default: undefined,

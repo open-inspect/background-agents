@@ -90,7 +90,6 @@ export const MODEL_CATALOG = [
         id: "anthropic/claude-sonnet-5-5",
         name: "Claude Sonnet 5.5",
         description: "Fast and intelligent",
-        default: true,
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
           default: "high",
@@ -100,6 +99,7 @@ export const MODEL_CATALOG = [
         id: "anthropic/claude-sonnet-5-6",
         name: "Claude Sonnet 5.6",
         description: "Latest Sonnet, fast and intelligent",
+        default: true,
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
           default: "high",
@@ -538,6 +538,12 @@ export const MODEL_CATALOG = [
         reasoning: { efforts: ["low", "high", "max"], default: undefined },
       },
       {
+        id: "opencode-go/kimi-k3.2-flash",
+        name: "Kimi K3.2 Flash",
+        description: "Moonshot AI",
+        reasoning: { efforts: ["low", "high", "max"], default: undefined },
+      },
+      {
         id: "opencode-go/kimi-k3.1-pro",
         name: "Kimi K3.1 Pro",
         description: "Moonshot AI",
@@ -667,6 +673,11 @@ export const MODEL_CATALOG = [
     category: "Kimi Coding Plan",
     enabledByDefault: false,
     models: [
+      {
+        id: "kimi-code-plan-global/k3.2-flash",
+        name: "Kimi K3.2 Flash",
+        description: "Kimi Coding Plan",
+      },
       {
         id: "kimi-code-plan-global/k3.1-pro",
         name: "Kimi K3.1 Pro",

@@ -4,7 +4,7 @@ description: Enable models for your workspace, pick a model and effort in the co
 audience: team-owner
 owner: platform
 status: published
-lastReviewed: "2026-12-13"
+lastReviewed: "2026-12-28"
 relatedCode:
   - packages/shared/src/models.ts
   - packages/shared/src/harnesses.ts
@@ -38,7 +38,7 @@ Settings › Models lists every model in the catalog, grouped by provider, under
 | Z.AI Coding Plan | No                 |
 | DeepSeek         | No                 |
 
-The deployment default model is Claude Sonnet 5.5 (`anthropic/claude-sonnet-5-5`). It is used when nothing else (a session, an integration setting, or an automation) picks a model.
+The deployment default model is Claude Sonnet 5.6 (`anthropic/claude-sonnet-5-6`). It is used when nothing else (a session, an integration setting, or an automation) picks a model.
 
 ## Pick a model and effort in the composer
 
@@ -190,6 +190,7 @@ Runs on OpenCode only. Opt-in group. Credential: the same OpenCode API key as Ze
 | `opencode-go/glm-5.3-fast`             | GLM 5.3 Fast             | low, high, max                      | Not set        |
 | `opencode-go/glm-5.3-flash`            | GLM 5.3 Flash            | low, high, max                      | Not set        |
 | `opencode-go/glm-5.3`                  | GLM 5.3                  | low, high, max                      | Not set        |
+| `opencode-go/kimi-k3.2-flash`          | Kimi K3.2 Flash          | low, high, max                      | Not set        |
 | `opencode-go/kimi-k3.1-pro`            | Kimi K3.1 Pro            | low, high, max                      | Not set        |
 | `opencode-go/kimi-k3.1-pro-fast`       | Kimi K3.1 Pro Fast       | low, high, max                      | Not set        |
 | `opencode-go/kimi-k3`                  | Kimi K3                  | max                                 | Not set        |
@@ -216,6 +217,7 @@ Runs on OpenCode only. Opt-in group. Credential: a [Kimi Code membership API key
 
 | Model ID                                          | Display name              | Reasoning efforts | Default effort |
 | ------------------------------------------------- | ------------------------- | ----------------- | -------------- |
+| `kimi-code-plan-global/k3.2-flash`                | Kimi K3.2 Flash           | Not supported     | N/A            |
 | `kimi-code-plan-global/k3.1-pro`                  | Kimi K3.1 Pro             | Not supported     | N/A            |
 | `kimi-code-plan-global/k3.1-pro-highspeed`        | Kimi K3.1 Pro Highspeed   | Not supported     | N/A            |
 | `kimi-code-plan-global/kimi-for-coding`           | Kimi for Coding           | Not supported     | N/A            |

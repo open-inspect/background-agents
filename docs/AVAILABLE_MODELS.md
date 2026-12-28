@@ -160,6 +160,7 @@ The catalog mirrors the non-deprecated chat model list Go publishes under
 | `opencode-go/glm-5.3-fast`             | GLM 5.3 Fast             | Z.ai            | low, high, max                      | Not set        |
 | `opencode-go/glm-5.3-flash`            | GLM 5.3 Flash            | Z.ai            | low, high, max                      | Not set        |
 | `opencode-go/glm-5.3`                  | GLM 5.3                  | Z.ai            | low, high, max                      | Not set        |
+| `opencode-go/kimi-k3.2-flash`          | Kimi K3.2 Flash          | Moonshot AI     | low, high, max                      | Not set        |
 | `opencode-go/kimi-k3.1-pro`            | Kimi K3.1 Pro            | Moonshot AI     | low, high, max                      | Not set        |
 | `opencode-go/kimi-k3.1-pro-fast`       | Kimi K3.1 Pro Fast       | Moonshot AI     | low, high, max                      | Not set        |
 | `opencode-go/kimi-k3`                  | Kimi K3                  | Moonshot AI     | max                                 | Not set        |
@@ -204,6 +205,7 @@ list.
 
 | Model ID                                          | Display name              | Description      | Reasoning efforts | Default effort |
 | ------------------------------------------------- | ------------------------- | ---------------- | ----------------- | -------------- |
+| `kimi-code-plan-global/k3.2-flash`                | Kimi K3.2 Flash           | Kimi Coding Plan | Not supported     | N/A            |
 | `kimi-code-plan-global/k3.1-pro`                  | Kimi K3.1 Pro             | Kimi Coding Plan | Not supported     | N/A            |
 | `kimi-code-plan-global/k3.1-pro-highspeed`        | Kimi K3.1 Pro Highspeed   | Kimi Coding Plan | Not supported     | N/A            |
 | `kimi-code-plan-global/kimi-for-coding`           | Kimi for Coding           | Kimi Coding Plan | Not supported     | N/A            |
