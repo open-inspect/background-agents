@@ -4,16 +4,32 @@ New features, integrations, and notable improvements to Open-Inspect — newest 
 
 ## December 28, 2026
 
+**Personal access tokens can download session media.** Tokens with **Read sessions** can now
+download screenshots and video recordings from sessions their owner can see. See
+[Personal access tokens](packages/docs/content/docs/integrations/personal-access-tokens.mdx#what-a-token-can-do).
+
 **Review commands with a signature, and from the bot itself.** `/oi-review` and
-`@my-app[bot] review` now start a review when a signature follows them, such as an agent's footer
-below a `---` line. The bot also honours its own review command, so an automation that pushes a
-commit as the App can ask for a fresh review. See
-[GitHub integration](docs/integrations/GITHUB.md#supported-workflows).
+`@my-app[bot] review` now start a review even with a trailing signature below a Markdown rule line,
+and the bot honours its own review command so automations pushing as the App can request a fresh
+review. See [GitHub integration](docs/integrations/GITHUB.md#supported-workflows).
+
+**Retention for stopped EC2 sandboxes.** An hourly job now terminates stopped EC2 sandboxes and
+deletes their volumes after 7 days (or 1 hour for automation, GitHub bot, archived, and cancelled
+sessions), configurable with `SANDBOX_RETENTION_MS` and `SANDBOX_UNATTENDED_RETENTION_MS`. See
+[EC2 Sandbox Provider](docs/EC2_SANDBOX_PROVIDER.md#retention).
+
+## December 27, 2026
+
+**Personal access tokens can edit automations.** Tokens can now update automations through
+`PUT /automations/:id` when granted automation management along with **Create sessions**, **Use
+repositories**, and **Use environments**. See
+[Personal access tokens](packages/docs/content/docs/integrations/personal-access-tokens.mdx#what-a-token-can-do).
 
 ## December 23, 2026
 
-**Claude Opus 5.6 and Sonnet 5.6.** Adds `anthropic/claude-opus-5-6` and
-`anthropic/claude-sonnet-5-6`. The Claude Agent harness now uses `claude-agent-sdk` 0.2.203.
+**Claude Opus 5.6 and Sonnet 5.6.** Adds Claude Opus 5.6 and Sonnet 5.6 on Anthropic and Google
+Vertex AI, and updates the Claude Agent harness to `claude-agent-sdk` 0.2.203. See
+[Choosing a model](packages/docs/content/docs/models/choosing-a-model.mdx#anthropic).
 
 ## December 21, 2026
 
