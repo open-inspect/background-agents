@@ -135,11 +135,13 @@ waiting for their next sign-in:
    `workspace.member_status_updated` event with reason `admission_revoked`, the organization, and
    the GitHub user ID, with no acting user.
 
-The final active Owner is never suspended this way; the attempt is logged and the Owner must be
-handled by hand. If the policy or the member's GitHub credential cannot be read, nothing is
-suspended and an error is logged; redelivering the event from the GitHub App's advanced settings
-retries it. A member with no stored GitHub credential, such as someone known only through the GitHub
-bot who has never signed in, cannot be rechecked and is left alone.
+An Owner is never suspended this way, even when another Owner remains: the attempt is audited as
+rejected and logged, and an Owner or Administrator must suspend them by hand. This keeps a mistaken
+or forged removal event from taking away workspace ownership. If the policy or the member's GitHub
+credential cannot be read, nothing is suspended and an error is logged; redelivering the event from
+the GitHub App's advanced settings retries it. A member with no stored GitHub credential, such as
+someone known only through the GitHub bot who has never signed in, cannot be rechecked and is left
+alone.
 
 Subscribing needs the Organization permission **Members: Read-only**, and each installation's owner
 must approve it. **Check GitHub App configuration** reports a missing subscription.

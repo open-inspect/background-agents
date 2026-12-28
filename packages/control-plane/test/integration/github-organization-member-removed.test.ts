@@ -298,11 +298,25 @@ describe("POST /internal/github-organization-member-removed", () => {
     await expect(response.json()).resolves.toEqual({ status: "suspended", userId });
   });
 
-  it("does not suspend the last active Owner", async () => {
+  it.each([
+    ["the only active Owner", false],
+    ["an Owner while another active Owner remains", true],
+  ])("never suspends %s", async (_name, withSecondOwner) => {
     const userId = await signInAsOctocat(ORG_ONLY_POLICY);
     await env.DB.prepare("UPDATE user_role_assignments SET role_id = ? WHERE user_id = ?")
       .bind(BUILT_IN_ROLE_REGISTRY.owner.id, userId)
       .run();
+    if (withSecondOwner) {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO users (id, created_at, updated_at) VALUES (?, 1, 1)").bind(
+          "f".repeat(32)
+        ),
+        env.DB.prepare("UPDATE user_role_assignments SET role_id = ? WHERE user_id = ?").bind(
+          BUILT_IN_ROLE_REGISTRY.owner.id,
+          "f".repeat(32)
+        ),
+      ]);
+    }
     membershipStatus = "removed";
 
     const response = await reportRemoval(ORG_ONLY_POLICY);
@@ -310,7 +324,7 @@ describe("POST /internal/github-organization-member-removed", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
       status: "suspension_refused",
-      reason: "last_active_owner",
+      reason: "owner",
       userId,
     });
     const state = await memberState(userId);
@@ -319,27 +333,6 @@ describe("POST /internal/github-organization-member-removed", () => {
     expect(await statusAudits(userId)).toMatchObject([
       { principal_kind: "service", reason_code: "owner_conflict", operation_result: "rejected" },
     ]);
-  });
-
-  it("suspends an Owner while another active Owner remains", async () => {
-    const userId = await signInAsOctocat(ORG_ONLY_POLICY);
-    await env.DB.prepare("UPDATE user_role_assignments SET role_id = ? WHERE user_id = ?")
-      .bind(BUILT_IN_ROLE_REGISTRY.owner.id, userId)
-      .run();
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO users (id, created_at, updated_at) VALUES (?, 1, 1)").bind(
-        "f".repeat(32)
-      ),
-      env.DB.prepare("UPDATE user_role_assignments SET role_id = ? WHERE user_id = ?").bind(
-        BUILT_IN_ROLE_REGISTRY.owner.id,
-        "f".repeat(32)
-      ),
-    ]);
-    membershipStatus = "removed";
-
-    const response = await reportRemoval(ORG_ONLY_POLICY);
-
-    await expect(response.json()).resolves.toEqual({ status: "suspended", userId });
   });
 
   it("is a no-op for a member who is already suspended", async () => {

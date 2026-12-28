@@ -30,7 +30,7 @@ export type OrganizationMemberRemovalOutcome =
         | "still_admitted";
     }
   | { status: "suspended"; userId: string }
-  | { status: "suspension_refused"; reason: "last_active_owner"; userId: string }
+  | { status: "suspension_refused"; reason: "owner"; userId: string }
   /** The policy or the member's GitHub credential could not be read; retrying may succeed. */
   | { status: "unavailable" };
 
@@ -56,7 +56,9 @@ export interface OrganizationMemberRemovalDependencies {
  * another rule still admits (a username, an email domain, another organization) stays active.
  * Only an organization the policy names is rechecked: a removal elsewhere cannot have changed
  * anyone's access, and rechecking would suspend people for an unrelated lapse. When the member
- * cannot be rechecked the answer is `unavailable`, never a suspension.
+ * cannot be rechecked the answer is `unavailable`, never a suspension. An Owner is never
+ * suspended here, whatever the recheck finds, so a forged or mistaken removal cannot take away
+ * workspace ownership; the refusal is reported for a person to act on.
  */
 export async function recheckRemovedOrganizationMember(
   deps: OrganizationMemberRemovalDependencies,
@@ -126,7 +128,7 @@ function suspensionResult(
     case "applied":
       return { status: "suspended", userId };
     case "conflict":
-      return { status: "suspension_refused", reason: "last_active_owner", userId };
+      return { status: "suspension_refused", reason: "owner", userId };
     case "no_op":
     case "member_not_found":
       return { status: "ignored", reason: "no_active_membership" };

@@ -189,11 +189,7 @@ describe("recheckRemovedOrganizationMember", () => {
   });
 
   it.each([
-    [
-      "conflict",
-      { status: "conflict" },
-      { status: "suspension_refused", reason: "last_active_owner" },
-    ],
+    ["conflict", { status: "conflict" }, { status: "suspension_refused", reason: "owner" }],
     ["no_op", { status: "no_op" }, { status: "ignored", reason: "no_active_membership" }],
     [
       "member_not_found",

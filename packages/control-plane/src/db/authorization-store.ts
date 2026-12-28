@@ -636,9 +636,9 @@ export class AuthorizationStore {
 
   /**
    * Suspends a member on a trusted service's own authority, for a change in what the member may
-   * access rather than a person's decision. It keeps the final-active-Owner invariant and the
-   * audit trail of a person's suspension, records the service and its `cause` instead of an actor,
-   * and, unlike a person's suspension of an Owner, needs no ownership-transfer permission.
+   * access rather than a person's decision. It keeps the audit trail of a person's suspension and
+   * records the service and its `cause` instead of an actor. It never suspends an Owner: that
+   * outcome is `conflict`, left to a person, so a service cannot take away workspace ownership.
    */
   async suspendMemberAsService(input: {
     targetUserId: string;
@@ -673,7 +673,11 @@ export class AuthorizationStore {
     const requestedContextSql = requestedContext.map(() => ", ?, ?").join("");
     const transferGuard = rolePermissionPredicate("workspace.transfer_ownership");
     const targetIsOwner = userIsOwner(input.targetUserId);
-    const otherOwnerExists = anotherUnsuspendedOwner(input.targetUserId);
+    // A person may suspend an Owner while another active one remains; a service never may.
+    const otherOwnerExists: SqlCondition =
+      input.principal.kind === "service"
+        ? { sql: "0", values: [] }
+        : anotherUnsuspendedOwner(input.targetUserId);
     const stateChanged: SqlCondition = {
       sql: `EXISTS (
         SELECT 1 FROM users WHERE id = ?
@@ -704,7 +708,6 @@ export class AuthorizationStore {
         ],
       },
       {
-        // Only a person needs the right to suspend an Owner; a service still cannot remove the last.
         ...(input.principal.kind === "user"
           ? {
               actor: {

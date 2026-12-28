@@ -80,7 +80,10 @@ function logOutcome(
     user_id: "userId" in outcome ? outcome.userId : undefined,
   };
   if (outcome.status === "suspension_refused") {
-    log.warn("Organization member removal could not suspend the last active Owner", fields);
+    log.warn(
+      "Organization member removal left an Owner who no longer passes admission for a person to handle",
+      fields
+    );
   } else {
     log.info("Organization member removal handled", fields);
   }
