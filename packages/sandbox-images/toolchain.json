@@ -27,13 +27,13 @@
     "version": "159.0.8154.112",
     "sha256": "6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb"
   },
-  "opencode": "2.6.6",
+  "opencode": "2.6.7",
   "opencodeMinimum": "2.2.6",
   "opencodeMinimumReason": "OpenCode 2.2.5 never finishes a shell call whose command contains a NUL byte, so the prompt hangs until its maximum duration; 2.2.6 fails the call instead. OpenCode 1.x speaks none of the /api server, session event stream and plugin format the runtime drives.",
   "agentBrowser": "0.45.1",
   "agentBrowserSha256": "02a8212b11c45807eea77cee4dd3cd394f5b7574106d3b7f9d289fc23b934603",
   "chromeDevtoolsMcp": "1.17.0",
-  "pnpm": "12.30.1",
+  "pnpm": "12.31.0",
   "bun": "1.5.0",
   "npmOverrides": {},
   "python": "3.12.16",
@@ -78,8 +78,8 @@
     "sha256": "b1003a11b6e6e8d8f7f5e5586daae7f8ca651d8aee0aa155ff9ac841c48f52c6"
   },
   "codex": {
-    "version": "0.179.0",
-    "sha256": "415bdd1152999b6d54c36986fb8f0b6fcf0ed6dfd1fdeab6f3137273cf1eb3cf"
+    "version": "0.180.0",
+    "sha256": "2cb8bcc392ab7d5a18e767bbd7350fbd88d499ada25d6ba7baaf33dc10b70cb2"
   },
   "references": {
     "docker": "https://download.docker.com/linux/debian/dists/bookworm/pool/stable/amd64/",

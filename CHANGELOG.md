@@ -4,6 +4,9 @@ New features, integrations, and notable improvements to Open-Inspect — newest 
 
 ## December 28, 2026
 
+**Updated sandbox toolchain.** Prebuilt sandboxes update OpenCode to 2.6.7, Codex to 0.180.0, and
+pnpm to 12.31. See [sandbox images](packages/sandbox-images/README.md).
+
 **Review commands with a signature, and from the bot itself.** `/oi-review` and
 `@my-app[bot] review` now start a review when a signature follows them, such as an agent's footer
 below a `---` line. The bot also honours its own review command, so an automation that pushes a
