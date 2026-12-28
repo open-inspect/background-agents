@@ -36,12 +36,11 @@ import {
 const logger = createLogger("router:github-app-configuration");
 
 async function hasGitHubOrganizationRules(env: Env, ctx: RequestContext): Promise<boolean> {
+  const deployment = admissionPolicyConfigFromEnv(env);
+  if (deployment.allowedGitHubOrganizations.length > 0) return true;
   try {
     const managed = (await new AdmissionPolicyStore(ctx.db).get()).rules;
-    return (
-      mergeAdmissionRules(admissionPolicyConfigFromEnv(env), managed).allowedGitHubOrganizations
-        .length > 0
-    );
+    return mergeAdmissionRules(deployment, managed).allowedGitHubOrganizations.length > 0;
   } catch (e) {
     // An unreadable policy must not discard the settings and automation usage read beside it.
     logger.warn("github_app_configuration.admission_policy_unavailable", {

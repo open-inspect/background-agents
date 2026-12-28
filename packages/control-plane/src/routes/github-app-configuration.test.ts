@@ -242,6 +242,24 @@ describe("POST /integration-settings/github/app-configuration/check", () => {
     expect(report.problems.map(({ code }) => code)).not.toContain("usage_unavailable");
   });
 
+  it("keeps a deployment organization rule when the managed policy cannot be read", async () => {
+    mocks.getAdmissionPolicy.mockRejectedValue(new Error("D1 unavailable"));
+    const withoutOrganization = snapshot();
+    withoutOrganization.installation!.events = GRANTED.events.filter(
+      (event) => event !== "organization"
+    );
+    mocks.introspect.mockResolvedValue({ ok: true, snapshot: withoutOrganization });
+
+    const report = githubAppConfigurationReportSchema.parse(
+      await (await call(createEnv({ ALLOWED_GITHUB_ORGS: "acme" }))).json()
+    );
+
+    expect(report.events.find(({ event }) => event === "organization")).toMatchObject({
+      severity: "recommended",
+      state: "missing",
+    });
+  });
+
   it("answers a GitHub failure as an unavailable report, not an error status", async () => {
     mocks.introspect.mockResolvedValue({ ok: false, failure: { kind: "unreachable" } });
 
