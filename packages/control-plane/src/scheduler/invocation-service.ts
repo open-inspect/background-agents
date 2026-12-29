@@ -1,5 +1,8 @@
+import { z } from "zod";
+import { permissionIdSchema } from "@open-inspect/shared/rbac";
+import { quotaFallbackSchema } from "@open-inspect/shared/types/provider-accounts";
 import type * as Crypto from "../auth/crypto";
-import type { AutomationInvocationSource } from "@open-inspect/shared/types/automations";
+import { type AutomationInvocationSource } from "@open-inspect/shared/types/automations";
 import {
   isDuplicateKeyError,
   allRunsUnauthorized,
@@ -33,10 +36,20 @@ import {
   MAX_RELAUNCHES_PER_TICK,
   forEachConcurrently,
 } from "./launch-policy";
+import type { AutomationCommitStatusService } from "./commit-status-service";
+import type { AutomationSlackService } from "./slack-service";
 import type { AutomationRunLaunchService } from "./run-launch-service";
 import type { AutomationFailureService } from "./failure-service";
 import { AutomationExecutionUnauthorizedError } from "./contracts";
 import type { StartInvocationResult } from "./invocation-outcome";
+
+const quotaContextSchema = z.object({
+  source: z.enum(["manual", "event"]),
+  userId: z.string().min(1),
+  permissionCeiling: z.array(permissionIdSchema).optional(),
+  instructions: z.string(),
+  messageId: z.string().optional(),
+});
 
 export interface StartInvocationParams {
   automation: AutomationRow;
@@ -96,6 +109,7 @@ export interface AutomationInvocationServiceDeps {
     | "failWithdrawnRetry"
     | "getById"
     | "getRetriesToSettle"
+    | "getInvocationById"
     | "getActiveRunForKey"
     | "getEnvironmentsForAutomation"
     | "getInvocationIdByTriggerKey"
@@ -113,6 +127,8 @@ export interface AutomationInvocationServiceDeps {
   admission: LaunchAdmissionOperations;
   attribution: Pick<AutomationAttributionService, "resolve">;
   launcher: Pick<AutomationRunLaunchService, "launch" | "recordFailure">;
+  commitStatus: Pick<AutomationCommitStatusService, "publish">;
+  slack: Pick<AutomationSlackService, "notifyCompletion">;
   failures: Pick<AutomationFailureService, "applyInvocationOutcome">;
   /**
    * Best-effort cancel of a superseded run's session; resolves false when the session could not
@@ -428,6 +444,16 @@ export class AutomationInvocationService {
     }
 
     const launch: RunLaunch = {
+      // Never serialize SCM enrichment or credentials. Re-resolve them on the retry.
+      quotaContext:
+        source !== "schedule" && automation.quota_fallback
+          ? JSON.stringify({
+              source,
+              userId: executionPrincipal.platformUserId,
+              permissionCeiling: executionPrincipal.permissionCeiling,
+              instructions: instructionsOverride ?? automation.instructions,
+            })
+          : undefined,
       executionPrincipal,
       authorization,
       providerAuthSnapshot,
@@ -570,7 +596,7 @@ export class AutomationInvocationService {
   }
 
   /**
-   * Relaunch scheduled runs whose launch failed before their prompt was sent, once their wait
+   * Relaunch scheduled runs waiting for launch retries or subscription fallback once their wait
    * is over, and fail waiting runs their automation no longer allows. Returns claimed attempts,
    * including attempts that fail admission or launch.
    */
@@ -595,6 +621,7 @@ export class AutomationInvocationService {
         if (await this.relaunch(run)) {
           relaunched++;
         } else if (await store.failWithdrawnRetry(run.id, this.deps.clock.now())) {
+          await this.notifyFailedFallback(run);
           // Paused, deleted, or its retry limit lowered while it waited: its last failure stands.
           await this.deps.failures.applyInvocationOutcome(run.automation_id, run.invocation_id);
         }
@@ -639,9 +666,10 @@ export class AutomationInvocationService {
     if (admitted) {
       await this.deps.launcher.launch(admitted.automation, claimed, admitted.launch);
     } else {
-      await this.deps.launcher.recordFailure(claimed, admissionError, true);
+      await this.deps.launcher.recordFailure(claimed, admissionError, !claimed.quota_session_id);
     }
-    if (claimed.status === "running" || claimed.status === "retrying") return true;
+    if (claimed.status !== "failed" && claimed.status !== "unauthorized") return true;
+    await this.notifyFailedFallback(claimed);
     try {
       await this.deps.failures.applyInvocationOutcome(claimed.automation_id, claimed.invocation_id);
     } catch (e) {
@@ -655,6 +683,41 @@ export class AutomationInvocationService {
     return true;
   }
 
+  // An event already posted a pending check or reaction for the first session.
+  // A withdrawn or failed launch has no second completion callback to close it.
+  private async notifyFailedFallback(run: AutomationRunRow): Promise<void> {
+    if (!run.quota_session_id || !run.quota_context) return;
+    try {
+      const context = quotaContextSchema.parse(JSON.parse(run.quota_context));
+      if (context.source !== "event" || !context.messageId) return;
+      const invocation = await this.deps.store.getInvocationById(run.invocation_id);
+      // Authorization denial is still a failed check for work that already ran.
+      // Keep internal admission errors out of public status descriptions and replies.
+      const error = "Subscription limit reached and the fallback could not start";
+      const terminal = {
+        ...run,
+        status: "failed" as const,
+        session_id: run.quota_session_id,
+        failure_reason: error,
+      };
+      await this.deps.commitStatus.publish(terminal, invocation?.trigger_metadata);
+      await this.deps.slack.notifyCompletion(terminal, {
+        automationId: run.automation_id,
+        runId: run.id,
+        sessionId: run.quota_session_id,
+        messageId: context.messageId,
+        success: false,
+        error,
+      });
+    } catch (error) {
+      this.deps.log.error("Failed to publish subscription fallback failure", {
+        event: "scheduler.quota_fallback_notify_failed",
+        run_id: run.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   /**
    * Admit a retry afresh for the run's own target: the owner must still be authorized to use
    * it, a team's grants must still cover it, and provider routing resolves again. A denial
@@ -665,14 +728,35 @@ export class AutomationInvocationService {
     const store = this.deps.store;
     const stored = await store.getById(run.automation_id);
     if (!stored) throw new Error("Automation was deleted before its retry launched");
-    const automation = await store.resolveCanonicalOwner(stored);
-    const executionPrincipal = ownerExecutionPrincipal(automation);
+    const owner = await store.resolveCanonicalOwner(stored);
+    const fallback = run.quota_session_id
+      ? quotaFallbackSchema.parse(JSON.parse(run.quota_fallback ?? "null"))
+      : undefined;
+    const automation = fallback
+      ? { ...owner, harness: fallback.harness, model: fallback.model, reasoning_effort: null }
+      : owner;
+    const context =
+      fallback && run.quota_context
+        ? quotaContextSchema.parse(JSON.parse(run.quota_context))
+        : undefined;
+    const executionPrincipal: ExecutionPrincipal | null =
+      context?.source === "manual"
+        ? {
+            platformUserId: context.userId,
+            participantUserId: context.userId,
+            scmEnrichment: null,
+            permissionCeiling: context.permissionCeiling,
+          }
+        : ownerExecutionPrincipal(automation);
+    if (context && context.userId !== executionPrincipal?.platformUserId)
+      throw new AutomationExecutionUnauthorizedError();
     if (!executionPrincipal) throw new AutomationExecutionUnauthorizedError();
     const authorization: AutomationExecutionAuthorizationRequest = {
       automationId: automation.id,
       executionUserId: executionPrincipal.platformUserId,
       requiresRepositoryUse: run.repo_owner !== null,
       requiresEnvironmentUse: run.environment_id !== null,
+      permissionCeiling: executionPrincipal.permissionCeiling,
     };
     const team =
       automation.owner_team_id === null
@@ -704,10 +788,11 @@ export class AutomationInvocationService {
       launch: {
         executionPrincipal,
         authorization,
-        providerAuthSnapshot: await this.deps.admission.resolveProviderAuth(automation),
+        providerAuthSnapshot: await this.deps.admission.resolveProviderAuth(automation, fallback),
         targets,
         launchError,
-        retryable: true,
+        instructionsOverride: context?.instructions,
+        retryable: !fallback,
       },
     };
   }

@@ -30,7 +30,10 @@ import {
 } from "@open-inspect/shared/harnesses";
 import type { HarnessModelAvailability } from "@/lib/session-harness";
 import { repositoryKey } from "./automation-target-selection";
-import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
+import type {
+  ModelProviderSelections,
+  QuotaFallback,
+} from "@open-inspect/shared/types/provider-accounts";
 
 export interface AutomationFormValues {
   teamId?: string | null;
@@ -43,6 +46,7 @@ export interface AutomationFormValues {
   scheduleCron?: string;
   scheduleOnceAt?: number;
   scheduleTz?: string;
+  quotaFallback?: QuotaFallback | null;
   /** Launch retries; submitted for schedule triggers only. */
   maxRetries?: number;
   /** Sandbox timeout override for every trigger type; null inherits. */
@@ -226,6 +230,7 @@ export function automationToFormValues(automation: Automation): InitialAutomatio
     eventType: automation.eventType ?? undefined,
     triggerConfig: automation.triggerConfig ?? undefined,
     providerSelections: automation.providerSelections,
+    quotaFallback: automation.quotaFallback,
   };
 }
 

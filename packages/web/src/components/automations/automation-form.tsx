@@ -11,7 +11,10 @@ import {
   harnessSupportsModel,
   reconcileProviderSelectionsForHarness,
 } from "@open-inspect/shared/harnesses";
-import { getValidModelOrReplacement } from "@open-inspect/shared/models";
+import {
+  getSubscriptionProviderForModel,
+  getValidModelOrReplacement,
+} from "@open-inspect/shared/models";
 import { resolveHarnessModelSelection, type HarnessModelSelection } from "@/lib/session-harness";
 import { resolvePreferenceForModel } from "@/lib/model-selection";
 import {
@@ -29,6 +32,7 @@ import {
 import { useProviderAccounts } from "@/hooks/use-provider-accounts";
 import { useModelProviders } from "@/hooks/use-model-providers";
 import { apiKeyStatusFor } from "@/lib/provider-credentials";
+import { QuotaFallbackField } from "@/components/quota-fallback-field";
 import { ProviderAuthControls } from "@/components/provider-auth-controls";
 import { setProviderSelection } from "@/lib/provider-selection";
 import { FieldDescription } from "./automation-form-field";
@@ -92,6 +96,7 @@ export function AutomationForm({
     [initialValues?.repositories]
   );
 
+  const [quotaFallback, setQuotaFallback] = useState(initialValues?.quotaFallback ?? null);
   const [name, setName] = useState(initialDraft.name);
   const [providerSelections, setProviderSelections] = useState(initialDraft.providerSelections);
   const [agent, setAgent] = useState(initialDraft.agent);
@@ -187,6 +192,13 @@ export function AutomationForm({
     savedModel,
   ]);
   const resolvedModel = modelSelection.model;
+  const primaryProvider = getSubscriptionProviderForModel(resolvedModel);
+  const primaryAccount = primaryProvider
+    ? (providerSelections[primaryProvider]?.accountId ??
+      providerAccounts.defaults.find((item) => item.provider === primaryProvider)
+        ?.providerAccountId)
+    : undefined;
+  const duplicateAccount = quotaFallback !== null && quotaFallback.accountId === primaryAccount;
   const modelError =
     modelSelection.availability.status === "unavailable" ? (
       modelSelection.availability.reason === "provider_not_connected" && !keptModelBlocked ? (
@@ -261,8 +273,19 @@ export function AutomationForm({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formEvaluation.valid || !scopeValid || !environmentsUsable || submitting) return;
-    onSubmit({ ...formEvaluation.values, ...(mode === "create" ? { teamId } : {}) });
+    if (
+      duplicateAccount ||
+      !formEvaluation.valid ||
+      !scopeValid ||
+      !environmentsUsable ||
+      submitting
+    )
+      return;
+    onSubmit({
+      ...formEvaluation.values,
+      ...(quotaFallback || initialValues?.quotaFallback ? { quotaFallback } : {}),
+      ...(mode === "create" ? { teamId } : {}),
+    });
   };
 
   return (
@@ -348,6 +371,16 @@ export function AutomationForm({
         ))}
       </fieldset>
 
+      <QuotaFallbackField
+        description="Choose a different subscription to retry a run once when its usage limit is reached. The new session starts from the beginning and may repeat earlier actions. API keys are excluded."
+        models={enabledModelOptions}
+        accounts={providerAccounts.accounts}
+        duplicateAccount={duplicateAccount}
+        value={quotaFallback}
+        disabled={submitting}
+        onChange={setQuotaFallback}
+      />
+
       <AutomationTriggerConfigurationFields
         key={triggerChoiceOf(trigger)}
         mode={mode}
@@ -371,7 +404,13 @@ export function AutomationForm({
       <div className="flex justify-end gap-2">
         <Button
           type="submit"
-          disabled={submitting || !formEvaluation.valid || !scopeValid || !environmentsUsable}
+          disabled={
+            duplicateAccount ||
+            submitting ||
+            !formEvaluation.valid ||
+            !scopeValid ||
+            !environmentsUsable
+          }
         >
           {submitting
             ? mode === "create"
