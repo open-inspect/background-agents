@@ -47,7 +47,7 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-markdown": "^10.1.0",
-    "react-resizable-panels": "^4.27.7",
+    "react-resizable-panels": "^4.28.0",
     "recharts": "^3.11.3",
     "rehype-highlight": "^7.0.2",
     "rehype-sanitize": "^6.0.0",
