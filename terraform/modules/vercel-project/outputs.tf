@@ -25,5 +25,5 @@ output "root_directory" {
 
 output "serverless_region" {
   description = "The configured function region of the Vercel project"
-  value       = vercel_project.this.serverless_function_region
+  value       = try(one(vercel_project.this.resource_config.function_default_regions), null)
 }
