@@ -21,7 +21,6 @@ export async function renderMermaid(source: string, dark: boolean): Promise<Merm
       startOnLoad: false,
       securityLevel: "strict",
       suppressErrorRendering: true,
-      htmlLabels: false,
       theme: dark ? "dark" : "default",
       fontFamily: "Arial, sans-serif",
       maxTextSize: MAX_MERMAID_SOURCE_LENGTH,
