@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "@vinext/cloudflare": "^1.5.1",
-    "fumadocs-core": "16.20.6",
+    "fumadocs-core": "17.0.4",
     "fumadocs-mdx": "16.1.3",
     "fumadocs-ui": "16.20.6",
     "mermaid": "^13.0.0",
