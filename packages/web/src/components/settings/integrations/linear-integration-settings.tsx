@@ -179,6 +179,7 @@ export function LinearIntegrationSettings() {
             inheritedHarness={getValidHarnessOrDefault(settings?.defaults?.harness)}
             inheritedModel={settings?.defaults?.model}
             inheritedReasoningEffort={settings?.defaults?.reasoningEffort}
+            inheritedProviderSelections={settings?.defaults?.providerSelections}
           />
         </fieldset>
       </SettingsCardSection>
@@ -254,7 +255,11 @@ function GlobalSettingsSection({
     setUnboundChannels(settings?.defaults?.unboundChannels ?? DEFAULT_LINEAR_UNBOUND_CHANNELS);
   }, [settings, dirty, saving]);
 
-  const classificationPinProvider = classificationOnlyPinProvider(harness, classificationModel);
+  const classificationPinProvider = classificationOnlyPinProvider(
+    harness,
+    classificationModel,
+    model
+  );
   const { context, connectionsLoading } = useAgentConfigContext({
     enabledModelOptions,
     providerConnections,
@@ -460,19 +465,12 @@ function GlobalSettingsSection({
           providerHelp="How Linear sessions authenticate with their model provider. Choose a connection to set the agent harness, model and reasoning effort below; System default leaves all of them to the system. The default connection follows the provider's Default connection in Model Providers."
           harnessHelp="Harness for new Linear sessions, among those that can use the connection; running sessions keep theirs. Claude Agent runs Anthropic models only. Linear refuses to launch a session whose resolved model its harness cannot run, including model labels and user preferences. Claude Agent sessions use the default Claude account when it is the Default connection in Model Providers, and the Anthropic API key otherwise."
           modelHelp="Model for new Linear sessions, from the provider above."
-          onChange={(next, change) => {
+          onChange={(next) => {
             const nextHarness = next.harness ?? DEFAULT_HARNESS;
-            let nextSelections = next.providerSelections;
-            if (change === "provider-cleared") {
-              // On the default harness a kept classification pin would turn into a session
-              // pin no control shows, so only pins that remain classification-only survive.
-              const kept = classificationOnlyPinProvider(nextHarness, classificationModel);
-              nextSelections = kept && nextSelections[kept] ? { [kept]: nextSelections[kept] } : {};
-            }
             setHarness(nextHarness);
             setModel(next.model);
             setEffort(next.reasoningEffort);
-            setProviderSelections(nextSelections);
+            setProviderSelections(next.providerSelections);
             setClassificationError(null);
             setDirty(true);
             setError("");
@@ -506,6 +504,7 @@ function GlobalSettingsSection({
               harness={harness}
               value={providerSelections}
               classificationModel={classificationModel}
+              sessionModel={model}
               disabled={!canManageGlobal || saving}
               onChange={(next) => {
                 setProviderSelections(next);
@@ -639,6 +638,7 @@ function RepoOverridesSection({
   inheritedHarness,
   inheritedModel,
   inheritedReasoningEffort,
+  inheritedProviderSelections,
 }: {
   overrides: RepoSettingsEntry[];
   availableRepos: EnrichedRepository[];
@@ -647,6 +647,7 @@ function RepoOverridesSection({
   inheritedHarness: HarnessId;
   inheritedModel: string | undefined;
   inheritedReasoningEffort: string | undefined;
+  inheritedProviderSelections: ModelProviderSelections | undefined;
 }) {
   const [addingRepo, setAddingRepo] = useState("");
   const { context, connectionsLoading } = useAgentConfigContext({
@@ -700,6 +701,7 @@ function RepoOverridesSection({
               inheritedHarness={inheritedHarness}
               inheritedModel={inheritedModel}
               inheritedReasoningEffort={inheritedReasoningEffort}
+              inheritedProviderSelections={inheritedProviderSelections}
             />
           ))}
         </div>
@@ -726,6 +728,7 @@ function RepoOverrideRow({
   inheritedHarness,
   inheritedModel,
   inheritedReasoningEffort,
+  inheritedProviderSelections,
 }: {
   entry: RepoSettingsEntry;
   context: AgentConfigContext;
@@ -733,6 +736,7 @@ function RepoOverrideRow({
   inheritedHarness: HarnessId;
   inheritedModel: string | undefined;
   inheritedReasoningEffort: string | undefined;
+  inheritedProviderSelections: ModelProviderSelections | undefined;
 }) {
   const { providerConnections } = context;
   const [harness, setHarness] = useState(entry.settings.harness);
@@ -866,6 +870,16 @@ function RepoOverrideRow({
           selection={selection}
           context={context}
           inheritedHarness={inheritedHarness}
+          authOverride={authOverride}
+          inheritedProviderSelections={inheritedProviderSelections ?? {}}
+          onReset={() => {
+            setHarness(undefined);
+            setModel("");
+            setEffort("");
+            setProviderSelections({});
+            setAuthOverride(false);
+            setDirty(true);
+          }}
           connectionsLoading={connectionsLoading}
           disabled={saving}
           onChange={(next, change) => {

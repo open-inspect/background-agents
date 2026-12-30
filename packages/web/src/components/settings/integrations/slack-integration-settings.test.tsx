@@ -1553,12 +1553,12 @@ describe("SlackIntegrationSettings classification model", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(savedPins(0)).toEqual({ anthropic: anthropicKeyPin });
 
-    // Through a harness round trip in the form the pin survives. OpenCode runs Anthropic, so
-    // there the pin is a session pin.
+    // Through a harness round trip in the form the pin survives. OpenCode runs Anthropic, but the
+    // session's OpenAI model does not use the pin, so it stays a classification pin there.
     const harness = screen.getByRole("combobox", { name: "Agent harness" });
     await user.click(harness);
     await user.click(await screen.findByRole("option", { name: getHarnessLabel("opencode") }));
-    expect(screen.queryByText(/Used for classification only/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Used for classification only/)).toBeVisible();
     await user.click(harness);
     await user.click(await screen.findByRole("option", { name: getHarnessLabel("codex") }));
     expect(screen.getByText(/Used for classification only/)).toBeVisible();
@@ -1588,13 +1588,45 @@ describe("SlackIntegrationSettings classification model", () => {
     fetchMock.mockResolvedValue(okJson({}));
     render(<SlackIntegrationSettings />);
 
-    await chooseConnection(user, "OpenAI · ChatGPT");
+    await chooseConnection(user, "OpenAI · API key");
 
     expect(screen.getByText(/Used for classification only/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: /^save$/i }));
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(body.settings.defaults.harness).toBe("codex");
-    expect(body.settings.defaults.providerSelections).toEqual({ anthropic: anthropicKeyPin });
+    expect(body.settings.defaults.providerSelections).toEqual({
+      anthropic: anthropicKeyPin,
+      openai: { mode: "api_key" },
+    });
+  });
+
+  it("keeps the classification pin on OpenCode when the session uses another provider", async () => {
+    const user = userEvent.setup();
+    modelState.providerConnections = [
+      { id: "anthropic", apiKey: true, subscription: false },
+      { id: "openai", apiKey: true, subscription: false },
+    ];
+    const anthropicKeyPin = { mode: "api_key" as const, accountId: "k".repeat(32) };
+    setupSWR({
+      global: {
+        defaults: {
+          model: "openai/gpt-5.5",
+          providerSelections: { anthropic: anthropicKeyPin },
+        },
+      },
+    });
+    fetchMock.mockResolvedValue(okJson({}));
+    render(<SlackIntegrationSettings />);
+    expect(screen.getByText(/Used for classification only/)).toBeVisible();
+
+    await chooseConnection(user, "OpenAI · API key");
+    expect(screen.getByText(/Used for classification only/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.settings.defaults.providerSelections).toEqual({
+      anthropic: anthropicKeyPin,
+      openai: { mode: "api_key" },
+    });
   });
 
   it("does not turn the classification pin into a session pin when the connection moves to a harness that runs it", async () => {

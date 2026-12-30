@@ -23,20 +23,26 @@ import { setProviderSelection } from "@/lib/provider-selection";
 
 /**
  * The classification model's provider when it needs its own pin: a classification provider that
- * accepts a pin here (from the catalog, such as anthropic, openai, google-vertex or amazon-bedrock) and that `harness` does not run, so the
- * session pickers don't list it. Classification uses the integration's `api_key` pin for that
+ * accepts a pin here (from the catalog, such as anthropic, openai, google-vertex or amazon-bedrock)
+ * and that the session pickers don't list: `harness` does not run it, or the session's model
+ * (`sessionModel`, when chosen) belongs to another provider. Classification uses the integration's `api_key` pin for that
  * provider and ignores subscription pins, so only a stored-credential pin (API key or service
  * account) is offered and saved for it.
  */
 export function classificationOnlyPinProvider(
   harness: HarnessId,
-  classificationModel: string | undefined
+  classificationModel: string | undefined,
+  sessionModel?: string
 ): SubscriptionProviderId | undefined {
   const model = getValidModelOrReplacement(classificationModel);
   const provider = model ? getModelProviderId(model) : undefined;
   if (!isClassificationProvider(provider)) return undefined;
   const pinnable = (SUBSCRIPTION_PROVIDER_IDS as readonly string[]).includes(provider);
-  if (!pinnable || getHarnessesForProvider(provider).includes(harness)) return undefined;
+  if (!pinnable) return undefined;
+  const sessionProvider = sessionModel ? getModelProviderId(sessionModel) : undefined;
+  const sessionUsesIt = getHarnessesForProvider(provider).includes(harness);
+  const otherSessionProvider = sessionProvider !== undefined && sessionProvider !== provider;
+  if (sessionUsesIt && !otherSessionProvider) return undefined;
   return provider as SubscriptionProviderId;
 }
 
@@ -52,9 +58,12 @@ export function ClassificationProviderAuthField({
   onChange,
   disabled,
   classificationModel,
+  sessionModel,
 }: {
   /** The harness the integration's sessions run on at this level. */
   harness: HarnessId;
+  /** The model the sessions run at this level, when chosen. */
+  sessionModel?: string;
   value: ModelProviderSelections;
   onChange: (next: ModelProviderSelections) => void;
   disabled?: boolean;
@@ -67,7 +76,11 @@ export function ClassificationProviderAuthField({
   const accountsKnown = hasPermission("provider_accounts.read");
   const providerAccounts = useProviderAccounts();
   const { providers: modelProviders } = useModelProviders();
-  const classificationProvider = classificationOnlyPinProvider(harness, classificationModel);
+  const classificationProvider = classificationOnlyPinProvider(
+    harness,
+    classificationModel,
+    sessionModel
+  );
   if (!classificationProvider) return null;
 
   return (
@@ -86,7 +99,11 @@ export function ClassificationProviderAuthField({
         defaultKnown={providerAccounts.defaultsKnown}
         value={value[classificationProvider]}
         disabled={disabled || providerAccounts.loading}
-        helpText={`Used for classification only: ${getHarnessLabel(harness)} sessions don't run this provider. Classification uses ${withIndefiniteArticle(apiKeyCredentialName(classificationProvider))}; Default is the provider's default ${apiKeyCredentialName(classificationProvider)}.`}
+        helpText={`Used for classification only: ${
+          getHarnessesForProvider(classificationProvider).includes(harness)
+            ? "these sessions run another provider"
+            : `${getHarnessLabel(harness)} sessions don't run this provider`
+        }. Classification uses ${withIndefiniteArticle(apiKeyCredentialName(classificationProvider))}; Default is the provider's default ${apiKeyCredentialName(classificationProvider)}.`}
         onChange={(selection) =>
           onChange(setProviderSelection(value, classificationProvider, selection))
         }

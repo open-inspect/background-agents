@@ -76,7 +76,7 @@ import {
   classificationOnlyPinProvider,
   savedProviderSelections,
 } from "./integration-provider-auth-fields";
-import { AgentConfigFields, type AgentConfigChange } from "@/components/agent-config-fields";
+import { AgentConfigFields } from "@/components/agent-config-fields";
 import {
   NoSelectableModelsNotice,
   UNCONNECTED_DEFAULT_CONSEQUENCE,
@@ -271,7 +271,11 @@ function GlobalSettingsSection({
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [showResetDialog, setShowResetDialog] = useState(false);
-  const classificationPinProvider = classificationOnlyPinProvider(harness, classificationModel);
+  const classificationPinProvider = classificationOnlyPinProvider(
+    harness,
+    classificationModel,
+    model
+  );
   const { context: agentContext, connectionsLoading } = useAgentConfigContext({
     enabledModelOptions,
     providerConnections,
@@ -305,27 +309,11 @@ function GlobalSettingsSection({
 
   const isConfigured = settings !== null && settings !== undefined;
 
-  const handleAgentChange = (next: AgentSelection, change: AgentConfigChange) => {
+  const handleAgentChange = (next: AgentSelection) => {
     const nextHarness = next.harness ?? DEFAULT_HARNESS;
-    let nextSelections = next.providerSelections;
-    // A classification pin survives the provider choice only to keep it through that change. If
-    // the session's new harness runs the provider, it would silently become a session pin.
-    const classificationPin = classificationPinProvider
-      ? providerSelections[classificationPinProvider]
-      : undefined;
-    if (
-      (change === "provider" || change === "provider-cleared") &&
-      classificationPinProvider &&
-      classificationPin &&
-      nextSelections[classificationPinProvider] === classificationPin &&
-      classificationOnlyPinProvider(nextHarness, classificationModel) !== classificationPinProvider
-    ) {
-      nextSelections = { ...nextSelections };
-      delete nextSelections[classificationPinProvider];
-    }
     setHarness(nextHarness);
     setModel(next.model);
-    setProviderSelections(nextSelections);
+    setProviderSelections(next.providerSelections);
     setSaveError(null);
     setDirty(true);
   };
@@ -595,6 +583,7 @@ function GlobalSettingsSection({
               harness={harness}
               value={providerSelections}
               classificationModel={classificationModel}
+              sessionModel={model}
               disabled={!canManageGlobal || saving}
               onChange={(next) => {
                 setProviderSelections(next);

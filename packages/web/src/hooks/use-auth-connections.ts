@@ -24,7 +24,7 @@ export function useAuthConnections({
 }): { connections: AuthConnection[]; loading: boolean } {
   const providerAccounts = useProviderAccounts();
   const { providers, loading: loadingProviders } = useModelProviders();
-  const { accounts, defaults, defaultsKnown } = providerAccounts;
+  const { accounts, defaults, defaultsKnown, accountsKnown } = providerAccounts;
   const connections = useMemo(
     () =>
       listAuthConnections({
@@ -33,9 +33,18 @@ export function useAuthConnections({
         accounts,
         defaults,
         defaultsKnown,
+        accountsKnown,
         providerConnections,
       }),
-    [enabledModels, providers, accounts, defaults, defaultsKnown, providerConnections]
+    [
+      enabledModels,
+      providers,
+      accounts,
+      defaults,
+      defaultsKnown,
+      accountsKnown,
+      providerConnections,
+    ]
   );
   return { connections, loading: providerAccounts.loading || loadingProviders };
 }

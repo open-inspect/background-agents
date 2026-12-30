@@ -64,6 +64,7 @@ export function RepoOverridesSection({
   defaultHarness,
   defaultModel,
   defaultReasoningEffort,
+  defaultProviderSelections,
 }: {
   overrides: RepoSettingsEntry[];
   availableRepos: EnrichedRepository[];
@@ -76,6 +77,7 @@ export function RepoOverridesSection({
   defaultHarness: HarnessId | null;
   defaultModel: string | undefined;
   defaultReasoningEffort: string | undefined;
+  defaultProviderSelections: ModelProviderSelections | undefined;
 }) {
   const [addingRepo, setAddingRepo] = useState("");
 
@@ -127,6 +129,7 @@ export function RepoOverridesSection({
               defaultHarness={defaultHarness}
               defaultModel={defaultModel}
               defaultReasoningEffort={defaultReasoningEffort}
+              defaultProviderSelections={defaultProviderSelections}
             />
           ))}
         </div>
@@ -155,6 +158,7 @@ function RepoOverrideRow({
   defaultHarness,
   defaultModel,
   defaultReasoningEffort,
+  defaultProviderSelections,
 }: {
   entry: RepoSettingsEntry;
   enabledModelOptions: ModelCategory[];
@@ -164,6 +168,7 @@ function RepoOverrideRow({
   defaultHarness: HarnessId | null;
   defaultModel: string | undefined;
   defaultReasoningEffort: string | undefined;
+  defaultProviderSelections: ModelProviderSelections | undefined;
 }) {
   const autoReviewNoticeId = useId();
   const { context, connectionsLoading } = useAgentConfigContext({
@@ -254,6 +259,15 @@ function RepoOverrideRow({
     setProviderSelections(next.providerSelections);
     if (change === "provider") setAuthOverride(true);
     if (change === "provider-cleared") setAuthOverride(false);
+    setDirty(true);
+  };
+
+  const handleAgentReset = () => {
+    setHarness(undefined);
+    setModel("");
+    setEffort("");
+    setProviderSelections({});
+    setAuthOverride(false);
     setDirty(true);
   };
 
@@ -363,6 +377,9 @@ function RepoOverrideRow({
             selection={selection}
             context={context}
             inheritedHarness={defaultHarness ?? DEFAULT_HARNESS}
+            authOverride={authOverride}
+            inheritedProviderSelections={defaultProviderSelections ?? {}}
+            onReset={handleAgentReset}
             connectionsLoading={connectionsLoading}
             disabled={saving}
             onChange={handleAgentChange}

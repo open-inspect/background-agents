@@ -64,6 +64,8 @@ export interface AuthConnectionSources {
   defaults: readonly ModelProviderAccountDefault[];
   /** False when the provider defaults could not be read. */
   defaultsKnown: boolean;
+  /** False when the subscription accounts could not be read; defaults to `defaultsKnown`. */
+  accountsKnown?: boolean;
   /** How each provider is connected, for everyone; undefined while unknown. */
   providerConnections: readonly ProviderConnection[] | undefined;
 }
@@ -114,6 +116,7 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
     defaultsKnown,
     providerConnections,
   } = sources;
+  const accountsKnown = sources.accountsKnown ?? defaultsKnown;
   const statusesKnown = providerStatuses.length > 0;
   const connections: AuthConnection[] = [];
 
@@ -217,23 +220,20 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
       );
     }
     // Accounts that cannot be read cannot be pinned, only followed through the default.
-    if (active.length === 0 && !statusesKnown && coarse?.subscription) {
-      add(
-        {
-          id: `${provider}|subscription`,
-          label: subscriptionLabel(provider),
-          mode: "provider_account",
-          selection: undefined,
-          isDefault: false,
-          isDefaultKey: false,
-        },
-        accountHarnesses
-      );
-    }
+    const unreadableSubscription =
+      active.length === 0 &&
+      !accountsKnown &&
+      (statusesKnown ? status?.subscription?.connected === true : coarse?.subscription === true);
     // With the provider's default unreadable, following it is a choice of its own: a pin to
     // anything else would not follow it.
     const own = connections.slice(groupStart);
-    if (!defaultsKnown && own.length > 0) {
+    const unreadableHarnesses = unreadableSubscription
+      ? harnessesRunning(provider, accountHarnesses, enabledModels)
+      : [];
+    if (
+      (!defaultsKnown || unreadableSubscription) &&
+      (own.length > 0 || unreadableHarnesses.length > 0)
+    ) {
       connections.splice(groupStart, 0, {
         id: `${provider}|default`,
         provider,
@@ -243,8 +243,10 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
         selection: undefined,
         isDefault: true,
         isDefaultKey: false,
-        harnesses: HARNESS_IDS.filter((harness) =>
-          own.some((connection) => connection.harnesses.includes(harness))
+        harnesses: HARNESS_IDS.filter(
+          (harness) =>
+            unreadableHarnesses.includes(harness) ||
+            own.some((connection) => connection.harnesses.includes(harness))
         ),
         connected: true,
       });
@@ -366,7 +368,7 @@ function providerModelOptions(
       models: group.models.filter((model) => {
         if (!harnessSupportsModel(harness, model.id)) return false;
         const modelProvider = model.provider ?? getModelProviderId(model.id);
-        if (provider) return modelProvider === provider;
+        if (provider && modelProvider !== provider) return false;
         return (
           !context.providerConnections ||
           isProviderConnectedForHarness(harness, modelProvider, context.providerConnections)
@@ -386,19 +388,22 @@ function validEffort(harness: HarnessId, model: string, effort: string): string 
 
 /**
  * The pins in `keep` that still belong to something else on `harness`: a provider the harness
- * runs is authenticated by the configuration itself, so a pin for it would become a session pin.
+ * runs is authenticated by the configuration itself, so a pin for it would become a session pin,
+ * unless the session authenticates with another provider (`sessionProvider`).
  */
 function keptPins(
   selections: ModelProviderSelections,
   keep: readonly ModelProviderId[] = [],
-  harness: HarnessId
+  harness: HarnessId,
+  sessionProvider?: ModelProviderId
 ): ModelProviderSelections {
   const kept: ModelProviderSelections = {};
   for (const provider of keep) {
     if (
       isSubscriptionProviderId(provider) &&
       selections[provider] &&
-      !getHarnessesForProvider(provider).includes(harness)
+      (!getHarnessesForProvider(provider).includes(harness) ||
+        (sessionProvider !== undefined && sessionProvider !== provider))
     ) {
       kept[provider] = selections[provider];
     }
@@ -470,7 +475,8 @@ export function chooseAuthConnection(
   const providerSelections = keptPins(
     selection.providerSelections,
     context.keepPinsFor,
-    effectiveHarness
+    effectiveHarness,
+    connection.provider
   );
   // The provider's default connection is followed, not pinned, so it keeps following the default.
   if (

@@ -681,6 +681,7 @@ describe("GitHubIntegrationSettings", () => {
   it("Claude subscription only: OpenCode cannot use it, choosing it moves to the Claude harness", async () => {
     const user = userEvent.setup();
     modelState.providerConnections = [{ id: "anthropic", apiKey: false, subscription: true }];
+    modelState.accounts = [providerAccount("anthropic", CLAUDE_ACCOUNT_ID, "Claude")];
     setupSWR({
       global: { defaults: { autoReviewOnOpen: true, model: "anthropic/claude-sonnet-4-6" } },
     });
@@ -1189,6 +1190,80 @@ describe("GitHubIntegrationSettings", () => {
     await user.click(within(row).getByRole("button", { name: /^save$/i }));
 
     expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).settings).toEqual({});
+  });
+
+  it("shows the connection a repo model inherits from the global pins without saving it", async () => {
+    const user = userEvent.setup();
+    modelState.accounts = [providerAccount("openai", CHATGPT_ACCOUNT_ID, "Team ChatGPT")];
+    setupSWR({
+      global: {
+        defaults: {
+          autoReviewOnOpen: true,
+          model: "openai/gpt-5.4",
+          providerSelections: {
+            openai: { mode: "provider_account", accountId: CHATGPT_ACCOUNT_ID },
+          },
+        },
+      },
+      repos: [{ repo: "acme/web", settings: { model: "openai/gpt-5.4" } }],
+      availableRepos: [repo("acme/web")],
+    });
+    fetchMock.mockResolvedValue(okJson({}));
+    render(<GitHubIntegrationSettings />);
+    const row = repoOverrideRow("acme/web");
+
+    expect(authProviderSelect(row)).toHaveTextContent("OpenAI · ChatGPT");
+    await selectAutoReviewMode(row, /override for this repo/i);
+    await user.click(within(row).getByRole("button", { name: /^save$/i }));
+    const { settings } = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(settings).not.toHaveProperty("providerSelections");
+  });
+
+  it("resets sparse and empty repo overrides to the global settings", async () => {
+    const user = userEvent.setup();
+    setupSWR({
+      global: {
+        defaults: {
+          autoReviewOnOpen: true,
+          harness: "claude",
+          model: "anthropic/claude-sonnet-4-6",
+        },
+      },
+      repos: [
+        { repo: "acme/web", settings: { harness: "opencode", reasoningEffort: "high" } },
+        { repo: "acme/empty", settings: { providerSelections: {} } },
+        { repo: "acme/none", settings: {} },
+      ],
+      availableRepos: [repo("acme/web"), repo("acme/empty"), repo("acme/none")],
+    });
+    fetchMock.mockResolvedValue(okJson({}));
+    render(<GitHubIntegrationSettings />);
+
+    expect(
+      within(repoOverrideRow("acme/none")).queryByRole("button", {
+        name: "Reset to global settings",
+      })
+    ).toBeNull();
+    for (const [index, name] of ["acme/web", "acme/empty"].entries()) {
+      const row = repoOverrideRow(name);
+      await user.click(within(row).getByRole("button", { name: "Reset to global settings" }));
+      expect(within(row).queryByRole("button", { name: "Reset to global settings" })).toBeNull();
+      await user.click(within(row).getByRole("button", { name: /^save$/i }));
+      expect(JSON.parse(fetchMock.mock.calls[index][1].body as string).settings).toEqual({});
+    }
+  });
+
+  it("labels the repo effort reset as inheriting the global effort", async () => {
+    const user = userEvent.setup();
+    setupSWR({
+      global: { defaults: { autoReviewOnOpen: true } },
+      repos: [{ repo: "acme/web", settings: { model: "anthropic/claude-sonnet-4-6" } }],
+      availableRepos: [repo("acme/web")],
+    });
+    render(<GitHubIntegrationSettings />);
+    const row = repoOverrideRow("acme/web");
+    await user.click(within(row).getByRole("combobox", { name: "Reasoning effort" }));
+    expect(await screen.findByRole("option", { name: "Use global effort" })).toBeInTheDocument();
   });
 
   it("saves a repo subscription connection as an override with its pin", async () => {

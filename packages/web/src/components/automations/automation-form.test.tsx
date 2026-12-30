@@ -308,6 +308,7 @@ describe("automation authentication provider", () => {
       model: "openai/gpt-5.6-sol",
       providerSelections: {},
     });
+    expect(onSubmit.mock.calls[0][0].providerSelections).toEqual({});
   });
 
   it("offers only the agents the chosen connection can use", async () => {
@@ -2717,6 +2718,7 @@ describe("agent harness", () => {
       model: DEFAULT_MODEL,
       providerSelections: {},
     });
+    expect(onSubmit.mock.calls[0][0].providerSelections).toEqual({});
   });
 
   it("blocks submission and says so when the harness can run none of the enabled models", () => {

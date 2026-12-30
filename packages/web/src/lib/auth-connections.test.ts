@@ -179,7 +179,28 @@ describe("listAuthConnections", () => {
       ["openai", "default", undefined],
       ["openai", "api_key", { mode: "api_key" }],
       ["anthropic", "default", undefined],
-      ["anthropic", "provider_account", undefined],
+    ]);
+    // The subscription cannot be pinned without its account, so the default connection stands for it.
+    expect(connections.find((c) => c.id === "anthropic|default")?.harnesses).toEqual(["claude"]);
+  });
+
+  it("keeps a connected subscription reachable through the default when only the accounts are unreadable", () => {
+    const connections = listAuthConnections(
+      sources({
+        enabledModels: [SONNET],
+        providerStatuses: [
+          {
+            id: "anthropic",
+            subscription: { connected: true, accounts: 1 },
+            apiKey: { configured: false },
+          },
+        ],
+        defaultsKnown: true,
+        accountsKnown: false,
+      })
+    );
+    expect(connections.map((c) => [c.id, c.harnesses])).toEqual([
+      ["anthropic|default", ["claude"]],
     ]);
   });
 
@@ -297,6 +318,15 @@ describe("resolveAgentConfig", () => {
     expect(unconnected.connection).toMatchObject({ label: "Not connected", connected: false });
   });
 
+  it("offers only models of connected providers once the provider is chosen too", () => {
+    const view = resolveAgentConfig(selection({ model: SONNET }), {
+      ...context,
+      providerConnections: [{ id: "openai", apiKey: true, subscription: false }],
+    });
+    expect(view.provider).toBe("anthropic");
+    expect(view.modelOptions).toEqual([]);
+  });
+
   it("keeps a saved harness the connection cannot serve selectable rather than blank", () => {
     const view = resolveAgentConfig(selection({ harness: "codex", model: SONNET }), context);
     expect(view.harnessOptions).toEqual(["opencode", "claude", "codex"]);
@@ -381,6 +411,14 @@ describe("chooseAuthConnection", () => {
     expect(kept.providerSelections).toEqual({ anthropic: { mode: "api_key" } });
 
     // On OpenCode the provider is the configuration's own, so the pin would become a session pin.
+    // A session on another provider keeps the pin whatever the harness runs.
+    const other = chooseAuthConnection(
+      selection({ providerSelections: { anthropic: { mode: "api_key" } } }),
+      byId("openai|key"),
+      { ...context, keepPinsFor: ["anthropic"] }
+    );
+    expect(other.providerSelections).toEqual({ anthropic: { mode: "api_key" } });
+
     const opencode = chooseAuthConnection(codex, byId(`anthropic|key|${OTHER_KEY_ID}`), {
       ...context,
       keepPinsFor: ["anthropic"],

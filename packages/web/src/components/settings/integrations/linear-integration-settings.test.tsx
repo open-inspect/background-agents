@@ -998,6 +998,60 @@ describe("LinearIntegrationSettings authentication provider (repository override
     }
   });
 
+  it("shows the connection a repo model inherits from the global pins without saving it", async () => {
+    connectionState.accounts = [subscriptionAccount("openai", OPENAI_SUBSCRIPTION_ID)];
+    setupSWR({
+      settings: {
+        defaults: {
+          model: "openai/gpt-6-sol",
+          providerSelections: {
+            openai: { mode: "provider_account", accountId: OPENAI_SUBSCRIPTION_ID },
+          },
+        },
+      },
+      overrides: [{ repo: "acme/web", settings: { model: "openai/gpt-6-sol" } }],
+    });
+    vi.mocked(browserApiFetch).mockResolvedValueOnce(Response.json({ ok: true }));
+    render(<LinearIntegrationSettings />);
+    const row = repoRow("acme/web");
+    expect(
+      within(row).getByRole("combobox", { name: "Authentication provider" })
+    ).not.toHaveTextContent("Default connection");
+
+    fireEvent.click(within(row).getByRole("checkbox", { name: "Tool updates" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mutateMock).toHaveBeenCalledWith(repoKey));
+    expect(sentBody(0).settings).not.toHaveProperty("providerSelections");
+  });
+
+  it("resets provider-less and sparse overrides to the global settings", async () => {
+    const user = userEvent.setup();
+    setupSWR({
+      settings: { defaults: {} },
+      overrides: [
+        { repo: "acme/web", settings: { harness: "opencode", reasoningEffort: "high" } },
+        { repo: "acme/empty", settings: { providerSelections: {} } },
+        { repo: "acme/none", settings: {} },
+      ],
+    });
+    vi.mocked(browserApiFetch).mockResolvedValue(Response.json({ ok: true }));
+    render(<LinearIntegrationSettings />);
+
+    expect(
+      within(repoRow("acme/none")).queryByRole("button", { name: "Reset to global settings" })
+    ).toBeNull();
+    for (const [index, name] of ["acme/web", "acme/empty"].entries()) {
+      const row = repoRow(name);
+      await user.click(within(row).getByRole("button", { name: "Reset to global settings" }));
+      await user.click(within(row).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(browserApiFetch).toHaveBeenCalledTimes(index + 1));
+      const { settings } = sentBody(index);
+      for (const key of ["providerSelections", "harness", "model", "reasoningEffort"]) {
+        expect(settings).not.toHaveProperty(key);
+      }
+    }
+  });
+
   it("keeps a legacy model-only override saving without selections, and shows its provider", async () => {
     setupSWR({
       settings: { defaults: {} },

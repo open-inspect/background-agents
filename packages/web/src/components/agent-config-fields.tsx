@@ -8,7 +8,9 @@ import {
   isValidHarness,
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
+import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
 import { AuthProviderSelect } from "@/components/auth-provider-select";
+import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -48,6 +50,14 @@ interface AgentConfigFieldsProps {
   variant: "global" | "override";
   /** The harness an override inherits; offered as the "inherit" harness when it fits. */
   inheritedHarness?: HarnessId;
+  /**
+   * Override only: whether the level replaces the pins of the level above. While it does not, the
+   * model's connection is shown from `inheritedProviderSelections`, which are never edited here.
+   */
+  authOverride?: boolean;
+  inheritedProviderSelections?: ModelProviderSelections;
+  /** Override only: drops every agent setting of the level so it inherits all of them again. */
+  onReset?: () => void;
   connectionsLoading?: boolean;
   modelsLoading?: boolean;
   disabled?: boolean;
@@ -110,6 +120,9 @@ export function AgentConfigFields({
   onChange,
   variant,
   inheritedHarness,
+  authOverride,
+  inheritedProviderSelections,
+  onReset,
   connectionsLoading = false,
   modelsLoading = false,
   disabled = false,
@@ -122,7 +135,20 @@ export function AgentConfigFields({
   const compact = layout === "compact";
   const density = compact ? "compact" : undefined;
   const contextWithInherited: AgentConfigContext = { ...context, inheritedHarness };
-  const view = resolveAgentConfig(selection, contextWithInherited);
+  // Without its own pins an override uses the inherited ones for the model it chose.
+  const shownSelection: AgentSelection =
+    variant === "override" &&
+    authOverride === false &&
+    selection.model &&
+    inheritedProviderSelections
+      ? { ...selection, providerSelections: inheritedProviderSelections }
+      : selection;
+  const view = resolveAgentConfig(shownSelection, contextWithInherited);
+  const hasOverride =
+    selection.harness !== undefined ||
+    selection.model !== "" ||
+    selection.reasoningEffort !== "" ||
+    authOverride === true;
   const reasoningConfig = selection.model
     ? getHarnessReasoningConfig(view.harness, selection.model)
     : undefined;
@@ -160,7 +186,7 @@ export function AgentConfigFields({
           onChange={(connection) =>
             connection
               ? onChange(
-                  chooseAuthConnection(selection, connection, contextWithInherited),
+                  chooseAuthConnection(shownSelection, connection, contextWithInherited),
                   "provider"
                 )
               : onChange(
@@ -173,6 +199,19 @@ export function AgentConfigFields({
           }
         />
       </Field>
+
+      {variant === "override" && onReset && hasOverride && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={disabled}
+          onClick={onReset}
+          className={compact ? "justify-self-start" : "mb-4"}
+        >
+          Reset to global settings
+        </Button>
+      )}
 
       {view.provider && (
         <>
@@ -281,7 +320,9 @@ export function AgentConfigFields({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={MODEL_DEFAULT_VALUE}>Use model default</SelectItem>
+                  <SelectItem value={MODEL_DEFAULT_VALUE}>
+                    {variant === "override" ? "Use global effort" : "Use model default"}
+                  </SelectItem>
                   {selection.reasoningEffort &&
                     !efforts.some((e) => e === selection.reasoningEffort) && (
                       <SelectItem value={selection.reasoningEffort} disabled>
