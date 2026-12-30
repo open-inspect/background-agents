@@ -519,14 +519,14 @@ describe("automation cron submission", () => {
     renderElement(<AutomationForm mode="create" submitting={false} onSubmit={vi.fn()} />);
 
     expect(screen.getByTestId("automation-trigger-on-demand")).toHaveTextContent(
-      "Runs only when started with Run now"
+      "Runs only when started with Trigger Now"
     );
     expect(screen.queryByTestId("automation-trigger-card")).toBeNull();
 
     chooseTrigger(/^Schedule/);
     expect(screen.getByTestId("automation-trigger-card")).toHaveTextContent("Schedule");
     expect(screen.getByTestId("automation-trigger-on-demand")).toHaveTextContent(
-      "Also runs with Run now"
+      "Also runs with Trigger Now"
     );
 
     chooseTrigger(/^Sentry/);
@@ -1732,6 +1732,40 @@ describe("repository selection", () => {
 });
 
 describe("GitHub event repository limit", () => {
+  it("opens the repositories section when a trigger change leaves too many selected", () => {
+    const count = MAX_AUTOMATION_REPOSITORIES + 1;
+    reposValue = Array.from({ length: count }, (_, index) =>
+      mockRepo(index + 1, "acme", `repo-${index + 1}`)
+    );
+    renderElement(
+      <AutomationForm
+        mode="create"
+        submitting={false}
+        onSubmit={vi.fn()}
+        initialValues={{
+          name: "Review PRs everywhere",
+          model: TEST_MODELS.reasoning,
+          instructions: "Review incoming PRs.",
+          triggerType: "github_event",
+          eventType: "pull_request.opened",
+          repositories: reposValue.map((repo) => ({ repoOwner: repo.owner, repoName: repo.name })),
+        }}
+      />
+    );
+    const section = screen.getByRole("button", { name: "Agent, model & repositories" });
+    expect(section).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove GitHub Event trigger" }));
+
+    expect(section).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByText(
+        `At most ${MAX_AUTOMATION_REPOSITORIES} repositories and environments combined`
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create automation" })).toBeDisabled();
+  });
+
   it("lets a GitHub event watch more repositories than a schedule can fan out across", () => {
     const count = MAX_AUTOMATION_REPOSITORIES + 3;
     reposValue = Array.from({ length: count }, (_, index) =>

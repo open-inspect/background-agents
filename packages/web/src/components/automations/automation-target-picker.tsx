@@ -21,6 +21,8 @@ interface AutomationTargetPickerProps {
   loadingEnvironments: boolean;
   multiTargetAllowed: boolean;
   repositoryRequired: boolean;
+  /** Why the current selection cannot be submitted, or "". */
+  error: string;
 }
 
 function getTargetLabel({
@@ -108,6 +110,7 @@ export function AutomationTargetPicker({
   loadingEnvironments,
   multiTargetAllowed,
   repositoryRequired,
+  error,
 }: AutomationTargetPickerProps) {
   const {
     selectedRepoNames,
@@ -258,6 +261,7 @@ export function AutomationTargetPicker({
           </PopoverContent>
         </Popover>
         <FieldDescription>{description}</FieldDescription>
+        {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
       </div>
 
       {usesSingleRepository && (

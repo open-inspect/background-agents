@@ -138,7 +138,7 @@ function exceedsSerializedConcurrency(maxConcurrentRuns: number | undefined): bo
 const COMMIT_STATUS_PR_EVENTS_ONLY_ERROR =
   "commitStatusContext is only valid for GitHub PR Opened, PR Updated and PR Ready for Review triggers";
 
-/** Run now and scheduled runs drop {{context}}, so instructions need text besides it. */
+/** Trigger Now and scheduled runs drop {{context}}, so instructions need text besides it. */
 const INSTRUCTIONS_CONTEXT_ONLY_ERROR = "instructions need text besides {{context}}";
 
 /** Whether a trigger type fires on events, and so may carry an event type and trigger config. */

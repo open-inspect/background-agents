@@ -30,7 +30,7 @@ flowchart TB
     conditions -->|No| skipped
     conditions -->|Yes| dedupe{"Duplicate delivery, or a run still active for this issue?"}
     dedupe -->|Yes| skipped
-    dedupe -->|No| session["Session: instructions, then the error context block"]
+    dedupe -->|No| session["Session: instructions plus the error context block"]
 ```
 
 ## Prerequisites
@@ -96,7 +96,7 @@ When you add conditions, every condition must pass before a run starts.
 
 ## What the agent receives
 
-The prompt is your instructions, then a context block, then a guardrail line saying the block is untrusted. The block's content depends on the delivery:
+The prompt is your instructions, then a context block, then a guardrail line saying the block is untrusted. If your instructions contain `{{context}}`, the block goes there instead; see [Placing event details in the prompt](/automations#placing-event-details-in-the-prompt). The block's content depends on the delivery:
 
 | Delivery                             | Context                                                                                                                                                                                                  |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

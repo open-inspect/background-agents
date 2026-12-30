@@ -101,7 +101,7 @@ export function replaceAutomationContextVariable(
 
 /**
  * Whether instructions say anything besides {@link AUTOMATION_CONTEXT_VARIABLE}, so a run with
- * no event (a schedule, or Run now on any automation) still has a prompt.
+ * no event (a schedule, or Trigger Now on any automation) still has a prompt.
  */
 export function hasAutomationInstructionText(instructions: string): boolean {
   return replaceAutomationContextVariable(instructions, "").trim().length > 0;

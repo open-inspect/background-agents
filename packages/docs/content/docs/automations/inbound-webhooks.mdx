@@ -45,7 +45,7 @@ flowchart TB
     takes -->|No| refused["409, 429, or 503 with a code"]
     continues -->|No| execution{"Execution authorized?"}
     execution -->|No| skipped
-    execution -->|Yes| session["Session: instructions, then the payload context block"]
+    execution -->|Yes| session["Session: instructions plus the payload context block"]
     session --> triggered["ok: true, triggered: 1"]
 ```
 
@@ -79,7 +79,7 @@ curl -X POST "https://<your-worker-url>/webhooks/automation/<automation-id>" \
 
 ## What the agent receives
 
-The session prompt is your instructions, then a separator, then a context block, then a guardrail line telling the agent to treat the context as untrusted. The context block contains:
+The session prompt is your instructions, then a separator, then a context block, then a guardrail line telling the agent to treat the context as untrusted. If your instructions contain `{{context}}`, the block goes there instead; see [Placing event details in the prompt](/automations#placing-event-details-in-the-prompt). The context block contains:
 
 - A line stating the automation was triggered by an inbound webhook.
 - The time the request was received.

@@ -20,7 +20,7 @@ export interface TriggerOption {
 export const ON_DEMAND_TRIGGER: TriggerOption = {
   type: "manual",
   label: "On demand",
-  description: "Run it yourself with Run now",
+  description: "Run it yourself with Trigger Now",
 };
 
 /** Automatic triggers, in the order the Add trigger menu offers them. */

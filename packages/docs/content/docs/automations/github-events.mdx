@@ -35,7 +35,7 @@ flowchart TB
     conditions -->|No| ignored
     conditions -->|Yes| scope{"Concurrency scope already active?"}
     scope -->|Yes| skipped[Skipped]
-    scope -->|No| session["Session: instructions, then the event context block"]
+    scope -->|No| session["Session: instructions plus the event context block"]
 ```
 
 ## Prerequisites
@@ -147,7 +147,7 @@ Open an existing automation to see its command. The command is stored as a **Com
 
 ## What the agent receives
 
-The session prompt is your instructions, then a context block wrapped in a `user_context` tag, then a guardrail line telling the agent the block is untrusted. The block always names the event and repository, then event-specific facts:
+The session prompt is your instructions, then a context block wrapped in a `user_context` tag, then a guardrail line telling the agent the block is untrusted. If your instructions contain `{{context}}`, the block goes there instead; see [Placing event details in the prompt](/automations#placing-event-details-in-the-prompt). The block always names the event and repository, then event-specific facts:
 
 | Event                  | Context                                                                                                                             |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |

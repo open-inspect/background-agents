@@ -156,7 +156,7 @@ export function AutomationTriggersSection(props: AutomationTriggerConfigurationF
         <TriggerTypeIcon type="manual" className="w-4 h-4 shrink-0 text-muted-foreground" />
         {ON_DEMAND_TRIGGER.label}
         <span className="ml-auto text-xs text-muted-foreground">
-          {automatic ? "Also runs with Run now" : "Runs only when started with Run now"}
+          {automatic ? "Also runs with Trigger Now" : "Runs only when started with Trigger Now"}
         </span>
       </div>
 

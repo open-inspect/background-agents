@@ -26,6 +26,7 @@ import { SUBSCRIPTION_PROVIDER_IDS } from "@open-inspect/shared/types/provider-a
 import {
   MAX_AUTOMATION_NAME_LENGTH,
   getAutomationRepositoryLimit,
+  validateAutomationTargetCounts,
 } from "@open-inspect/shared/types/automations";
 import { useProviderAccounts } from "@/hooks/use-provider-accounts";
 import { useModelProviders } from "@/hooks/use-model-providers";
@@ -269,12 +270,23 @@ export function AutomationForm({
   };
 
   const repositoryMissing = repositoryRequired && targets.targetCount === 0;
+  // A trigger change can leave more targets selected than the new trigger allows. Single-target
+  // triggers collapse the selection themselves, so only a multiple selection can stay over.
+  const targetLimitError =
+    targets.multipleSelectionEnabled && targets.targetCount > targets.maxTargets
+      ? (validateAutomationTargetCounts(
+          trigger.type,
+          targets.selectedRepoNames.length,
+          selectedEnvironmentIds.length
+        ) ?? "")
+      : "";
   // A section that holds a field the form cannot be submitted without opens by itself.
   // Includes a kept model whose provider was disconnected, so its warning is never folded away,
   // and settled environment selections that block submission.
   const environmentsBlocking = !environmentsUsable && !loadingEnvironments;
   const agentSectionForcedOpen =
     repositoryMissing ||
+    Boolean(targetLimitError) ||
     Boolean(modelError) ||
     keptUnconnectedProvider !== null ||
     environmentsBlocking;
@@ -340,6 +352,7 @@ export function AutomationForm({
             loadingEnvironments={loadingEnvironments}
             multiTargetAllowed={multiRepoAllowed}
             repositoryRequired={repositoryRequired}
+            error={targetLimitError}
           />
 
           <AutomationAgentFields
