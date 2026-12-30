@@ -354,6 +354,9 @@ export default function AutomationDetailPage({ params }: { params: Promise<{ id:
                           timeZone: automation.scheduleTz,
                         })
                       : "—"}
+                    {!automation.enabled && (
+                      <span className="ml-2 italic text-muted-foreground">paused</span>
+                    )}
                   </dd>
                 </div>
               )}

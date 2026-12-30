@@ -283,11 +283,13 @@ export function AutomationsList({
                   </span>
                   <span className="hidden sm:inline">{describeTrigger(automation)}</span>
                 </span>
-                {automation.triggerType === "schedule" && automation.nextRunAt && (
-                  <span className="inline-flex items-center gap-1">
-                    Next: {formatFutureRelativeTime(automation.nextRunAt)}
-                  </span>
-                )}
+                {automation.triggerType === "schedule" &&
+                  automation.enabled &&
+                  automation.nextRunAt && (
+                    <span className="inline-flex items-center gap-1">
+                      Next: {formatFutureRelativeTime(automation.nextRunAt)}
+                    </span>
+                  )}
               </Link>
             </div>
           );
