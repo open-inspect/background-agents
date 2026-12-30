@@ -360,7 +360,9 @@ export interface AgentConfigView {
 function providerModelOptions(
   provider: ModelProviderId | undefined,
   harness: HarnessId,
-  context: AgentConfigContext
+  context: AgentConfigContext,
+  /** False for a provider chosen through a connection, which is connected by being offered. */
+  requireConnected = true
 ): ModelCategory[] {
   return context.enabledModelOptions
     .map((group) => ({
@@ -370,6 +372,7 @@ function providerModelOptions(
         const modelProvider = model.provider ?? getModelProviderId(model.id);
         if (provider && modelProvider !== provider) return false;
         return (
+          !requireConnected ||
           !context.providerConnections ||
           isProviderConnectedForHarness(harness, modelProvider, context.providerConnections)
         );
@@ -468,7 +471,7 @@ export function chooseAuthConnection(
     ? selection.harness
     : connection.harnesses[0];
   const effectiveHarness = harness ?? inherited;
-  const ids = modelIds(providerModelOptions(connection.provider, effectiveHarness, context));
+  const ids = modelIds(providerModelOptions(connection.provider, effectiveHarness, context, false));
   const model = ids.includes(selection.model)
     ? selection.model
     : (ids.find((id) => id === DEFAULT_MODEL) ?? ids[0] ?? "");

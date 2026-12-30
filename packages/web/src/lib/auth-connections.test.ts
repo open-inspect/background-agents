@@ -327,6 +327,14 @@ describe("resolveAgentConfig", () => {
     expect(view.modelOptions).toEqual([]);
   });
 
+  it("still moves to a model of a connection just offered while the coarse connections lag", () => {
+    const next = chooseAuthConnection(selection({ model: SONNET }), byId("openai|key"), {
+      ...context,
+      providerConnections: [{ id: "anthropic", apiKey: true, subscription: false }],
+    });
+    expect(next.model).toBe(GPT);
+  });
+
   it("keeps a saved harness the connection cannot serve selectable rather than blank", () => {
     const view = resolveAgentConfig(selection({ harness: "codex", model: SONNET }), context);
     expect(view.harnessOptions).toEqual(["opencode", "claude", "codex"]);

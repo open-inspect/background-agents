@@ -6,6 +6,7 @@ import {
   getHarnessLabel,
   getHarnessReasoningConfig,
   isValidHarness,
+  reconcileProviderSelectionsForHarness,
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
@@ -141,7 +142,13 @@ export function AgentConfigFields({
     authOverride === false &&
     selection.model &&
     inheritedProviderSelections
-      ? { ...selection, providerSelections: inheritedProviderSelections }
+      ? {
+          ...selection,
+          providerSelections: reconcileProviderSelectionsForHarness(
+            selection.harness ?? inheritedHarness ?? DEFAULT_HARNESS,
+            inheritedProviderSelections
+          ),
+        }
       : selection;
   const view = resolveAgentConfig(shownSelection, contextWithInherited);
   const hasOverride =

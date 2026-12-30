@@ -90,6 +90,7 @@ export function ClassificationProviderAuthField({
         provider={classificationProvider}
         harness={harness}
         hideUnusable
+        apiKeyOnly
         accountsKnown={accountsKnown}
         apiKey={apiKeyStatusFor(modelProviders, classificationProvider)}
         accounts={providerAccounts.accounts}

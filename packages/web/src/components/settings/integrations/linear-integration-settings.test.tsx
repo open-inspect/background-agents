@@ -1016,7 +1016,7 @@ describe("LinearIntegrationSettings authentication provider (repository override
     const row = repoRow("acme/web");
     expect(
       within(row).getByRole("combobox", { name: "Authentication provider" })
-    ).not.toHaveTextContent("Default connection");
+    ).toHaveTextContent("OpenAI · ChatGPT");
 
     fireEvent.click(within(row).getByRole("checkbox", { name: "Tool updates" }));
     fireEvent.click(within(row).getByRole("button", { name: "Save" }));

@@ -151,6 +151,40 @@ describe("classification pins", () => {
     ]);
   });
 
+  it("keeps the picker to API keys when the session runs another provider on a harness that also runs this one", () => {
+    state.providers = [status("openai", true)];
+    state.accounts = [
+      {
+        id: ACCOUNT_ID,
+        provider: "openai",
+        displayName: "Team ChatGPT",
+        externalAccountId: null,
+        status: "active",
+        createdBy: null,
+        updatedBy: null,
+        lastVerifiedAt: null,
+        lastUsedAt: null,
+        createdAt: 1,
+        updatedAt: 1,
+        archivedAt: null,
+      },
+    ];
+    render(
+      <ClassificationProviderAuthField
+        harness="opencode"
+        value={{}}
+        classificationModel="openai/gpt-5.6-sol"
+        sessionModel="anthropic/claude-sonnet-4-6"
+        onChange={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("combobox", { name: "OpenAI authentication" }));
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Prod · Default",
+    ]);
+  });
+
   it("shows no classification picker when the harness runs the provider", () => {
     state.providers = [status("anthropic", true)];
     render(

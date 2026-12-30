@@ -217,4 +217,32 @@ describe("AgentConfigFields", () => {
     expect(screen.getByRole("combobox", { name: "Model" })).toHaveTextContent("Claude Sonnet");
     expect(screen.getByRole("combobox", { name: "Reasoning effort" })).toBeInTheDocument();
   });
+
+  describe("an override that inherits the pins of the level above", () => {
+    const inherited = { anthropic: { mode: "provider_account" as const, accountId: ACCOUNT_ID } };
+
+    function renderRow(harness: "opencode" | "claude") {
+      render(
+        <AgentConfigFields
+          idPrefix="row"
+          variant="override"
+          layout="compact"
+          selection={{ ...none, harness, model: SONNET }}
+          context={context}
+          authOverride={false}
+          inheritedProviderSelections={inherited}
+          onChange={vi.fn()}
+        />
+      );
+      return screen.getByRole("combobox", { name: "Authentication provider" });
+    }
+
+    it("shows the inherited account where the harness can use it", () => {
+      expect(renderRow("claude")).toHaveTextContent("Anthropic · Claude");
+    });
+
+    it("shows the API key the runtime falls back to where the harness cannot", () => {
+      expect(renderRow("opencode")).toHaveTextContent("Anthropic · API key");
+    });
+  });
 });
