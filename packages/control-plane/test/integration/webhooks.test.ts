@@ -395,7 +395,8 @@ describe("POST /webhooks/sentry/:id", () => {
           sentry_resource: "metric_alert",
         })
       );
-      expect(warnSpy).not.toHaveBeenCalled();
+      // An earlier test's sandbox start can still log its own warning here.
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain("sentry.webhook_skipped");
     } finally {
       infoSpy.mockRestore();
       warnSpy.mockRestore();
