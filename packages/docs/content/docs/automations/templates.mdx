@@ -11,7 +11,7 @@ relatedCode:
   - packages/web/src/components/automations/automation-form.tsx
 ---
 
-The Templates gallery pre-fills the Create Automation form with a working trigger and instructions so you can start from an idea instead of a blank form.
+The Templates gallery pre-fills the **New automation** form with a working trigger and instructions so you can start from an idea instead of a blank form.
 
 ![The Automation templates gallery with Popular, Code Review, Security, Incidents, and Data and Research categories](/images/automations/automation-templates.webp "The templates gallery. Each card names its trigger and what it produces, with an Add button.")
 
@@ -23,7 +23,7 @@ Filter the cards by category with the buttons at the top. Each card shows the tr
 
 ## What a template pre-fills
 
-A template fills in the **Name**, **Trigger Type**, **Instructions**, and, depending on the template, the schedule, event type, conditions, model, and reasoning effort. It never selects a repository, never sets a timezone (the form's default applies), and never creates or runs anything by itself; you still review the form and click **Create Automation**.
+A template fills in the **Name**, trigger, **Instructions**, and, depending on the template, the schedule, event type, conditions, model, and reasoning effort. It never selects a repository, never sets a timezone (the form's default applies), and never creates or runs anything by itself; you still review the form and click **Create automation**.
 
 If a template suggests a model that is not enabled in Settings › Models, the form switches to an enabled model the harness can run.
 
@@ -64,9 +64,9 @@ After clicking **Add**, the create form opens with the template applied. Before 
 3. Edit the **Instructions**. Slack-posting templates name a channel such as `#security`; change it to the channel you use. Review templates assume the GitHub CLI is available in the sandbox.
 4. For schedule templates, adjust the **Schedule** and **Timezone**; the default cadences are conservative to limit recurring cost.
 5. For event templates, confirm the **Event Type** and add or adjust **Conditions**. The Slack template needs at least one **Slack Channel** condition before it can be saved.
-6. Click **Create Automation**, then use **Trigger Now** to test.
+6. Click **Create automation**, then use **Trigger Now** to test.
 
-Everything a template sets can be changed later with **Edit**, except the trigger type.
+Everything a template sets can be changed later with **Edit**, except the trigger.
 
 ## Troubleshooting
 
