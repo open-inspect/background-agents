@@ -32,6 +32,8 @@ interface CredentialWriteInput {
 export interface AccountConnectionWriteInput extends CredentialWriteInput {
   expectedCredentialVersion: number;
   externalAccountId: string | null;
+  /** The person within `externalAccountId`; absent keeps the stored one. */
+  externalUserId?: string | null;
   /** Merged into the stored metadata; absent keeps it and null clears it. */
   metadata?: ProviderAccountMetadata | null;
   status: ModelProviderAccountStatus;
@@ -58,6 +60,7 @@ export interface CreateAccountWithCredentialInput {
   provider: ModelProviderId;
   displayName: string;
   externalAccountId: string | null;
+  externalUserId?: string | null;
   metadata?: ProviderAccountMetadata | null;
   actorId: string;
   now: number;
@@ -71,6 +74,8 @@ interface DeviceAuthorizationCredentialInput {
   authorization: ProcessingProviderAuthorization;
   /** Null for providers whose credential carries no account identity. */
   externalAccountId: string | null;
+  /** The person within `externalAccountId`; a reconnect without one keeps the stored person. */
+  externalUserId?: string | null;
   metadata?: ProviderAccountMetadata | null;
   credential: unknown;
   credentialSchemaVersion: number;
@@ -397,18 +402,20 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
       this.db
         .prepare(
           `INSERT INTO model_provider_accounts
-            (id, provider, display_name, external_account_id, status, created_by, updated_by,
-             last_verified_at, created_at, updated_at, metadata)
-           SELECT ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?
+            (id, provider, display_name, external_account_id, external_user_id, status,
+             created_by, updated_by, last_verified_at, created_at, updated_at, metadata)
+           SELECT ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?
            WHERE EXISTS (${authorizationGuard})
              AND NOT EXISTS (SELECT 1 FROM model_provider_accounts
-               WHERE provider = ? AND external_account_id = ? AND archived_at IS NULL)`
+               WHERE provider = ? AND external_account_id = ? AND external_user_id IS ?
+                 AND archived_at IS NULL)`
         )
         .bind(
           input.accountId,
           input.authorization.provider,
           input.authorization.displayName,
           input.externalAccountId,
+          input.externalUserId ?? null,
           input.authorization.userId,
           input.authorization.userId,
           input.now,
@@ -417,7 +424,8 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           serializeProviderAccountMetadata(input.metadata),
           ...guardValues,
           input.authorization.provider,
-          input.externalAccountId
+          input.externalAccountId,
+          input.externalUserId ?? null
         ),
       this.db
         .prepare(
@@ -466,7 +474,8 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
         ? null
         : await this.accounts.findLifecycleSnapshotByExternalIdentity(
             input.authorization.provider,
-            input.externalAccountId
+            input.externalAccountId,
+            { externalUserId: input.externalUserId ?? undefined, metadata: input.metadata }
           );
     if (conflict) return { type: "identity_conflict" };
     throw new Error("Provider authorization create finalization rejected without a conflict");
@@ -510,7 +519,9 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
       this.db
         .prepare(
           `UPDATE model_provider_accounts
-           SET status = 'active', external_account_id = ?, updated_by = ?, last_verified_at = ?,
+           SET status = 'active', external_account_id = ?,
+               external_user_id = COALESCE(?, external_user_id),
+               updated_by = ?, last_verified_at = ?,
                updated_at = ?, lifecycle_version = lifecycle_version + 1,
                metadata = CASE WHEN ? = 1 AND (? = 0 OR metadata IS ?) THEN ? ELSE metadata END
            WHERE id = ? AND provider = ? AND external_account_id IS ?
@@ -521,6 +532,7 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
         )
         .bind(
           input.externalAccountId,
+          input.externalUserId ?? null,
           input.authorization.userId,
           input.now,
           input.now,

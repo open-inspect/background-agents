@@ -108,7 +108,7 @@ export default defineConfig({
               }
               return Response.json({
                 id_token:
-                  "eyJhbGciOiJub25lIn0.eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LWludGVncmF0aW9uIn0.",
+                  "eyJhbGciOiJub25lIn0.eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LWludGVncmF0aW9uIiwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfdXNlcl9pZCI6InVzZXItaW50ZWdyYXRpb24ifX0.",
                 access_token: "integration-openai-access-token",
                 refresh_token: "integration-openai-rotated-refresh",
                 expires_in: 3600,

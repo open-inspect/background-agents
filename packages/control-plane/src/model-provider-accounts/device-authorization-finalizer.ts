@@ -3,9 +3,10 @@ import type {
   ProviderConnectionResult,
 } from "../auth/model-provider-account-adapters";
 import type { ProcessingProviderAuthorization } from "../db/provider-account-authorizations";
-import type {
-  ModelProviderAccountStore,
-  ModelProviderAccountLifecycleSnapshot,
+import {
+  isSameProviderAccountPerson,
+  type ModelProviderAccountStore,
+  type ModelProviderAccountLifecycleSnapshot,
 } from "../db/model-provider-accounts";
 import type { ModelProviderAccountAtomicWriter } from "../db/model-provider-account-atomic-writer";
 
@@ -32,6 +33,8 @@ export class ProviderDeviceAuthorizationFinalizer {
    * name a fresh slot on create and write straight to the target on reconnect.
    * A slot that has no identity yet adopts the first one a connection names,
    * unless that identity already has a slot, so no identity ever holds two.
+   * Where the provider also names a person, members of one workspace share the
+   * external account id and each keeps their own slot.
    */
   async finalizeTrustedConnection(
     transaction: ProcessingProviderAuthorization,
@@ -66,6 +69,8 @@ export class ProviderDeviceAuthorizationFinalizer {
         return this.reconnect(transaction, snapshot, connection, adapter, now, identity);
       } else if (account.externalAccountId !== identity) {
         throw new Error("Provider account identity did not match");
+      } else if (!isSameProviderAccountPerson(snapshot, connection)) {
+        throw new Error("Provider account could not be matched to this person");
       }
       return this.reconnect(transaction, snapshot, connection, adapter, now);
     }
@@ -81,7 +86,8 @@ export class ProviderDeviceAuthorizationFinalizer {
 
     const existing = await this.accounts.findLifecycleSnapshotByExternalIdentity(
       transaction.provider,
-      identity
+      identity,
+      connection
     );
     if (existing) {
       if (existing.account.status === "disabled") {
@@ -97,7 +103,8 @@ export class ProviderDeviceAuthorizationFinalizer {
     // that explicit writer outcome; encryption and database failures propagate.
     const winner = await this.accounts.findLifecycleSnapshotByExternalIdentity(
       transaction.provider,
-      identity
+      identity,
+      connection
     );
     if (!winner) throw new Error("Provider identity conflict winner could not be read");
     if (winner.account.status === "disabled") {
@@ -118,6 +125,7 @@ export class ProviderDeviceAuthorizationFinalizer {
       authorization: transaction,
       accountId,
       externalAccountId: identity,
+      externalUserId: connection.externalUserId ?? null,
       metadata: connection.metadata,
       credential: connection.credential,
       credentialSchemaVersion: adapter.credentialSchemaVersion,
@@ -141,6 +149,7 @@ export class ProviderDeviceAuthorizationFinalizer {
       accountId: account.id,
       expectedExternalAccountId: account.externalAccountId,
       externalAccountId: adoptedExternalAccountId ?? account.externalAccountId,
+      externalUserId: connection.externalUserId ?? null,
       metadata: connection.metadata,
       credential: connection.credential,
       credentialSchemaVersion: adapter.credentialSchemaVersion,

@@ -2,10 +2,11 @@ import type {
   ConnectModelProviderAccountRequest,
   ReconnectModelProviderAccountRequest,
 } from "@open-inspect/shared/types/provider-accounts";
-import type {
-  ModelProviderAccount,
-  ModelProviderAccountStatus,
-  ModelProviderAccountStore,
+import {
+  isSameProviderAccountPerson,
+  type ModelProviderAccount,
+  type ModelProviderAccountStatus,
+  type ModelProviderAccountStore,
 } from "../db/model-provider-accounts";
 import type {
   ProviderCredentialState,
@@ -34,7 +35,13 @@ type ErasedProviderAccountAdapter = ModelProviderAccountAdapter<unknown, unknown
 
 export type ModelProviderAccountServiceAccountStore = Pick<
   ModelProviderAccountStore,
-  "list" | "getById" | "findByExternalIdentity" | "updateDetails" | "setStatus" | "archive"
+  | "list"
+  | "getById"
+  | "getLifecycleSnapshot"
+  | "findByExternalIdentity"
+  | "updateDetails"
+  | "setStatus"
+  | "archive"
 >;
 
 export type ModelProviderAccountServiceCredentialStore = Pick<
@@ -107,7 +114,11 @@ export class ModelProviderAccountService {
     let existing: ModelProviderAccount | null = null;
     if (externalAccountId) {
       try {
-        existing = await this.accounts.findByExternalIdentity(input.provider, externalAccountId);
+        existing = await this.accounts.findByExternalIdentity(
+          input.provider,
+          externalAccountId,
+          connected
+        );
       } catch (cause) {
         throw this.consumedCredentialError(cause);
       }
@@ -125,6 +136,7 @@ export class ModelProviderAccountService {
         provider: input.provider,
         displayName: input.displayName,
         externalAccountId,
+        externalUserId: connected.externalUserId ?? null,
         metadata: connected.metadata,
         actorId,
         now,
@@ -143,7 +155,11 @@ export class ModelProviderAccountService {
       let winner: ModelProviderAccount | null = null;
       if (externalAccountId) {
         try {
-          winner = await this.accounts.findByExternalIdentity(input.provider, externalAccountId);
+          winner = await this.accounts.findByExternalIdentity(
+            input.provider,
+            externalAccountId,
+            connected
+          );
         } catch {
           throw this.consumedCredentialError(cause);
         }
@@ -300,6 +316,13 @@ export class ModelProviderAccountService {
     this.validateReconnectInputIdentity(adapter, parsedInput, account.externalAccountId);
     const connected = await this.connectParsed(adapter, parsedInput);
     this.validateExternalIdentity(adapter, connected.externalAccountId, account.externalAccountId);
+    const snapshot = await this.accounts.getLifecycleSnapshot(account.id);
+    if (snapshot && !isSameProviderAccountPerson(snapshot, connected)) {
+      throw new ProviderAccountServiceError(
+        "Provider account could not be matched to this person",
+        409
+      );
+    }
     return this.persistConnectedCredential(
       account,
       connected,
@@ -338,6 +361,7 @@ export class ModelProviderAccountService {
         payload: connected.credential,
         accessTokenExpiresAt: connected.accessTokenExpiresAt,
         externalAccountId: connected.externalAccountId ?? account.externalAccountId,
+        externalUserId: connected.externalUserId ?? null,
         metadata: connected.metadata,
         status: "active",
         actorId,
