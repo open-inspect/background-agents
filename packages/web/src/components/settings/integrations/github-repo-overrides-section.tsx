@@ -21,18 +21,15 @@ import {
   checkHarnessCompatibility,
   getHarnessCapabilities,
   getHarnessLabel,
-  getHarnessReasoningConfig,
-  isValidHarnessReasoningEffort,
-  reconcileProviderSelectionsForHarness,
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
-import {
-  selectableModelOptionsForHarness,
-  shouldClearModelForHarness,
-} from "@/lib/session-harness";
+import { shouldClearModelForHarness } from "@/lib/session-harness";
 import type { ProviderConnection } from "@open-inspect/shared/model-providers";
-import { HarnessSelect } from "./harness-select";
+import { useAgentConfigContext } from "@/hooks/use-auth-connections";
+import { AgentConfigFields, type AgentConfigChange } from "@/components/agent-config-fields";
+import { UNCONNECTED_DEFAULT_CONSEQUENCE } from "@/components/model-provider-connection-notice";
+import type { AgentSelection } from "@/lib/auth-connections";
 import { browserApiFetch } from "@/lib/browser-api-fetch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,24 +38,16 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
 import { GitHubAutofixSettingsFields } from "./github-autofix-settings-fields";
 import { GitHubAutoReviewDeprecationNotice } from "./github-auto-review-deprecation-notice";
 import { AddRepositoryOverride } from "../add-repository-override";
-import { UnconnectedModelSelectItem } from "./unconnected-model-select-item";
-import { UNCONNECTED_DEFAULT_CONSEQUENCE } from "./model-reasoning-defaults-fields";
-import {
-  IntegrationProviderAuthFields,
-  providerSelectionsForHarness,
-} from "./integration-provider-auth-fields";
+import { providerSelectionsForHarness } from "./integration-provider-auth-fields";
 
 const REPO_SETTINGS_KEY = "/api/integration-settings/github/repos";
-const INHERIT_MODEL_VALUE = "__inherit__";
 
 export interface RepoSettingsEntry {
   repo: string;
@@ -177,14 +166,17 @@ function RepoOverrideRow({
   defaultReasoningEffort: string | undefined;
 }) {
   const autoReviewNoticeId = useId();
+  const { context, connectionsLoading } = useAgentConfigContext({
+    enabledModelOptions,
+    providerConnections,
+  });
   const [model, setModel] = useState(entry.settings.model ?? "");
   const [effort, setEffort] = useState(entry.settings.reasoningEffort ?? "");
   const [harness, setHarness] = useState<HarnessId | undefined>(entry.settings.harness);
   // A repository's selections replace the global ones as a whole, so they are inherited or
-  // overridden together, like the other per-repository settings.
-  const [authMode, setAuthMode] = useState<"global" | "override">(
-    entry.settings.providerSelections !== undefined ? "override" : "global"
-  );
+  // overridden together, like the other per-repository settings. A legacy override with a model
+  // but no selections keeps saving without them.
+  const [authOverride, setAuthOverride] = useState(entry.settings.providerSelections !== undefined);
   const [providerSelections, setProviderSelections] = useState<ModelProviderSelections>(
     entry.settings.providerSelections ?? {}
   );
@@ -231,19 +223,6 @@ function RepoOverrideRow({
   const effectiveHarness: HarnessId = harness ?? defaultHarness ?? DEFAULT_HARNESS;
   const effectiveModel = model || defaultModel;
   const effectiveEffort = effort || defaultReasoningEffort;
-  const reasoningConfig = effectiveModel
-    ? getHarnessReasoningConfig(effectiveHarness, effectiveModel)
-    : undefined;
-  const reasoningEfforts = reasoningConfig?.efforts ?? [];
-  const visibleReasoningEfforts =
-    effort && !reasoningEfforts.some((value) => value === effort)
-      ? [effort, ...reasoningEfforts]
-      : reasoningEfforts;
-  const visibleModelOptions = selectableModelOptionsForHarness(
-    effectiveHarness,
-    enabledModelOptions,
-    providerConnections
-  );
   const harnessNeedsModel =
     harness !== undefined && getHarnessCapabilities(harness).modelFamilies !== "any";
   const invalidModelSelection =
@@ -261,31 +240,20 @@ function RepoOverrideRow({
       )
     : null;
 
-  const handleModelChange = (newModel: string) => {
-    const value = newModel === INHERIT_MODEL_VALUE ? "" : newModel;
-    setModel(value);
-    setDirty(true);
-
-    if (effort && (!value || !isValidHarnessReasoningEffort(effectiveHarness, value, effort))) {
-      setEffort("");
-    }
+  const selection: AgentSelection = {
+    harness,
+    model,
+    reasoningEffort: effort,
+    providerSelections,
   };
 
-  const handleHarnessChange = (next: HarnessId | undefined) => {
-    setHarness(next);
-    setProviderSelections((current) =>
-      reconcileProviderSelectionsForHarness(next ?? defaultHarness ?? DEFAULT_HARNESS, current)
-    );
-    if (shouldClearModelForHarness(next ?? defaultHarness ?? DEFAULT_HARNESS, model)) {
-      setModel("");
-      setEffort("");
-    } else if (
-      model &&
-      effort &&
-      !isValidHarnessReasoningEffort(next ?? defaultHarness ?? DEFAULT_HARNESS, model, effort)
-    ) {
-      setEffort("");
-    }
+  const handleAgentChange = (next: AgentSelection, change: AgentConfigChange) => {
+    setHarness(next.harness);
+    setModel(next.model);
+    setEffort(next.reasoningEffort);
+    setProviderSelections(next.providerSelections);
+    if (change === "provider") setAuthOverride(true);
+    if (change === "provider-cleared") setAuthOverride(false);
     setDirty(true);
   };
 
@@ -316,7 +284,7 @@ function RepoOverrideRow({
       settings.commentActionInstructions = commentActionInstructions;
     if (autoReviewMode === "override") settings.autoReviewOnOpen = autoReviewOnOpen;
     if (autofixMode === "override") settings.autofix = autofixOverrides;
-    if (authMode === "override")
+    if (authOverride)
       settings.providerSelections = providerSelectionsForHarness(
         effectiveHarness,
         providerSelections
@@ -387,63 +355,19 @@ function RepoOverrideRow({
           {entry.repo}
         </span>
 
-        <Select
-          value={model || (harnessNeedsModel ? "" : INHERIT_MODEL_VALUE)}
-          onValueChange={handleModelChange}
-        >
-          <SelectTrigger density="compact" className="flex-1 min-w-[180px]" aria-label="Model">
-            <SelectValue placeholder="Choose a model" />
-          </SelectTrigger>
-          <SelectContent>
-            {!harnessNeedsModel && (
-              <SelectItem value={INHERIT_MODEL_VALUE}>Use global model</SelectItem>
-            )}
-            <UnconnectedModelSelectItem
-              model={model}
-              harness={effectiveHarness}
-              providerConnections={providerConnections}
-            />
-            {visibleModelOptions.map((group) => (
-              <SelectGroup key={group.category}>
-                <SelectLabel>{group.category}</SelectLabel>
-                {group.models.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>
-                    {m.name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            ))}
-          </SelectContent>
-        </Select>
-
-        {(reasoningConfig !== undefined || effort !== "") && (
-          <Select
-            value={effort}
-            onValueChange={(v) => {
-              setEffort(v);
-              setDirty(true);
-            }}
-          >
-            <SelectTrigger density="compact" className="w-36" aria-label="Reasoning effort">
-              <SelectValue placeholder="Default effort" />
-            </SelectTrigger>
-            <SelectContent>
-              {visibleReasoningEfforts.map((value) => (
-                <SelectItem key={value} value={value}>
-                  {value}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-
-        <HarnessSelect
-          value={harness}
-          onChange={handleHarnessChange}
-          inheritLabel="Use global harness"
-          density="compact"
-          className="w-44"
-        />
+        <div className="grid min-w-[280px] flex-1 grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2">
+          <AgentConfigFields
+            idPrefix={`github-repo-${entry.repo}`}
+            variant="override"
+            layout="compact"
+            selection={selection}
+            context={context}
+            inheritedHarness={defaultHarness ?? DEFAULT_HARNESS}
+            connectionsLoading={connectionsLoading}
+            disabled={saving}
+            onChange={handleAgentChange}
+          />
+        </div>
 
         <Button size="sm" onClick={handleSave} disabled={saving || !dirty || invalidModelSelection}>
           {saving ? "..." : "Save"}
@@ -469,39 +393,6 @@ function RepoOverrideRow({
             : "Sessions using this default model will be refused. Choose a compatible model or change the integration harness."}
         </p>
       )}
-
-      <div>
-        <p className="text-xs font-medium text-muted-foreground mb-1">Authentication</p>
-        <div className="flex items-center gap-2 mb-2">
-          <Select
-            value={authMode}
-            onValueChange={(value: "global" | "override") => {
-              setAuthMode(value);
-              setDirty(true);
-            }}
-          >
-            <SelectTrigger density="compact" className="w-48" aria-label="Authentication">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="global">Use global default</SelectItem>
-              <SelectItem value="override">Override for this repo</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        {authMode === "override" && (
-          <IntegrationProviderAuthFields
-            harness={effectiveHarness}
-            value={providerSelections}
-            disabled={saving}
-            description="How each provider authenticates GitHub sessions for this repository, in place of the global choice. Default follows the provider's Default connection in Model Providers."
-            onChange={(next) => {
-              setProviderSelections(next);
-              setDirty(true);
-            }}
-          />
-        )}
-      </div>
 
       <div>
         <p className="text-xs font-medium text-muted-foreground mb-1">

@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import * as matchers from "@testing-library/jest-dom/matchers";
 import type { EnrichedRepository } from "@open-inspect/shared/types/repository-catalog";
 import type { Environment } from "@open-inspect/shared/types/environments";
-import { HARNESS_IDS, getHarnessLabel } from "@open-inspect/shared/harnesses";
+import { getHarnessLabel } from "@open-inspect/shared/harnesses";
 import type { ProviderConnection } from "@open-inspect/shared/model-providers";
 import {
   MAX_SLACK_ROUTING_RULES,
@@ -15,6 +15,7 @@ import {
   type SlackGlobalConfig,
   type SlackRepoSettings,
 } from "@open-inspect/shared/types/integrations";
+import type { ModelProviderAccount } from "@open-inspect/shared/types/provider-accounts";
 import { SlackIntegrationSettings } from "./slack-integration-settings";
 
 const authorization = vi.hoisted(() => ({ canManageGlobal: true }));
@@ -33,7 +34,11 @@ const { slackModelOptions } = vi.hoisted(() => ({
     },
     {
       category: "OpenAI",
-      models: [{ id: "openai/gpt-5.4", name: "GPT 5.4" }],
+      models: [
+        { id: "openai/gpt-5.4", name: "GPT 5.4" },
+        // The one OpenAI model Codex can run.
+        { id: "openai/gpt-5.5", name: "GPT 5.5" },
+      ],
     },
   ],
 }));
@@ -45,7 +50,7 @@ const modelState = vi.hoisted(() => ({
 
 vi.mock("@/hooks/use-enabled-models", () => ({
   useEnabledModels: () => ({
-    enabledModels: ["anthropic/claude-sonnet-4-6", "openai/gpt-5.4"],
+    enabledModels: ["anthropic/claude-sonnet-4-6", "openai/gpt-5.4", "openai/gpt-5.5"],
     enabledModelOptions: slackModelOptions,
     providerConnections: modelState.providerConnections,
     loading: modelState.loading,
@@ -55,8 +60,14 @@ vi.mock("@/hooks/use-enabled-models", () => ({
 /** The classification model setupSWR adds to saved global settings unless told otherwise. */
 const CLASSIFIER_MODEL = "anthropic/claude-haiku-4-5";
 
+const providerState = vi.hoisted(() => ({ accounts: [] as ModelProviderAccount[] }));
 vi.mock("@/hooks/use-provider-accounts", () => ({
-  useProviderAccounts: () => ({ accounts: [], defaults: [], loading: false }),
+  useProviderAccounts: () => ({
+    accounts: providerState.accounts,
+    defaults: [],
+    defaultsKnown: false,
+    loading: false,
+  }),
 }));
 vi.mock("@/hooks/use-model-providers", () => ({
   useModelProviders: () => ({ providers: [], loading: false }),
@@ -182,6 +193,17 @@ async function chooseClassificationModel(
   );
 }
 
+/** Chooses "System default", or a connection written "<Provider> · <Connection label>". */
+async function chooseConnection(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByRole("combobox", { name: "Authentication provider" }));
+  const listbox = await screen.findByRole("listbox");
+  const [provider, label] = name.split(" · ");
+  const scope = label
+    ? within(within(listbox).getByRole("group", { name: provider }))
+    : within(listbox);
+  await user.click(scope.getByRole("option", { name: label ? new RegExp(`^${label}`) : name }));
+}
+
 function environment(id: string, name: string): Environment {
   return {
     id,
@@ -208,6 +230,7 @@ beforeEach(() => {
   authorization.canManageGlobal = true;
   modelState.providerConnections = undefined;
   modelState.loading = false;
+  providerState.accounts = [];
   fetchMock.mockReset();
   toastSuccess.mockReset();
   toastError.mockReset();
@@ -293,7 +316,7 @@ describe("SlackIntegrationSettings", () => {
     const harness = screen.getByRole("combobox", { name: "Agent harness" });
     const model = screen.getByRole("combobox", { name: "Default model" });
     await user.click(harness);
-    expect(screen.getByRole("option", { name: "Claude Agent" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Codex" })).toBeInTheDocument();
 
     authorization.canManageGlobal = false;
     rerender(<SlackIntegrationSettings />);
@@ -447,14 +470,15 @@ describe("SlackIntegrationSettings", () => {
     render(<SlackIntegrationSettings />);
     await chooseClassificationModel(user);
 
-    const modelSection = screen.getByText("Default model").closest("div")!;
-    await user.click(within(modelSection).getByRole("combobox"));
-    await user.click(await screen.findByRole("option", { name: "GPT 5.4" }));
+    await chooseConnection(user, "OpenAI · Default connection");
+    await user.click(screen.getByRole("combobox", { name: "Default model" }));
+    await user.click(await screen.findByRole("option", { name: "GPT 5.5" }));
     await user.click(screen.getByRole("button", { name: /^save$/i }));
 
     const [, init] = fetchMock.mock.calls[0];
     const body = JSON.parse(init.body as string) as { settings: SlackGlobalConfig };
-    expect(body.settings.defaults?.model).toBe("openai/gpt-5.4");
+    expect(body.settings.defaults?.model).toBe("openai/gpt-5.5");
+    expect(body.settings.defaults).not.toHaveProperty("harness");
   });
 
   it("explains refusal and recovery when the saved default model is disabled", () => {
@@ -468,7 +492,7 @@ describe("SlackIntegrationSettings", () => {
     ).toBeInTheDocument();
   });
 
-  it("clearing the selected default model omits model while preserving other defaults", async () => {
+  it("choosing System default omits the model while preserving other defaults", async () => {
     const user = userEvent.setup();
     setupSWR({
       global: {
@@ -485,7 +509,12 @@ describe("SlackIntegrationSettings", () => {
 
     render(<SlackIntegrationSettings />);
 
-    await user.click(screen.getByRole("button", { name: /use system default/i }));
+    expect(screen.getByRole("combobox", { name: "Authentication provider" })).toHaveTextContent(
+      "OpenAI"
+    );
+    await chooseConnection(user, "System default");
+    expect(screen.queryByRole("combobox", { name: "Default model" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Agent harness" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^save$/i }));
 
     const [, init] = fetchMock.mock.calls[0];
@@ -1093,7 +1122,7 @@ describe("SlackIntegrationSettings", () => {
   });
 });
 
-describe("SlackIntegrationSettings harness", () => {
+describe("SlackIntegrationSettings agent configuration", () => {
   async function optionNames(user: ReturnType<typeof userEvent.setup>, trigger: HTMLElement) {
     await user.click(trigger);
     const names = within(screen.getByRole("listbox"))
@@ -1103,66 +1132,115 @@ describe("SlackIntegrationSettings harness", () => {
     return names;
   }
 
+  async function chooseOption(
+    user: ReturnType<typeof userEvent.setup>,
+    trigger: HTMLElement,
+    name: string
+  ) {
+    await user.click(trigger);
+    await user.click(
+      await within(await screen.findByRole("listbox")).findByRole("option", { name })
+    );
+  }
+
   async function savedDefaults(user: ReturnType<typeof userEvent.setup>) {
     await user.click(screen.getByRole("button", { name: /^save$/i }));
     const [, init] = fetchMock.mock.calls[0];
     return (JSON.parse(init.body as string) as { settings: SlackGlobalConfig }).settings.defaults;
   }
 
-  it("offers every harness and filters the default models to those it can run", async () => {
+  const providerSelect = () => screen.getByRole("combobox", { name: "Authentication provider" });
+  const harnessSelect = () => screen.getByRole("combobox", { name: "Agent harness" });
+  const modelSelect = () => screen.getByRole("combobox", { name: "Default model" });
+
+  it("starts on System default with only the provider choice shown", async () => {
     const user = userEvent.setup();
     setupSWR({ global: null });
     render(<SlackIntegrationSettings />);
-    const harness = screen.getByRole("combobox", { name: "Agent harness" });
-    const model = screen.getByRole("combobox", { name: "Default model" });
 
-    expect(harness).toHaveTextContent("OpenCode");
-    expect(harness).toHaveAttribute("aria-describedby", "slack-harness-help");
-    expect(await optionNames(user, harness)).toEqual(HARNESS_IDS.map(getHarnessLabel));
-    expect(await optionNames(user, model)).toEqual(["Claude Sonnet 4.6", "GPT 5.4"]);
-
-    await user.click(harness);
-    await user.click(
-      await within(await screen.findByRole("listbox")).findByRole("option", {
-        name: "Claude Agent",
-      })
-    );
-
-    expect(await optionNames(user, model)).toEqual(["Claude Sonnet 4.6"]);
+    expect(providerSelect()).toHaveTextContent("System default");
+    expect(screen.queryByRole("combobox", { name: "Agent harness" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Default model" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /reasoning effort/i })).not.toBeInTheDocument();
+    expect(await optionNames(user, providerSelect())).toEqual([
+      "System default",
+      "Default connection · Default",
+      "Default connection · Default",
+    ]);
   });
 
-  it("clears a default model the selected harness cannot run and requires a new one before saving", async () => {
+  it("choosing a connection sets the harness and model and explains them", async () => {
+    const user = userEvent.setup();
+    setupSWR({ global: null });
+    fetchMock.mockResolvedValue(okJson({}));
+    render(<SlackIntegrationSettings />);
+    await chooseClassificationModel(user);
+
+    await chooseConnection(user, "Anthropic · Default connection");
+
+    expect(harnessSelect()).toHaveTextContent("OpenCode");
+    expect(harnessSelect()).toHaveAttribute("aria-describedby", "slack-harness-help");
+    expect(document.getElementById("slack-harness-help")).toHaveTextContent(
+      "users can choose their own in Slack App Home"
+    );
+    expect(modelSelect()).toHaveTextContent("Claude Sonnet 4.6");
+    expect(screen.getByText(/Used for Slack-created sessions until a user/)).toBeInTheDocument();
+
+    const defaults = await savedDefaults(user);
+    expect(defaults).toMatchObject({ model: "anthropic/claude-sonnet-4-6" });
+    expect(defaults).not.toHaveProperty("harness");
+    expect(defaults).not.toHaveProperty("providerSelections");
+  });
+
+  it("offers only the harnesses and models the chosen connection can use", async () => {
+    const user = userEvent.setup();
+    setupSWR({ global: null });
+    render(<SlackIntegrationSettings />);
+
+    await chooseConnection(user, "Anthropic · Default connection");
+    expect(await optionNames(user, harnessSelect())).toEqual(["OpenCode", "Claude Agent"]);
+    expect(await optionNames(user, modelSelect())).toEqual(["Claude Sonnet 4.6"]);
+
+    await chooseConnection(user, "OpenAI · Default connection");
+    expect(await optionNames(user, harnessSelect())).toEqual(["OpenCode", "Codex"]);
+    expect(await optionNames(user, modelSelect())).toEqual(["GPT 5.4", "GPT 5.5"]);
+
+    await chooseOption(user, harnessSelect(), "Codex");
+    expect(await optionNames(user, modelSelect())).toEqual(["GPT 5.5"]);
+  });
+
+  it("moves to a harness and model of the new connection when the current ones do not fit", async () => {
+    const user = userEvent.setup();
+    setupSWR({ global: { defaults: { harness: "claude", model: "anthropic/claude-sonnet-4-6" } } });
+    fetchMock.mockResolvedValue(okJson({}));
+    render(<SlackIntegrationSettings />);
+    expect(providerSelect()).toHaveTextContent("Anthropic");
+    expect(harnessSelect()).toHaveTextContent("Claude Agent");
+
+    await chooseConnection(user, "OpenAI · Default connection");
+
+    expect(harnessSelect()).toHaveTextContent("OpenCode");
+    expect(modelSelect()).toHaveTextContent("GPT 5.4");
+    const defaults = await savedDefaults(user);
+    expect(defaults).toMatchObject({ model: "openai/gpt-5.4" });
+    expect(defaults).not.toHaveProperty("harness");
+  });
+
+  it("keeps the model when the new harness can run it and otherwise picks one it can", async () => {
     const user = userEvent.setup();
     setupSWR({ global: { defaults: { model: "openai/gpt-5.4", mentionsPolicy: "strip" } } });
     fetchMock.mockResolvedValue(okJson({}));
     render(<SlackIntegrationSettings />);
-    const harness = screen.getByRole("combobox", { name: "Agent harness" });
+    expect(modelSelect()).toHaveTextContent("GPT 5.4");
 
-    await user.click(harness);
-    await user.click(
-      await within(await screen.findByRole("listbox")).findByRole("option", {
-        name: "Claude Agent",
-      })
-    );
+    await chooseOption(user, harnessSelect(), "Codex");
 
-    const model = screen.getByRole("combobox", { name: "Default model" });
-    expect(model).toHaveTextContent("Choose a model");
-    expect(screen.getByText(/Choose a default model Claude Agent can run/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^save$/i })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Use system default" })).not.toBeInTheDocument();
-
-    await user.click(model);
-    await user.click(
-      await within(await screen.findByRole("listbox")).findByRole("option", {
-        name: "Claude Sonnet 4.6",
-      })
-    );
-
+    expect(modelSelect()).toHaveTextContent("GPT 5.5");
     expect(await savedDefaults(user)).toEqual({
       classificationModel: CLASSIFIER_MODEL,
       agentNotificationsEnabled: false,
-      harness: "claude",
-      model: "anthropic/claude-sonnet-4-6",
+      harness: "codex",
+      model: "openai/gpt-5.5",
       mentionsPolicy: "strip",
       unboundChannels: "workspace",
     });
@@ -1175,24 +1253,134 @@ describe("SlackIntegrationSettings harness", () => {
     });
     fetchMock.mockResolvedValue(okJson({}));
     render(<SlackIntegrationSettings />);
-    const harness = screen.getByRole("combobox", { name: "Agent harness" });
-    expect(harness).toHaveTextContent("Claude Agent");
+    expect(harnessSelect()).toHaveTextContent("Claude Agent");
 
-    await user.click(harness);
-    await user.click(
-      await within(await screen.findByRole("listbox")).findByRole("option", { name: "OpenCode" })
-    );
+    await chooseOption(user, harnessSelect(), "OpenCode");
 
     const defaults = await savedDefaults(user);
     expect(defaults).not.toHaveProperty("harness");
     expect(defaults).toMatchObject({ model: "anthropic/claude-sonnet-4-6" });
   });
 
-  it("asks for a default model when saved settings use Claude Agent without one", () => {
+  it("System default clears the harness, model and pins", async () => {
+    const user = userEvent.setup();
+    setupSWR({
+      global: {
+        defaults: {
+          harness: "codex",
+          model: "openai/gpt-5.5",
+          providerSelections: { openai: { mode: "api_key" } },
+          mentionsPolicy: "strip",
+        },
+      },
+    });
+    fetchMock.mockResolvedValue(okJson({}));
+    render(<SlackIntegrationSettings />);
+    expect(harnessSelect()).toHaveTextContent("Codex");
+
+    await chooseConnection(user, "System default");
+
+    expect(screen.queryByRole("combobox", { name: "Agent harness" })).not.toBeInTheDocument();
+    expect(await savedDefaults(user)).toEqual({
+      classificationModel: CLASSIFIER_MODEL,
+      agentNotificationsEnabled: false,
+      mentionsPolicy: "strip",
+      unboundChannels: "workspace",
+    });
+  });
+
+  it("asks for a default model when saved settings use Claude Agent without one", async () => {
+    const user = userEvent.setup();
     setupSWR({ global: { defaults: { harness: "claude" } } });
+    fetchMock.mockResolvedValue(okJson({}));
     render(<SlackIntegrationSettings />);
 
-    expect(screen.getByText(/Choose a default model Claude Agent can run/)).toBeInTheDocument();
+    expect(screen.getByText(/Claude Agent needs a default model it can run/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^save$/i })).toBeDisabled();
+
+    await chooseConnection(user, "Anthropic · Default connection");
+
+    expect(screen.queryByText(/needs a default model it can run/)).not.toBeInTheDocument();
+    expect(harnessSelect()).toHaveTextContent("Claude Agent");
+    expect(await savedDefaults(user)).toMatchObject({
+      harness: "claude",
+      model: "anthropic/claude-sonnet-4-6",
+    });
+  });
+
+  describe("with connected accounts", () => {
+    const accountId = "a".repeat(32);
+
+    beforeEach(() => {
+      providerState.accounts = [
+        {
+          id: accountId,
+          provider: "anthropic",
+          displayName: "Work",
+          externalAccountId: null,
+          status: "active",
+          createdBy: null,
+          updatedBy: null,
+          lastVerifiedAt: null,
+          lastUsedAt: null,
+          createdAt: 1,
+          updatedAt: 1,
+          archivedAt: null,
+        },
+      ];
+    });
+
+    it("pins the chosen connection and only offers the harnesses that can use it", async () => {
+      const user = userEvent.setup();
+      setupSWR({ global: null });
+      fetchMock.mockResolvedValue(okJson({}));
+      render(<SlackIntegrationSettings />);
+      await chooseClassificationModel(user);
+
+      await chooseConnection(user, "Anthropic · Claude");
+      expect(await optionNames(user, harnessSelect())).toEqual(["Claude Agent"]);
+      expect(harnessSelect()).toHaveTextContent("Claude Agent");
+      expect(await savedDefaults(user)).toMatchObject({
+        harness: "claude",
+        model: "anthropic/claude-sonnet-4-6",
+        providerSelections: { anthropic: { mode: "provider_account", accountId } },
+      });
+    });
+
+    it("drops the pin when another connection is chosen", async () => {
+      const user = userEvent.setup();
+      setupSWR({
+        global: {
+          defaults: {
+            harness: "claude",
+            model: "anthropic/claude-sonnet-4-6",
+            providerSelections: { anthropic: { mode: "provider_account", accountId } },
+          },
+        },
+      });
+      fetchMock.mockResolvedValue(okJson({}));
+      render(<SlackIntegrationSettings />);
+      expect(providerSelect()).toHaveTextContent("Anthropic · Claude");
+
+      await chooseConnection(user, "OpenAI · Default connection");
+
+      const defaults = await savedDefaults(user);
+      expect(defaults).not.toHaveProperty("providerSelections");
+      expect(defaults).toMatchObject({ model: "openai/gpt-5.4" });
+    });
+  });
+
+  it("shows the unconnected-model notice and keeps the saved model selected", () => {
+    modelState.providerConnections = [
+      { id: "anthropic", apiKey: true, subscription: false },
+      { id: "openai", apiKey: false, subscription: false },
+    ];
+    setupSWR({ global: { defaults: { model: "openai/gpt-5.4" } } });
+    render(<SlackIntegrationSettings />);
+
+    expect(providerSelect()).toHaveTextContent("OpenAI");
+    expect(screen.getByText(/OpenAI not connected: gpt 5.4 needs it/i)).toBeInTheDocument();
+    expect(modelSelect()).toHaveTextContent("GPT 5.4");
   });
 });
 
@@ -1309,7 +1497,7 @@ describe("SlackIntegrationSettings classification model", () => {
     expect(toastError).toHaveBeenCalledWith(error);
   });
 
-  it("clears a provider save error when the session model or harness changes", async () => {
+  it("clears a provider save error when the session connection, model or harness changes", async () => {
     const user = userEvent.setup();
     const error = 'Model "openai/gpt-5.4" needs a connection for OpenAI.';
     setupSWR({ global: { defaults: { mentionsPolicy: "strip", model: "openai/gpt-5.4" } } });
@@ -1328,12 +1516,16 @@ describe("SlackIntegrationSettings classification model", () => {
 
     await failSave(/escape/i);
     await user.click(screen.getByRole("combobox", { name: "Default model" }));
-    await user.click(await screen.findByRole("option", { name: "Claude Sonnet 4.6" }));
+    await user.click(await screen.findByRole("option", { name: "GPT 5.5" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     await failSave(/allow/i);
     await user.click(screen.getByRole("combobox", { name: "Agent harness" }));
-    await user.click(await screen.findByRole("option", { name: getHarnessLabel("claude") }));
+    await user.click(await screen.findByRole("option", { name: getHarnessLabel("codex") }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await failSave(/strip/i);
+    await chooseConnection(user, "System default");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -1344,7 +1536,7 @@ describe("SlackIntegrationSettings classification model", () => {
       global: {
         defaults: {
           harness: "codex",
-          model: "openai/gpt-5.4",
+          model: "openai/gpt-5.5",
           providerSelections: { anthropic: anthropicKeyPin },
         },
       },
@@ -1361,8 +1553,8 @@ describe("SlackIntegrationSettings classification model", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(savedPins(0)).toEqual({ anthropic: anthropicKeyPin });
 
-    // Through a harness round trip in the form the pin survives. Codex cannot run the mocked
-    // OpenAI models, so save on OpenCode (which runs Anthropic, so the pin is a session pin there).
+    // Through a harness round trip in the form the pin survives. OpenCode runs Anthropic, so
+    // there the pin is a session pin.
     const harness = screen.getByRole("combobox", { name: "Agent harness" });
     await user.click(harness);
     await user.click(await screen.findByRole("option", { name: getHarnessLabel("opencode") }));
@@ -1377,13 +1569,86 @@ describe("SlackIntegrationSettings classification model", () => {
     expect(savedPins(1)).toEqual({ anthropic: anthropicKeyPin });
   });
 
+  it("keeps the classification pin when another OpenAI connection is chosen on Codex", async () => {
+    const user = userEvent.setup();
+    modelState.providerConnections = [
+      { id: "anthropic", apiKey: true, subscription: false },
+      { id: "openai", apiKey: true, subscription: true },
+    ];
+    const anthropicKeyPin = { mode: "api_key" as const, accountId: "k".repeat(32) };
+    setupSWR({
+      global: {
+        defaults: {
+          harness: "codex",
+          model: "openai/gpt-5.5",
+          providerSelections: { anthropic: anthropicKeyPin },
+        },
+      },
+    });
+    fetchMock.mockResolvedValue(okJson({}));
+    render(<SlackIntegrationSettings />);
+
+    await chooseConnection(user, "OpenAI · ChatGPT");
+
+    expect(screen.getByText(/Used for classification only/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.settings.defaults.harness).toBe("codex");
+    expect(body.settings.defaults.providerSelections).toEqual({ anthropic: anthropicKeyPin });
+  });
+
+  it("does not turn the classification pin into a session pin when the connection moves to a harness that runs it", async () => {
+    const user = userEvent.setup();
+    const anthropicKeyPin = { mode: "api_key" as const, accountId: "k".repeat(32) };
+    setupSWR({
+      global: {
+        defaults: {
+          harness: "codex",
+          model: "openai/gpt-5.5",
+          providerSelections: { anthropic: anthropicKeyPin },
+        },
+      },
+    });
+    fetchMock.mockResolvedValue(okJson({}));
+    render(<SlackIntegrationSettings />);
+
+    await chooseConnection(user, "Anthropic · Default connection");
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.settings.defaults.model).toBe("anthropic/claude-sonnet-4-6");
+    expect(body.settings.defaults).not.toHaveProperty("providerSelections");
+  });
+
+  it("System default drops a classification pin once the session harness runs that provider", async () => {
+    const user = userEvent.setup();
+    setupSWR({
+      global: {
+        defaults: {
+          harness: "codex",
+          model: "openai/gpt-5.5",
+          providerSelections: { anthropic: { mode: "api_key", accountId: "k".repeat(32) } },
+        },
+      },
+    });
+    fetchMock.mockResolvedValue(okJson({}));
+    render(<SlackIntegrationSettings />);
+
+    await chooseConnection(user, "System default");
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.settings.defaults).not.toHaveProperty("providerSelections");
+    expect(body.settings.defaults).not.toHaveProperty("harness");
+  });
+
   it("drops a subscription pin for a classifier provider Codex doesn't run", async () => {
     const user = userEvent.setup();
     setupSWR({
       global: {
         defaults: {
           harness: "codex",
-          model: "openai/gpt-5.4",
+          model: "openai/gpt-5.5",
           providerSelections: {
             anthropic: { mode: "provider_account", accountId: "a".repeat(32) },
           },
@@ -1402,7 +1667,7 @@ describe("SlackIntegrationSettings classification model", () => {
 
   it("disables every Defaults control while a save is in flight", async () => {
     const user = userEvent.setup();
-    setupSWR({ global: { defaults: { mentionsPolicy: "strip" } } });
+    setupSWR({ global: { defaults: { mentionsPolicy: "strip", model: "openai/gpt-5.5" } } });
     let finishSave: (response: Response) => void = () => {};
     fetchMock.mockReturnValue(
       new Promise<Response>((resolve) => {
@@ -1414,6 +1679,8 @@ describe("SlackIntegrationSettings classification model", () => {
       getClassificationModelPicker(),
       ...screen.getAllByRole("switch"),
       screen.getByRole("combobox", { name: /unbound channels/i }),
+      screen.getByRole("combobox", { name: "Authentication provider" }),
+      screen.getByRole("combobox", { name: "Agent harness" }),
       screen.getByRole("combobox", { name: "Default model" }),
       screen.getByLabelText("Session Instructions"),
       ...screen.getAllByRole("radio"),

@@ -74,7 +74,12 @@ vi.mock("@/hooks/use-enabled-models", () => ({
 }));
 
 vi.mock("@/hooks/use-provider-accounts", () => ({
-  useProviderAccounts: () => ({ accounts: modelState.accounts, defaults: [], loading: false }),
+  useProviderAccounts: () => ({
+    accounts: modelState.accounts,
+    defaults: [],
+    defaultsKnown: true,
+    loading: false,
+  }),
 }));
 vi.mock("@/hooks/use-model-providers", () => ({
   useModelProviders: () => ({ providers: [], loading: false }),
@@ -146,6 +151,55 @@ function okJson(body: unknown) {
     ok: true,
     json: async () => body,
   } as Response;
+}
+
+function providerAccount(provider: "openai" | "anthropic", id: string, displayName: string) {
+  return {
+    id,
+    provider,
+    displayName,
+    externalAccountId: null,
+    status: "active",
+    createdBy: null,
+    updatedBy: null,
+    lastVerifiedAt: null,
+    lastUsedAt: null,
+    createdAt: 1,
+    updatedAt: 1,
+    archivedAt: null,
+  } as ModelProviderAccount;
+}
+
+const CHATGPT_ACCOUNT_ID = "a".repeat(32);
+const CLAUDE_ACCOUNT_ID = "b".repeat(32);
+
+/** Opens the authentication provider select of the global section or of one repo row. */
+function authProviderSelect(scope?: HTMLElement) {
+  return scope
+    ? within(scope).getByRole("combobox", { name: "Authentication provider" })
+    : screen.getAllByRole("combobox", { name: "Authentication provider" })[0];
+}
+
+/** Picks a connection of a provider, or the unset choice when `provider` is omitted. */
+async function chooseConnection(
+  user: ReturnType<typeof userEvent.setup>,
+  choice: { provider: string; option: string | RegExp } | { unset: string | RegExp },
+  scope?: HTMLElement
+) {
+  await user.click(authProviderSelect(scope));
+  if ("unset" in choice) {
+    await user.click(await screen.findByRole("option", { name: choice.unset }));
+    return;
+  }
+  const group = await screen.findByRole("group", { name: choice.provider });
+  await user.click(within(group).getByRole("option", { name: choice.option }));
+}
+
+async function optionNames(user: ReturnType<typeof userEvent.setup>, combobox: HTMLElement) {
+  await user.click(combobox);
+  const names = (await screen.findAllByRole("option")).map((option) => option.textContent);
+  await user.keyboard("{Escape}");
+  return names;
 }
 
 function repoOverrideRow(fullName: string) {
@@ -601,21 +655,21 @@ describe("GitHubIntegrationSettings", () => {
 
     render(<GitHubIntegrationSettings />);
 
-    const picker = screen.getByRole("combobox", { name: "Default model" });
-    expect(picker).toHaveTextContent("(Anthropic not connected)");
+    expect(authProviderSelect()).toHaveTextContent("Anthropic · Not connected");
     expect(screen.getByText(/Anthropic not connected: .* needs it\./)).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "Settings › Model Providers" })[0]).toHaveAttribute(
       "href",
       "/settings?tab=model-providers"
     );
 
-    await user.click(picker);
-    expect(screen.queryByRole("option", { name: "Claude Sonnet 4.6" })).toBeNull();
-    expect(screen.getByRole("option", { name: /Anthropic not connected/ })).toHaveAttribute(
+    await user.click(authProviderSelect());
+    expect(screen.getByRole("option", { name: "Not connected" })).toHaveAttribute(
       "aria-disabled",
       "true"
     );
-    expect(screen.getByRole("option", { name: "GPT 5.4" })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("group", { name: "OpenAI" })).getByRole("option")
+    ).toHaveTextContent("API key");
     await user.keyboard("{Escape}");
 
     await user.click(screen.getByRole("switch", { name: /auto-review new prs/i }));
@@ -624,7 +678,7 @@ describe("GitHubIntegrationSettings", () => {
     expect(body.settings.defaults.model).toBe("anthropic/claude-sonnet-4-6");
   });
 
-  it("Claude subscription only: OpenCode hides Anthropic models, the Claude harness shows them", async () => {
+  it("Claude subscription only: OpenCode cannot use it, choosing it moves to the Claude harness", async () => {
     const user = userEvent.setup();
     modelState.providerConnections = [{ id: "anthropic", apiKey: false, subscription: true }];
     setupSWR({
@@ -634,8 +688,7 @@ describe("GitHubIntegrationSettings", () => {
     render(<GitHubIntegrationSettings />);
 
     // OpenCode reaches Anthropic only by API key: the saved model is kept but flagged.
-    const picker = screen.getByRole("combobox", { name: "Default model" });
-    expect(picker).toHaveTextContent("(Anthropic API key needed)");
+    expect(authProviderSelect()).toHaveTextContent("Anthropic · Not connected");
     expect(screen.getByRole("status")).toHaveTextContent(
       /OpenCode cannot use the connected Anthropic subscription: .* needs an API key for Anthropic/
     );
@@ -643,10 +696,12 @@ describe("GitHubIntegrationSettings", () => {
       "OpenCode cannot use the connected Anthropic subscription: it needs an API key."
     );
 
-    await user.click(screen.getByRole("combobox", { name: "Agent harness" }));
-    await user.click(await screen.findByRole("option", { name: "Claude Agent" }));
+    await chooseConnection(user, { provider: "Anthropic", option: "Claude" });
 
     expect(screen.queryByText(/cannot use the connected Anthropic subscription/)).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Agent harness" })).toHaveTextContent(
+      "Claude Agent"
+    );
     await user.click(screen.getByRole("combobox", { name: "Default model" }));
     expect(await screen.findByRole("option", { name: "Claude Sonnet 4.6" })).toBeInTheDocument();
   });
@@ -683,7 +738,7 @@ describe("GitHubIntegrationSettings", () => {
           autoReviewOnOpen: true,
           model: "anthropic/claude-sonnet-4-6",
           providerSelections: {
-            openai: { mode: "provider_account", accountId: "a".repeat(32) },
+            openai: { mode: "provider_account", accountId: CHATGPT_ACCOUNT_ID },
             anthropic: { mode: "api_key" },
           },
         },
@@ -695,53 +750,91 @@ describe("GitHubIntegrationSettings", () => {
 
     await user.click(screen.getByRole("combobox", { name: "Agent harness" }));
     await user.click(await screen.findByRole("option", { name: "Claude Agent" }));
-    // Claude Agent does not run OpenAI: its pin has no picker, and is not saved.
-    expect(screen.queryByRole("combobox", { name: "OpenAI authentication" })).toBeNull();
     await user.click(screen.getByRole("button", { name: /^save$/i }));
 
+    // Claude Agent does not run OpenAI, so its pin is not saved.
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(body.settings.defaults.harness).toBe("claude");
     expect(body.settings.defaults.providerSelections).toEqual({ anthropic: { mode: "api_key" } });
   });
 
-  it("saves a global provider authentication pin", async () => {
+  it("saves a subscription connection as a global provider pin", async () => {
     const user = userEvent.setup();
-    modelState.accounts = [
-      {
-        id: "a".repeat(32),
-        provider: "openai",
-        displayName: "Team ChatGPT",
-        externalAccountId: null,
-        status: "active",
-        createdBy: null,
-        updatedBy: null,
-        lastVerifiedAt: null,
-        lastUsedAt: null,
-        createdAt: 1,
-        updatedAt: 1,
-        archivedAt: null,
-      },
-    ];
-    setupSWR({
-      global: {
-        defaults: { autoReviewOnOpen: true, harness: "codex", model: "openai/gpt-5.6-sol" },
-      },
-    });
+    modelState.accounts = [providerAccount("openai", CHATGPT_ACCOUNT_ID, "Team ChatGPT")];
+    setupSWR({ global: { defaults: { autoReviewOnOpen: true } } });
     fetchMock.mockResolvedValue(okJson({}));
 
     render(<GitHubIntegrationSettings />);
 
-    // Codex runs only OpenAI models, so only OpenAI authentication is offered.
-    expect(screen.queryByRole("combobox", { name: "Anthropic authentication" })).toBeNull();
-    await user.click(screen.getByRole("combobox", { name: "OpenAI authentication" }));
-    await user.click(await screen.findByRole("option", { name: "Team ChatGPT" }));
+    expect(authProviderSelect()).toHaveTextContent("System default");
+    expect(screen.queryByRole("combobox", { name: "Agent harness" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Default model" })).toBeNull();
+
+    await chooseConnection(user, { provider: "OpenAI", option: "ChatGPT" });
+    expect(authProviderSelect()).toHaveTextContent("OpenAI · ChatGPT");
+    expect(screen.getByRole("combobox", { name: "Default model" })).toHaveTextContent("GPT 5.4");
     await user.click(screen.getByRole("button", { name: /^save$/i }));
 
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
-    expect(body.settings.defaults.providerSelections).toEqual({
-      openai: { mode: "provider_account", accountId: "a".repeat(32) },
+    expect(body.settings.defaults).toEqual({
+      autoReviewOnOpen: true,
+      model: "openai/gpt-5.4",
+      providerSelections: { openai: { mode: "provider_account", accountId: CHATGPT_ACCOUNT_ID } },
     });
   });
+
+  it("offers only the harnesses a subscription can use and drops its pin for an API key", async () => {
+    const user = userEvent.setup();
+    modelState.accounts = [providerAccount("anthropic", CLAUDE_ACCOUNT_ID, "Claude")];
+    setupSWR({ global: { defaults: { autoReviewOnOpen: true } } });
+    fetchMock.mockResolvedValue(okJson({}));
+
+    render(<GitHubIntegrationSettings />);
+
+    await chooseConnection(user, { provider: "Anthropic", option: "Claude" });
+    const harness = screen.getByRole("combobox", { name: "Agent harness" });
+    expect(harness).toHaveTextContent("Claude Agent");
+    expect(await optionNames(user, harness)).toEqual(["Claude Agent"]);
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).settings.defaults).toEqual({
+      autoReviewOnOpen: true,
+      model: "anthropic/claude-sonnet-4-6",
+      harness: "claude",
+      providerSelections: { anthropic: { mode: "provider_account", accountId: CLAUDE_ACCOUNT_ID } },
+    });
+
+    await chooseConnection(user, { provider: "Anthropic", option: /^API key/ });
+    expect(await optionNames(user, harness)).toEqual(["OpenCode", "Claude Agent"]);
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string).settings.defaults).toEqual({
+      autoReviewOnOpen: true,
+      model: "anthropic/claude-sonnet-4-6",
+      harness: "claude",
+    });
+  });
+
+  it("limits the harnesses and models to the chosen provider", async () => {
+    const user = userEvent.setup();
+    setupSWR({ global: null });
+
+    render(<GitHubIntegrationSettings />);
+
+    await chooseConnection(user, { provider: "Anthropic", option: /^Default connection/ });
+    const harness = screen.getByRole("combobox", { name: "Agent harness" });
+    const model = screen.getByRole("combobox", { name: "Default model" });
+    expect(await optionNames(user, harness)).toEqual(["OpenCode", "Claude Agent"]);
+    expect(await optionNames(user, model)).toEqual(["Claude Sonnet 4.6"]);
+
+    await user.click(harness);
+    await user.click(await screen.findByRole("option", { name: "Claude Agent" }));
+    expect(harness).toHaveTextContent("Claude Agent");
+
+    await chooseConnection(user, { provider: "OpenAI", option: /^Default connection/ });
+    expect(harness).toHaveTextContent("OpenCode");
+    expect(model).toHaveTextContent("GPT 5.4");
+    expect(await optionNames(user, harness)).toEqual(["OpenCode", "Codex"]);
+    expect(await optionNames(user, model)).toEqual(["GPT 5.4", "GPT 5.6 Sol"]);
+  }, 20000);
 
   it("clears global model defaults without resetting unrelated settings", async () => {
     const user = userEvent.setup();
@@ -779,8 +872,8 @@ describe("GitHubIntegrationSettings", () => {
       })
     );
 
-    await user.click(screen.getByRole("combobox", { name: "Default model" }));
-    await user.click(await screen.findByRole("option", { name: "Use system default" }));
+    await chooseConnection(user, { unset: "System default" });
+    expect(screen.queryByRole("combobox", { name: "Default model" })).toBeNull();
     await user.click(screen.getByRole("button", { name: /^save$/i }));
 
     expect(fetchMock).toHaveBeenLastCalledWith(
@@ -795,6 +888,41 @@ describe("GitHubIntegrationSettings", () => {
             },
           },
         }),
+      })
+    );
+  });
+
+  it("clears the harness, model, effort and pins when the system default is chosen", async () => {
+    const user = userEvent.setup();
+    modelState.accounts = [providerAccount("openai", CHATGPT_ACCOUNT_ID, "Team ChatGPT")];
+    setupSWR({
+      global: {
+        defaults: {
+          autoReviewOnOpen: true,
+          harness: "codex",
+          model: "openai/gpt-5.6-sol",
+          reasoningEffort: "max",
+          providerSelections: {
+            openai: { mode: "provider_account", accountId: CHATGPT_ACCOUNT_ID },
+          },
+        },
+      },
+    });
+    fetchMock.mockResolvedValue(okJson({}));
+
+    render(<GitHubIntegrationSettings />);
+
+    expect(authProviderSelect()).toHaveTextContent("OpenAI · ChatGPT");
+    expect(screen.getByRole("combobox", { name: "Agent harness" })).toHaveTextContent("Codex");
+    await chooseConnection(user, { unset: "System default" });
+    expect(screen.queryByRole("combobox", { name: "Agent harness" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Default reasoning effort" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/integration-settings/github",
+      expect.objectContaining({
+        body: JSON.stringify({ settings: { defaults: { autoReviewOnOpen: true } } }),
       })
     );
   });
@@ -875,7 +1003,7 @@ describe("GitHubIntegrationSettings", () => {
     }
   );
 
-  it("requires a compatible default model when switching the global harness to Claude Agent", async () => {
+  it("moves the global harness and model with the provider, and Claude Agent keeps its model", async () => {
     const user = userEvent.setup();
     setupSWR({
       global: {
@@ -890,38 +1018,26 @@ describe("GitHubIntegrationSettings", () => {
 
     render(<GitHubIntegrationSettings />);
 
-    await user.click(screen.getByRole("combobox", { name: "Agent harness" }));
-    await user.click(await screen.findByRole("option", { name: "Claude Agent" }));
-    const model = screen.getByRole("combobox", { name: "Default model" });
-    expect(model).toHaveTextContent("Choose a model");
-    expect(screen.getByText(/Choose a default model Claude Agent can run/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^save$/i })).toBeDisabled();
-    expect(screen.getByRole("combobox", { name: "Default reasoning effort" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: /^save$/i }));
-    expect(fetchMock).not.toHaveBeenCalled();
+    // Claude Agent cannot run the saved OpenAI model, so it is not offered.
+    const harness = screen.getByRole("combobox", { name: "Agent harness" });
+    expect(await optionNames(user, harness)).toEqual(["OpenCode", "Codex"]);
 
-    await user.click(model);
-    expect(screen.queryByRole("option", { name: "Use system default" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "GPT 5.4" })).not.toBeInTheDocument();
-    await user.click(await screen.findByRole("option", { name: "Claude Sonnet 4.6" }));
+    await chooseConnection(user, { provider: "Anthropic", option: /^Default connection/ });
+    expect(screen.getByRole("combobox", { name: "Default model" })).toHaveTextContent(
+      "Claude Sonnet 4.6"
+    );
+    expect(screen.queryByText(/Choose a default model/)).toBeNull();
+    await user.click(harness);
+    await user.click(await screen.findByRole("option", { name: "Claude Agent" }));
     expect(screen.getByRole("button", { name: /^save$/i })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: /^save$/i }));
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/integration-settings/github",
-      expect.objectContaining({
-        method: "PUT",
-        body: JSON.stringify({
-          settings: {
-            defaults: {
-              autoReviewOnOpen: true,
-              model: "anthropic/claude-sonnet-4-6",
-              harness: "claude",
-            },
-          },
-        }),
-      })
-    );
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.settings.defaults).toMatchObject({
+      model: "anthropic/claude-sonnet-4-6",
+      harness: "claude",
+    });
+    expect(body.settings.defaults.providerSelections).toBeUndefined();
   });
 
   it("offers Codex reasoning efforts for global defaults", async () => {
@@ -946,12 +1062,12 @@ describe("GitHubIntegrationSettings", () => {
   });
 
   it.each([undefined, "anthropic/claude-sonnet-4-6", "openai/gpt-5.4"])(
-    "requires a repo model with an explicit Claude harness despite global model=%s",
+    "requires a repo model for a stored explicit Claude harness despite global model=%s",
     async (inheritedModel) => {
       const user = userEvent.setup();
       setupSWR({
         global: { defaults: { autoReviewOnOpen: true, model: inheritedModel } },
-        repos: [{ repo: "acme/web", settings: {} }],
+        repos: [{ repo: "acme/web", settings: { harness: "claude" } }],
         availableRepos: [repo("acme/web")],
       });
       fetchMock.mockResolvedValue(okJson({}));
@@ -959,19 +1075,20 @@ describe("GitHubIntegrationSettings", () => {
       render(<GitHubIntegrationSettings />);
 
       const row = repoOverrideRow("acme/web");
-      await user.click(within(row).getByRole("combobox", { name: "Agent harness" }));
-      await user.click(await screen.findByRole("option", { name: "Claude Agent" }));
-      const model = within(row).getByRole("combobox", { name: "Model" });
-      expect(model).toHaveTextContent("Choose a model");
+      expect(authProviderSelect(row)).toHaveTextContent("Use global settings");
       expect(within(row).getByText(/requires a model at the same level/)).toBeInTheDocument();
       expect(within(row).getByRole("button", { name: /^save$/i })).toBeDisabled();
       await user.click(within(row).getByRole("button", { name: /^save$/i }));
       expect(fetchMock).not.toHaveBeenCalled();
 
-      await user.click(model);
-      expect(screen.queryByRole("option", { name: "Use global model" })).not.toBeInTheDocument();
-      expect(screen.queryByRole("option", { name: "GPT 5.4" })).not.toBeInTheDocument();
-      await user.click(await screen.findByRole("option", { name: "Claude Sonnet 4.6" }));
+      await chooseConnection(user, { provider: "Anthropic", option: /^Default connection/ }, row);
+      expect(within(row).getByRole("combobox", { name: "Agent harness" })).toHaveTextContent(
+        "Claude Agent"
+      );
+      expect(within(row).getByRole("combobox", { name: "Model" })).toHaveTextContent(
+        "Claude Sonnet 4.6"
+      );
+      expect(within(row).queryByText(/requires a model at the same level/)).toBeNull();
       await user.click(within(row).getByRole("button", { name: /^save$/i }));
 
       expect(fetchMock).toHaveBeenCalledWith(
@@ -979,14 +1096,18 @@ describe("GitHubIntegrationSettings", () => {
         expect.objectContaining({
           method: "PUT",
           body: JSON.stringify({
-            settings: { model: "anthropic/claude-sonnet-4-6", harness: "claude" },
+            settings: {
+              model: "anthropic/claude-sonnet-4-6",
+              harness: "claude",
+              providerSelections: {},
+            },
           }),
         })
       );
     }
   );
 
-  it("returns repo harness and model overrides to the global Claude defaults", async () => {
+  it("returns repo harness, model and effort overrides to the global Claude defaults", async () => {
     const user = userEvent.setup();
     setupSWR({
       global: {
@@ -1013,18 +1134,26 @@ describe("GitHubIntegrationSettings", () => {
     render(<GitHubIntegrationSettings />);
 
     const row = repoOverrideRow("acme/web");
-    // The single harness selector holds the override; inheriting clears it.
     expect(within(row).getByRole("combobox", { name: "Agent harness" })).toHaveTextContent(
       "Claude Agent"
     );
     await user.click(within(row).getByRole("combobox", { name: "Agent harness" }));
-    await user.click(await screen.findByRole("option", { name: "Use global harness" }));
-    await user.click(within(row).getByRole("combobox", { name: "Model" }));
-    await user.click(await screen.findByRole("option", { name: "Use global model" }));
+    await user.click(await screen.findByRole("option", { name: "Inherit (Claude Agent)" }));
+    await user.click(within(row).getByRole("button", { name: /^save$/i }));
+
+    // Inheriting the harness keeps the repo's own model and effort.
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).settings).toEqual({
+      model: "anthropic/claude-sonnet-4-6",
+      reasoningEffort: "high",
+    });
+
+    // Using the global settings clears everything below the provider at once.
+    await chooseConnection(user, { unset: "Use global settings" }, row);
+    expect(within(row).queryByRole("combobox", { name: "Model" })).toBeNull();
     await user.click(within(row).getByRole("button", { name: /^save$/i }));
 
     // Sparse save: no harness key means the repo inherits the global one.
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/integration-settings/github/repos/acme/web",
       expect.objectContaining({
         method: "PUT",
@@ -1033,24 +1162,38 @@ describe("GitHubIntegrationSettings", () => {
     );
   }, 20000);
 
-  it.each([
-    { stored: undefined, expected: "Use global default" },
-    { stored: {}, expected: "Override for this repo" },
-  ])("loads repo authentication mode from stored selections %j", ({ stored, expected }) => {
+  it("shows the stored repo connection and stops overriding when global settings are chosen", async () => {
+    const user = userEvent.setup();
+    modelState.accounts = [providerAccount("openai", CHATGPT_ACCOUNT_ID, "Team ChatGPT")];
     setupSWR({
       global: { defaults: { autoReviewOnOpen: true } },
-      repos: [{ repo: "acme/web", settings: { providerSelections: stored } }],
+      repos: [
+        {
+          repo: "acme/web",
+          settings: {
+            model: "openai/gpt-5.4",
+            providerSelections: {
+              openai: { mode: "provider_account", accountId: CHATGPT_ACCOUNT_ID },
+            },
+          },
+        },
+      ],
       availableRepos: [repo("acme/web")],
     });
+    fetchMock.mockResolvedValue(okJson({}));
     render(<GitHubIntegrationSettings />);
     const row = repoOverrideRow("acme/web");
-    expect(within(row).getByRole("combobox", { name: "Authentication" })).toHaveTextContent(
-      expected
-    );
+
+    expect(authProviderSelect(row)).toHaveTextContent("OpenAI · ChatGPT");
+    await chooseConnection(user, { unset: "Use global settings" }, row);
+    await user.click(within(row).getByRole("button", { name: /^save$/i }));
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).settings).toEqual({});
   });
 
-  it("sends repo selections only when overriding, including an empty override", async () => {
+  it("saves a repo subscription connection as an override with its pin", async () => {
     const user = userEvent.setup();
+    modelState.accounts = [providerAccount("openai", CHATGPT_ACCOUNT_ID, "Team ChatGPT")];
     setupSWR({
       global: { defaults: { autoReviewOnOpen: true } },
       repos: [{ repo: "acme/web", settings: {} }],
@@ -1060,17 +1203,73 @@ describe("GitHubIntegrationSettings", () => {
     render(<GitHubIntegrationSettings />);
     const row = repoOverrideRow("acme/web");
 
-    await user.click(within(row).getByRole("combobox", { name: "Authentication" }));
-    await user.click(await screen.findByRole("option", { name: "Override for this repo" }));
+    await chooseConnection(user, { provider: "OpenAI", option: "ChatGPT" }, row);
+    // The inherited harness can use the connection, so it stays inherited.
+    expect(within(row).getByRole("combobox", { name: "Agent harness" })).toHaveTextContent(
+      "Inherit (OpenCode)"
+    );
+    expect(within(row).getByRole("combobox", { name: "Model" })).toHaveTextContent("GPT 5.4");
+    await user.click(within(row).getByRole("button", { name: /^save$/i }));
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).settings).toEqual({
+      model: "openai/gpt-5.4",
+      providerSelections: { openai: { mode: "provider_account", accountId: CHATGPT_ACCOUNT_ID } },
+    });
+  });
+
+  it("sends repo selections only when overriding, including an explicit empty override", async () => {
+    const user = userEvent.setup();
+    setupSWR({
+      global: { defaults: { autoReviewOnOpen: true } },
+      repos: [{ repo: "acme/web", settings: {} }],
+      availableRepos: [repo("acme/web")],
+    });
+    fetchMock.mockResolvedValue(okJson({}));
+    render(<GitHubIntegrationSettings />);
+    const row = repoOverrideRow("acme/web");
+    expect(authProviderSelect(row)).toHaveTextContent("Use global settings");
+
+    // The provider's default connection overrides the global pins by following the default.
+    await chooseConnection(user, { provider: "Anthropic", option: /^Default connection/ }, row);
     await user.click(within(row).getByRole("button", { name: /^save$/i }));
     expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).settings).toEqual({
+      model: "anthropic/claude-sonnet-4-6",
       providerSelections: {},
     });
 
-    await user.click(within(row).getByRole("combobox", { name: "Authentication" }));
-    await user.click(await screen.findByRole("option", { name: "Use global default" }));
+    await chooseConnection(user, { unset: "Use global settings" }, row);
     await user.click(within(row).getByRole("button", { name: /^save$/i }));
     expect(JSON.parse(fetchMock.mock.calls[1][1].body as string).settings).toEqual({});
+  });
+
+  it("keeps a stored empty override and a legacy model-only override saving as they were", async () => {
+    setupSWR({
+      global: { defaults: { autoReviewOnOpen: true } },
+      repos: [
+        { repo: "acme/empty", settings: { providerSelections: {} } },
+        { repo: "acme/legacy", settings: { model: "anthropic/claude-sonnet-4-6" } },
+      ],
+      availableRepos: [repo("acme/empty"), repo("acme/legacy")],
+    });
+    fetchMock.mockResolvedValue(okJson({}));
+    const user = userEvent.setup();
+    render(<GitHubIntegrationSettings />);
+
+    const empty = repoOverrideRow("acme/empty");
+    await selectAutoReviewMode(empty, /override for this repo/i);
+    await user.click(within(empty).getByRole("button", { name: /^save$/i }));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).settings).toEqual({
+      autoReviewOnOpen: true,
+      providerSelections: {},
+    });
+
+    const legacy = repoOverrideRow("acme/legacy");
+    await selectAutoReviewMode(legacy, /override for this repo/i);
+    await user.click(within(legacy).getByRole("button", { name: /^save$/i }));
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string).settings).toEqual({
+      model: "anthropic/claude-sonnet-4-6",
+      autoReviewOnOpen: true,
+    });
   });
 
   it("drops a repo pin for a provider the effective harness does not run", async () => {
@@ -1097,7 +1296,7 @@ describe("GitHubIntegrationSettings", () => {
     });
   });
 
-  it("filters the repo model picker by the inherited global harness", async () => {
+  it("keeps the inherited global harness for a provider it runs and sets one otherwise", async () => {
     const user = userEvent.setup();
     setupSWR({
       global: {
@@ -1115,11 +1314,28 @@ describe("GitHubIntegrationSettings", () => {
     render(<GitHubIntegrationSettings />);
 
     const row = repoOverrideRow("acme/web");
-    await user.click(within(row).getByRole("combobox", { name: "Model" }));
-    await screen.findByRole("option", { name: "Claude Sonnet 4.6" });
-    expect(screen.getByRole("option", { name: "Use global model" })).toBeInTheDocument();
-    // Global harness is Claude Agent: GPT models are not offered for this repo.
-    expect(screen.queryByRole("option", { name: "GPT 5.4" })).toBeNull();
+    await chooseConnection(user, { provider: "Anthropic", option: /^Default connection/ }, row);
+    const harness = within(row).getByRole("combobox", { name: "Agent harness" });
+    expect(harness).toHaveTextContent("Inherit (Claude Agent)");
+    expect(await optionNames(user, within(row).getByRole("combobox", { name: "Model" }))).toEqual([
+      "Claude Sonnet 4.6",
+    ]);
+
+    // Claude Agent does not run OpenAI: the repo gets its own harness.
+    await chooseConnection(user, { provider: "OpenAI", option: /^Default connection/ }, row);
+    expect(harness).toHaveTextContent("OpenCode");
+    expect(await optionNames(user, harness)).toEqual(["OpenCode", "Codex"]);
+    expect(await optionNames(user, within(row).getByRole("combobox", { name: "Model" }))).toEqual([
+      "GPT 5.4",
+      "GPT 5.6 Sol",
+    ]);
+    await user.click(within(row).getByRole("button", { name: /^save$/i }));
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).settings).toEqual({
+      model: "openai/gpt-5.4",
+      harness: "opencode",
+      providerSelections: {},
+    });
   }, 20000);
 
   it.each([
@@ -1216,7 +1432,6 @@ describe("GitHubIntegrationSettings", () => {
     });
     view.rerender(<GitHubIntegrationSettings />);
 
-    expect(reasoning).toHaveTextContent("none");
     expect(
       within(row).getByText(/Sessions using this default model will be refused/)
     ).toHaveTextContent(
@@ -1239,7 +1454,7 @@ describe("GitHubIntegrationSettings", () => {
     );
   });
 
-  it("clears incompatible model and effort when inheriting the global Claude harness", async () => {
+  it("clears the model, effort and harness when global settings are chosen", async () => {
     const user = userEvent.setup();
     setupSWR({
       global: { defaults: { harness: "claude", model: "anthropic/claude-sonnet-4-6" } },
@@ -1254,8 +1469,9 @@ describe("GitHubIntegrationSettings", () => {
     fetchMock.mockResolvedValue(okJson({}));
     render(<GitHubIntegrationSettings />);
     const row = repoOverrideRow("acme/web");
-    await user.click(within(row).getByRole("combobox", { name: "Agent harness" }));
-    await user.click(await screen.findByRole("option", { name: "Use global harness" }));
+    expect(authProviderSelect(row)).toHaveTextContent("OpenAI · Default connection");
+    await chooseConnection(user, { unset: "Use global settings" }, row);
+    expect(within(row).queryByRole("combobox", { name: "Agent harness" })).toBeNull();
     await user.click(within(row).getByRole("button", { name: /^save$/i }));
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/integration-settings/github/repos/acme/web",
@@ -1273,14 +1489,28 @@ describe("GitHubIntegrationSettings", () => {
       repos: [{ repo: "acme/web", settings: {} }],
       availableRepos: [repo("acme/web")],
     });
+    fetchMock.mockResolvedValue(okJson({}));
     render(<GitHubIntegrationSettings />);
-    expect(screen.getAllByText(/Choose a default model Claude Agent can run/)).toHaveLength(1);
-    expect(screen.getByRole("combobox", { name: "Default model" })).toHaveTextContent(
-      "Choose a model"
-    );
+    expect(
+      screen.getAllByText(
+        /Choose an authentication provider, then a default model Claude Agent can run/
+      )
+    ).toHaveLength(1);
+    expect(authProviderSelect()).toHaveTextContent("System default");
     await user.click(screen.getByRole("switch", { name: /auto-review new prs/i }));
     expect(screen.getAllByRole("button", { name: /^save$/i })[0]).toBeDisabled();
     expect(screen.queryByText(/deployment default|fall back|Sessions will run on/)).toBeNull();
+
+    await chooseConnection(user, { provider: "Anthropic", option: /^Default connection/ });
+    expect(screen.getByRole("combobox", { name: "Default model" })).toHaveTextContent(
+      "Claude Sonnet 4.6"
+    );
+    expect(screen.queryByText(/Choose an authentication provider, then/)).toBeNull();
+    await user.click(screen.getAllByRole("button", { name: /^save$/i })[0]);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).settings.defaults).toMatchObject({
+      harness: "claude",
+      model: "anthropic/claude-sonnet-4-6",
+    });
   });
 
   it.each([undefined, "openai/gpt-5.4", "anthropic/unknown-model"])(
@@ -1304,7 +1534,7 @@ describe("GitHubIntegrationSettings", () => {
     }
   );
 
-  it("keeps global system defaults and repo model inheritance available for OpenCode", async () => {
+  it("keeps global system defaults and a legacy harness-only repo override", async () => {
     const user = userEvent.setup();
     setupSWR({
       global: { defaults: { harness: "claude", model: "anthropic/claude-sonnet-4-6" } },
@@ -1313,10 +1543,7 @@ describe("GitHubIntegrationSettings", () => {
     });
     fetchMock.mockResolvedValue(okJson({}));
     render(<GitHubIntegrationSettings />);
-    await user.click(screen.getAllByRole("combobox", { name: "Agent harness" })[0]);
-    await user.click(await screen.findByRole("option", { name: "OpenCode" }));
-    await user.click(screen.getByRole("combobox", { name: "Default model" }));
-    await user.click(await screen.findByRole("option", { name: "Use system default" }));
+    await chooseConnection(user, { unset: "System default" });
     await user.click(screen.getAllByRole("button", { name: /^save$/i })[0]);
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/integration-settings/github",
@@ -1326,9 +1553,7 @@ describe("GitHubIntegrationSettings", () => {
     );
 
     const row = repoOverrideRow("acme/web");
-    await user.click(within(row).getByRole("combobox", { name: "Model" }));
-    expect(screen.getByRole("option", { name: "GPT 5.4" })).toBeInTheDocument();
-    await user.click(await screen.findByRole("option", { name: "Use global model" }));
+    expect(authProviderSelect(row)).toHaveTextContent("Use global settings");
     await selectAutoReviewMode(row, /override for this repo/i);
     await user.click(within(row).getByRole("button", { name: /^save$/i }));
     expect(fetchMock).toHaveBeenLastCalledWith(

@@ -7,11 +7,7 @@ import { useEnvironments } from "@/hooks/use-environments";
 import { useResourceTeams } from "@/hooks/use-resource-teams";
 import { ResourceTeamField } from "@/components/resource-team-field";
 import { useEnabledModels } from "@/hooks/use-enabled-models";
-import {
-  getHarnessLabel,
-  harnessSupportsModel,
-  reconcileProviderSelectionsForHarness,
-} from "@open-inspect/shared/harnesses";
+import { getHarnessLabel, harnessSupportsModel } from "@open-inspect/shared/harnesses";
 import { getValidModelOrReplacement } from "@open-inspect/shared/models";
 import { resolveHarnessModelSelection, type HarnessModelSelection } from "@/lib/session-harness";
 import { resolvePreferenceForModel } from "@/lib/model-selection";
@@ -22,18 +18,13 @@ import {
   unconnectedModelProvider,
 } from "@/components/model-provider-connection-notice";
 import { sameProviderSelections } from "@/lib/provider-selection";
-import { SUBSCRIPTION_PROVIDER_IDS } from "@open-inspect/shared/types/provider-accounts";
+import { useAuthConnections } from "@/hooks/use-auth-connections";
+import type { AgentConfigContext } from "@/lib/auth-connections";
 import {
   MAX_AUTOMATION_NAME_LENGTH,
   getAutomationRepositoryLimit,
   validateAutomationTargetCounts,
 } from "@open-inspect/shared/types/automations";
-import { useProviderAccounts } from "@/hooks/use-provider-accounts";
-import { useModelProviders } from "@/hooks/use-model-providers";
-import { apiKeyStatusFor } from "@/lib/provider-credentials";
-import { ProviderAuthControls } from "@/components/provider-auth-controls";
-import { setProviderSelection } from "@/lib/provider-selection";
-import { FieldDescription } from "./automation-form-field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAutomationTargets } from "./use-automation-targets";
@@ -86,8 +77,10 @@ export function AutomationForm({
     providerConnections,
     loading: loadingModels,
   } = useEnabledModels();
-  const providerAccounts = useProviderAccounts();
-  const { providers: modelProviders } = useModelProviders();
+  const { connections, loading: loadingConnections } = useAuthConnections({
+    enabledModels,
+    providerConnections,
+  });
   const initialDraft = useMemo(() => createAutomationFormDraft(initialValues), [initialValues]);
   const initialRepositories = useMemo(
     () => initialValues?.repositories ?? [],
@@ -215,14 +208,19 @@ export function AutomationForm({
     />
   );
 
-  // A harness switch drops pins the new harness cannot honour, so the form
-  // never offers to save a configuration the server would refuse.
-  const handleAgentChange = useCallback((next: AutomationAgentDraft) => {
-    setAgent(next);
-    setProviderSelections((current) =>
-      reconcileProviderSelectionsForHarness(next.harness, current)
-    );
-  }, []);
+  // The connection chosen decides the harness, model and effort on offer, and which pin is kept,
+  // so the form never offers to save a configuration the server would refuse.
+  const handleAgentChange = useCallback(
+    (next: AutomationAgentDraft, nextProviderSelections: typeof providerSelections) => {
+      setAgent(next);
+      setProviderSelections(nextProviderSelections);
+    },
+    []
+  );
+  const agentContext: AgentConfigContext = useMemo(
+    () => ({ connections, enabledModelOptions, providerConnections }),
+    [connections, enabledModelOptions, providerConnections]
+  );
 
   const formEvaluation = evaluateAutomationForm({
     mode,
@@ -358,39 +356,14 @@ export function AutomationForm({
           <AutomationAgentFields
             value={agent}
             resolvedModel={resolvedModel}
-            enabledModelOptions={modelSelection.options}
+            context={agentContext}
+            providerSelections={providerSelections}
+            connectionsLoading={loadingConnections}
+            disabled={submitting}
             modelError={modelError}
             modelNotice={modelNotice}
             onChange={handleAgentChange}
           />
-
-          <fieldset className="space-y-3 rounded-md border border-border-muted p-4">
-            <legend className="px-1 text-sm font-medium text-foreground">
-              Provider authentication
-            </legend>
-            <FieldDescription className="mb-3">
-              Unpinned providers use defaults when each run starts. Pins are retained when the
-              configured model changes and apply only to future sessions.
-            </FieldDescription>
-            {SUBSCRIPTION_PROVIDER_IDS.map((provider) => (
-              <ProviderAuthControls
-                key={provider}
-                provider={provider}
-                harness={agent.harness}
-                apiKey={apiKeyStatusFor(modelProviders, provider)}
-                accounts={providerAccounts.accounts}
-                defaultValue={providerAccounts.defaults.find((item) => item.provider === provider)}
-                defaultKnown={providerAccounts.defaultsKnown}
-                value={providerSelections[provider]}
-                disabled={submitting}
-                onChange={(selection) =>
-                  setProviderSelections((current) =>
-                    setProviderSelection(current, provider, selection)
-                  )
-                }
-              />
-            ))}
-          </fieldset>
         </CollapsibleFormSection>
 
         <CollapsibleFormSection
