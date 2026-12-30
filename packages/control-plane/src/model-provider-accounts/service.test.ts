@@ -682,6 +682,33 @@ describe("ModelProviderAccountService", () => {
     expect(store.atomicWriter.createAccountWithCredential).not.toHaveBeenCalled();
   });
 
+  it("does not suggest a retry when the login already has another account", async () => {
+    const store = stores(providerAccount());
+    vi.mocked(store.atomicWriter.reconnectCredentialAndAccount).mockRejectedValue(
+      new Error("UNIQUE constraint failed: model_provider_accounts.external_user_id")
+    );
+    const connect = {
+      credential: { refreshToken: "rotated-secret" },
+      externalAccountId: "acct-1",
+      externalUserId: "user-a",
+    };
+    const service = createService(
+      store,
+      new ModelProviderAccountAdapterRegistry([adapter({ connect })]),
+      { generateId: () => ACCOUNT_ID, now: () => 1_000 }
+    );
+
+    const reconnected = service.reconnect(
+      ACCOUNT_ID,
+      { provider: "openai", refreshToken: "submitted-secret", accountId: "acct-1" },
+      "user-1"
+    );
+    await expect(reconnected).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("already connected as another account"),
+    });
+  });
+
   it("fences a consumed verification result when its atomic commit fails", async () => {
     const store = stores();
     vi.mocked(store.atomicWriter.completeVerificationCredentialAndAccount).mockRejectedValue(

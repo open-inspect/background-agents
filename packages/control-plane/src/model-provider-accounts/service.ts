@@ -13,6 +13,7 @@ import type {
   ProviderCredentialStore,
 } from "../db/provider-account-credentials";
 import type { ModelProviderAccountAtomicWriter } from "../db/model-provider-account-atomic-writer";
+import { isUniqueConstraintError } from "../db/errors";
 import type { ModelProviderId } from "./provider-auth-contracts";
 import {
   type ModelProviderAccountAdapter,
@@ -370,6 +371,13 @@ export class ModelProviderAccountService {
       });
       if (!replaced) throw new Error("Provider credential changed concurrently");
     } catch (cause) {
+      if (isUniqueConstraintError(cause)) {
+        throw new ProviderAccountServiceError(
+          "This login is already connected as another account. Use that account, or archive it before reconnecting this one.",
+          409,
+          { cause }
+        );
+      }
       throw this.consumedCredentialError(cause);
     }
     return this.get(account.id);

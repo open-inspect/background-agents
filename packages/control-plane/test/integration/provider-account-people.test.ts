@@ -172,6 +172,22 @@ describe("ChatGPT accounts of people in one workspace", () => {
     expect(await refreshTokenOf(earlier)).toBe("earlier-secret");
   });
 
+  it("says when the login already has another account in the workspace", async () => {
+    const earlier = await seedUnrecordedAccount();
+    await connect(ada, "ada-secret");
+    // A refresh can fill in the email after the person connected separately.
+    await env.DB.prepare("UPDATE model_provider_accounts SET metadata = ? WHERE id = ?")
+      .bind(JSON.stringify(ada.metadata), earlier)
+      .run();
+
+    await expect(connect(ada, "ada-secret-2", earlier)).rejects.toThrow(
+      "already connected to another account"
+    );
+    const adaAccount = await accounts().findByExternalIdentity("openai", WORKSPACE, ada);
+    expect(await refreshTokenOf(earlier)).toBe("earlier-secret");
+    expect(await refreshTokenOf(adaAccount!.id)).toBe("ada-secret");
+  });
+
   it("matches a login that names no user only on the same email", async () => {
     await connect({ metadata: ada.metadata }, "ada-secret");
     await connect({ metadata: ada.metadata }, "ada-secret-2");
