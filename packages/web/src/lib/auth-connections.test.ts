@@ -204,6 +204,31 @@ describe("listAuthConnections", () => {
     ]);
   });
 
+  it("offers only the default key of a provider that cannot pin one", () => {
+    const key = (id: string, isDefault: boolean) => ({
+      id,
+      displayName: id,
+      isDefault,
+      fields: {},
+    });
+    const connections = listAuthConnections(
+      sources({
+        enabledModels: ["deepseek/deepseek-flash"],
+        providerStatuses: [
+          {
+            id: "deepseek",
+            subscription: null,
+            apiKey: {
+              configured: true,
+              keys: [key("a".repeat(32), false), key("b".repeat(32), true)],
+            },
+          },
+        ],
+      })
+    );
+    expect(ids(connections)).toEqual([`deepseek|key|${"b".repeat(32)}`]);
+  });
+
   it("drops a connection no harness can use for an enabled model", () => {
     // Codex is the only harness for the keyless... here, an OpenAI-only enabled set has no
     // Claude Agent, so an Anthropic subscription (Claude Agent only) is not offered at all.

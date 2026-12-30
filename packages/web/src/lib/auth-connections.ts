@@ -170,13 +170,15 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
         : unknown;
     const apiKeyHarnesses = getHarnessesForProviderAuth(provider, "api_key");
     const defaultKey = keys.find((key) => key.isDefault) ?? keys[0];
-    if (keys.length > 0) {
-      for (const key of keys) {
+    // Only providers that accept pins can have a key other than the default chosen.
+    const listedKeys = pinnable ? keys : keys.filter((key) => key.id === defaultKey?.id);
+    if (listedKeys.length > 0) {
+      for (const key of listedKeys) {
         const isDefaultKey = key.id === defaultKey?.id;
         add(
           {
             id: `${provider}|key|${key.id}`,
-            label: keys.length > 1 ? apiKeyLabel(provider, key) : credentialLabel(provider),
+            label: listedKeys.length > 1 ? apiKeyLabel(provider, key) : credentialLabel(provider),
             mode: "api_key",
             selection: pinnable ? { mode: "api_key", accountId: key.id } : undefined,
             isDefault: providerDefault
