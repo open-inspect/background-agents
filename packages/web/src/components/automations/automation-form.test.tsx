@@ -1758,11 +1758,11 @@ describe("GitHub event repository limit", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove GitHub Event trigger" }));
 
     expect(section).toHaveAttribute("aria-expanded", "true");
-    expect(
-      screen.getByText(
-        `At most ${MAX_AUTOMATION_REPOSITORIES} repositories and environments combined`
-      )
-    ).toBeInTheDocument();
+    const picker = screen.getByRole("button", { name: "Repository Configuration" });
+    expect(picker).toHaveAttribute("aria-invalid", "true");
+    expect(picker).toHaveAccessibleDescription(
+      `At most ${MAX_AUTOMATION_REPOSITORIES} repositories and environments combined`
+    );
     expect(screen.getByRole("button", { name: "Create automation" })).toBeDisabled();
   });
 

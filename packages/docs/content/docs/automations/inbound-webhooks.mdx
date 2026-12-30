@@ -22,7 +22,7 @@ An Inbound Webhook automation gives you a URL and API key; any system that can s
 
 ## How it works
 
-1. Create an automation, then under **Triggers** click **Add trigger** and choose **Webhook**.
+1. Start a new automation. Under **Triggers**, click **Add trigger** and choose **Webhook**, fill in the rest of the form, and click **Create automation**. The trigger cannot be added or changed afterwards.
 2. After creation, copy the **Webhook URL** and **API Key** shown on the page.
 3. Send an authenticated `POST` with a JSON body.
 4. OpenInspect checks the request against the automation's conditions and, if they pass, starts a session whose prompt is your saved instructions followed by a context block containing the payload. A delivery with a `sessionKey` can continue the session an earlier delivery started instead; see [Continuing a session](#continuing-a-session).
