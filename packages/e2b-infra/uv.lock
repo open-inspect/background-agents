@@ -2,12 +2,6 @@ version = 1
 revision = 5
 requires-python = ">=3.12"
 
-[options]
-exclude-newer = "2026-12-23T13:00:00Z"
-
-[options.exclude-newer-package]
-e2b = "2026-12-24T00:00:00Z"
-
 [[package]]
 name = "anyio"
 version = "4.16.0"
