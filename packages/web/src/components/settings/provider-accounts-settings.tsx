@@ -36,6 +36,7 @@ import {
   useModelProviders,
   verifyProviderApiKey,
 } from "@/hooks/use-model-providers";
+import { ApiKeyFallbackSetting } from "@/components/settings/api-key-fallback-setting";
 import { ProviderApiKeyDialog } from "@/components/settings/provider-api-key-dialog";
 import {
   ProviderConfigureDialog,
@@ -862,6 +863,12 @@ export function ProviderAccountsSettings() {
               The default connection is used by new sessions, automations and integrations.
             </p>
           </div>
+        )}
+        {status.id === "openai" && (
+          <ApiKeyFallbackSetting
+            canManage={canManage}
+            available={providerAccounts.length > 0 && apiKeyRows.length > 0}
+          />
         )}
         {showActions && (
           <div className="flex flex-wrap items-center gap-2 border-t border-border-muted p-4">

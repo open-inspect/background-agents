@@ -13,6 +13,7 @@ const CONTROL_PLANE_OAUTH_KEYS = new Set([
   "OPENAI_OAUTH_ACCESS_TOKEN_EXPIRES_AT",
   "OPENAI_OAUTH_ACCOUNT_ID",
   "OPENAI_OAUTH_MANAGED",
+  "OPENAI_API_KEY_FALLBACK",
   "XAI_OAUTH_REFRESH_TOKEN",
   "XAI_OAUTH_ACCESS_TOKEN",
   "XAI_OAUTH_ACCESS_TOKEN_EXPIRES_AT",
@@ -54,6 +55,11 @@ interface ManagedProviderEnvOptions {
    * in provider_account mode; there is no token, so the sandbox supplies its own credentials.
    */
   providerAccountEnv?: Partial<Record<ModelProviderId, Record<string, string>>>;
+  /**
+   * Whether a ChatGPT account at its usage limit may hand over to the OpenAI API key. Only tells
+   * the runtime to ask: the key itself is granted per request by the control plane.
+   */
+  openaiApiKeyFallback?: boolean;
 }
 
 /** The env var carrying a catalog provider's API key. */
@@ -144,6 +150,7 @@ export function prepareManagedProviderEnv({
   providerAuthModes,
   providerApiKeyEnv = {},
   providerAccountEnv = {},
+  openaiApiKeyFallback = false,
 }: ManagedProviderEnvOptions): Record<string, string> {
   const env = Object.fromEntries(
     Object.entries(exposedSecrets).filter(
@@ -187,5 +194,6 @@ export function prepareManagedProviderEnv({
       env[config.marker] = "1";
     }
   }
+  if (openaiApiKeyFallback && env.OPENAI_OAUTH_MANAGED) env.OPENAI_API_KEY_FALLBACK = "1";
   return env;
 }

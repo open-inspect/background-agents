@@ -41,7 +41,12 @@ workspace: each person's login is its own account. Connecting again with a login
 connected refreshes that account. **Reconnect** takes only the login of the person the account
 belongs to; if that can't be confirmed, connect the login as a new account. The first account
 becomes the default; pick another per session, automation, or integration, or change the default.
-Open-Inspect does not move work from one account to another when a usage limit is reached.
+Open-Inspect does not move work from one account to another when a usage limit is reached; it can
+[carry on with an API key](#api-key-fallback) instead.
+
+Open-Inspect tells people apart by the user ID in their login. A login that names no user can still
+be connected, but only one of those fits in a workspace: a second one with a different email can't
+be added as a new account either.
 
 Open-Inspect tells people apart by the user ID in their login. A login that names no user can still
 be connected, but only one of those fits in a workspace: a second one with a different email can't
@@ -73,6 +78,33 @@ Automation editors expose the same choices for every subscription provider. **Us
 run starts** resolves current policy for every run; selecting an account or API-key mode pins that
 choice for future runs.
 
+### API Key Fallback
+
+A session on a ChatGPT account normally stops when the account reaches its usage limit. With the
+fallback on, it carries on with the default OpenAI API key and goes back to the account after the
+limit resets. OpenAI bills that use at API prices.
+
+It is off until someone who can manage provider accounts sets a **Daily limit in USD** under **API
+key fallback** in the OpenAI card. The card needs a connected ChatGPT account and an API key.
+
+- **Which login a run used:** the session's timeline says when a run moves to the API key, with the
+  reset time, and when it is back on the ChatGPT account. A run with neither note stayed on the
+  account.
+- **Daily limit:** all sessions share it, per UTC day, and the card shows today's use. It is checked
+  before every model request. Requests that are already running still finish, so the total can end
+  slightly above the limit. A running or interrupted request counts at an estimate until its cost is
+  known. Costs come from catalog prices, not from OpenAI's bill, so also keep a budget on the key's
+  project at OpenAI. Deleting a session doesn't free up what it used.
+- **Going back:** the account is tried again at its reset, and at least once an hour before that in
+  case it is available early.
+- **Who it covers:** OpenCode sessions, including automations and integrations. Codex sessions still
+  stop at the limit. Sessions whose sandbox started before the fallback was turned on use it from
+  their next sandbox; turning it off applies from the next request.
+- **Conversation history:** the account and the key belong to different OpenAI organizations, which
+  can't read each other's encrypted reasoning. Messages and tool results carry over, and the earlier
+  hidden reasoning is left out. If OpenCode has already compacted the conversation into an encrypted
+  summary, OpenAI may refuse it, and the run then stops as it would without the fallback.
+
 ---
 
 ## How It Works
@@ -83,6 +115,13 @@ account ID, not credential material. When the sandbox needs OpenAI access, its r
 the sandbox-authenticated `POST /sessions/:id/provider-auth/openai/access-token` endpoint. The
 control plane refreshes and rotates the account credential and returns only short-lived access
 material.
+
+The API key fallback is granted the same way. When ChatGPT answers that the usage limit is reached,
+the runtime plugin asks `POST /sessions/:id/provider-auth/openai/api-key-fallback` before each
+request it sends with the key. The control plane checks the daily limit and reserves the request's
+estimated cost in one step, records the switch on the session, and only then returns the default API
+key, so a session whose account never reaches its limit never receives it. The plugin reports what a
+request cost before it asks for the next one.
 
 Children inherit their parent's pinned provider authentication. Disabling or archiving an account
 blocks future broker calls, but an access token already issued to a running sandbox remains usable

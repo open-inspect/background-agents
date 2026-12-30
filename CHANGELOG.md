@@ -2,6 +2,14 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## December 30, 2026
+
+**API key fallback at ChatGPT usage limits.** When a ChatGPT account reaches its usage limit,
+OpenCode sessions can carry on with the default OpenAI API key, up to a daily limit you set, and go
+back to the account after the reset. The session timeline shows each switch. Off until a limit is
+set in **Settings > Model Providers**. See
+[Using OpenAI Models](docs/OPENAI_MODELS.md#api-key-fallback).
+
 ## December 28, 2026
 
 **Kimi K3.2 Flash and Claude Sonnet 5.6 default.** Adds `opencode-go/kimi-k3.2-flash` and

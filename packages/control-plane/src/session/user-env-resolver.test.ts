@@ -129,6 +129,9 @@ class FakeStatement implements SqlStatement {
     if (this.query.includes("FROM model_provider_accounts")) {
       return Promise.resolve((this.db.accountRow as T | null) ?? null);
     }
+    if (this.query.includes("FROM model_provider_api_key_fallbacks")) {
+      return Promise.resolve(this.db.apiKeyFallbackRow as T | null);
+    }
     return Promise.reject(new Error(`first() is not used by the resolver: ${this.query}`));
   }
 
@@ -149,6 +152,7 @@ class FakeSqlDatabase implements SqlDatabase {
   providerAuthRows: D1Row[] = [];
   /** The bound provider account the pre-spawn check reads; null means removed. */
   accountRow: D1Row | null = null;
+  apiKeyFallbackRow: D1Row | null = null;
   sessionIndexRow: D1Row | null = null;
   readonly sessionIndexBinds: unknown[] = [];
   globalSecretRows: D1Row[] = [];
@@ -463,6 +467,18 @@ describe("UserEnvResolver", () => {
 
       const env = await h.resolver.getUserEnvVars();
       expect(env).toEqual({ OPENAI_OAUTH_MANAGED: "1" });
+    });
+
+    it("tells the runtime the API key fallback is on, without the key", async () => {
+      const h = makeHarness();
+      h.db.providerAuthRows = providerAuthRows({ ...API_KEY_MODES, openai: "provider_account" });
+      h.db.apiKeyFallbackRow = { daily_limit_usd: 25 };
+      storeProviderKey("openai", "OPENAI_API_KEY", "stored");
+
+      expect(await h.resolver.getUserEnvVars()).toEqual({
+        OPENAI_OAUTH_MANAGED: "1",
+        OPENAI_API_KEY_FALLBACK: "1",
+      });
     });
   });
 

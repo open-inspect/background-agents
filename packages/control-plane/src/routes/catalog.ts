@@ -38,6 +38,7 @@ import { modelPreferencesRoutes } from "./model-preferences";
 import { modelProviderAccountRoutes } from "./model-provider-accounts";
 import { modelProviderRoutes } from "./model-providers";
 import { modelProviderSecretMigrationRoutes } from "./model-provider-secret-migration";
+import { apiKeyFallbackRoutes } from "./api-key-fallback";
 import { providerRuntimeCredentialRoutes } from "./provider-runtime-credentials";
 import { rbacRoutes } from "./rbac";
 import { reposRoutes } from "./repos";
@@ -93,6 +94,8 @@ export const catalog: readonly RouteModule[] = [
   modelProviderSecretMigrationRoutes,
   // Delivery of stored provider secrets to sandboxes (Anthropic)
   providerRuntimeCredentialRoutes,
+  // The API key fallback: its daily limit, and the sandbox's per-request grant (OpenAI)
+  apiKeyFallbackRoutes,
 
   // Reviewer GitHub App installation token brokered to review sandboxes
   githubReviewerTokenRoutes,

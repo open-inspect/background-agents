@@ -128,6 +128,7 @@ export const SessionInternalPaths = {
   parentPrompt: "/internal/parent-prompt",
   updateTitle: "/internal/update-title",
   budget: "/internal/budget",
+  apiKeyFallback: "/internal/api-key-fallback",
   cancel: "/internal/cancel",
   childSessionUpdate: "/internal/child-session-update",
   diffState: "/internal/diff-state",

@@ -113,6 +113,12 @@ const SESSION_COST_DAILY_TABLE_SQL = `CREATE TABLE IF NOT EXISTS session_cost_da
   cost_usd REAL NOT NULL
 )`;
 
+/** Its row names the sandbox whose model requests moved to the provider's API key. */
+const API_KEY_FALLBACK_TABLE_SQL = `CREATE TABLE IF NOT EXISTS api_key_fallback (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  sandbox_id TEXT NOT NULL
+)`;
+
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS sandbox_preservation (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -886,6 +892,11 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       sql.exec(MESSAGE_BATCH_MEMBERS_TABLE_SQL);
       sql.exec(MESSAGE_BATCH_MEMBERS_INDEXES_SQL);
     },
+  },
+  {
+    id: 63,
+    description: "Remember when model requests run on the API key at an account's usage limit",
+    run: API_KEY_FALLBACK_TABLE_SQL,
   },
 ];
 
