@@ -1,6 +1,7 @@
 import type { ModelProviderAccountDefault } from "@open-inspect/shared/types/provider-accounts";
 import { modelProviderIdSchema, type ModelProviderId } from "@open-inspect/shared/model-providers";
 import type { SqlDatabase, SqlStatement } from "./sql-database";
+import type { ConnectionOwner } from "./connection-owner";
 import { z } from "zod";
 
 export type ProviderDefault = ModelProviderAccountDefault;
@@ -56,10 +57,10 @@ function toDefault(row: DefaultRow): ProviderDefault {
   };
 }
 
-/** The provider's oldest active API key, as a scalar subquery over `?` = provider. */
+/** The owner's oldest active API key, as a scalar subquery over `?` = provider, owner. */
 const OLDEST_ACTIVE_KEY = `(SELECT oldest.id FROM model_provider_accounts AS oldest
-  WHERE oldest.provider = ? AND oldest.auth_kind = 'api_key' AND oldest.status = 'active'
-    AND oldest.archived_at IS NULL
+  WHERE oldest.provider = ? AND oldest.owner_user_id IS ? AND oldest.auth_kind = 'api_key'
+    AND oldest.status = 'active' AND oldest.archived_at IS NULL
   ORDER BY oldest.created_at, oldest.id LIMIT 1)`;
 
 function effectiveDefault(row: DefaultRow): {
@@ -78,10 +79,18 @@ export class ProviderDefaultConstraintError extends Error {}
 /**
  * A provider's default: one connection (a subscription account or an API key) plus a default API
  * key, used whenever a session needs a key. When the default connection is an API key it is also
- * the default API key.
+ * the default API key. Each owner has its own defaults, over its own connections only.
  */
 export class ProviderDefaultStore {
-  constructor(private readonly db: SqlDatabase) {}
+  /** The owner as the defaults table stores it: '' for the workspace. */
+  private readonly ownerKey: string;
+
+  constructor(
+    private readonly db: SqlDatabase,
+    private readonly owner: ConnectionOwner = null
+  ) {
+    this.ownerKey = owner ?? "";
+  }
 
   /** Set the default connection: an active subscription account or API key of the provider. */
   async set(
@@ -95,15 +104,16 @@ export class ProviderDefaultStore {
     const result = await this.db
       .prepare(
         `INSERT INTO model_provider_account_defaults (
-           provider, provider_account_id, default_api_key_account_id,
+           owner_user_id, provider, provider_account_id, default_api_key_account_id,
            created_by, updated_by, created_at, updated_at
          )
-         SELECT ?, id,
+         SELECT ?, ?, id,
                 CASE WHEN auth_kind = 'api_key' THEN id ELSE ${OLDEST_ACTIVE_KEY} END,
                 ?, ?, ?, ?
          FROM model_provider_accounts
-         WHERE id = ? AND provider = ? AND status = 'active' AND archived_at IS NULL
-         ON CONFLICT(provider) DO UPDATE SET
+         WHERE id = ? AND provider = ? AND owner_user_id IS ?
+           AND status = 'active' AND archived_at IS NULL
+         ON CONFLICT(owner_user_id, provider) DO UPDATE SET
            provider_account_id = excluded.provider_account_id,
            unattended_mode = 'provider_account',
            default_api_key_account_id = COALESCE(
@@ -115,7 +125,19 @@ export class ProviderDefaultStore {
            updated_by = excluded.updated_by,
            updated_at = excluded.updated_at`
       )
-      .bind(provider, provider, actorId, actorId, now, now, providerAccountId, provider)
+      .bind(
+        this.ownerKey,
+        provider,
+        provider,
+        this.owner,
+        actorId,
+        actorId,
+        now,
+        now,
+        providerAccountId,
+        provider,
+        this.owner
+      )
       .run();
     if (result.meta.changes === 0) {
       throw new ProviderDefaultConstraintError(`Default requires an active ${provider} connection`);
@@ -137,14 +159,14 @@ export class ProviderDefaultStore {
     const result = await this.db
       .prepare(
         `INSERT INTO model_provider_account_defaults (
-           provider, provider_account_id, default_api_key_account_id,
+           owner_user_id, provider, provider_account_id, default_api_key_account_id,
            created_by, updated_by, created_at, updated_at
          )
-         SELECT ?, id, id, ?, ?, ?, ?
+         SELECT ?, ?, id, id, ?, ?, ?, ?
          FROM model_provider_accounts
-         WHERE id = ? AND provider = ? AND auth_kind = 'api_key' AND status = 'active'
-           AND archived_at IS NULL
-         ON CONFLICT(provider) DO UPDATE SET
+         WHERE id = ? AND provider = ? AND owner_user_id IS ? AND auth_kind = 'api_key'
+           AND status = 'active' AND archived_at IS NULL
+         ON CONFLICT(owner_user_id, provider) DO UPDATE SET
            default_api_key_account_id = excluded.default_api_key_account_id,
            provider_account_id = CASE
              WHEN model_provider_account_defaults.unattended_mode = 'api_key'
@@ -156,7 +178,7 @@ export class ProviderDefaultStore {
            updated_by = excluded.updated_by,
            updated_at = excluded.updated_at`
       )
-      .bind(provider, actorId, actorId, now, now, keyId, provider)
+      .bind(this.ownerKey, provider, actorId, actorId, now, now, keyId, provider, this.owner)
       .run();
     if (result.meta.changes === 0) {
       throw new ProviderDefaultConstraintError(`Default API key must be an active ${provider} key`);
@@ -174,33 +196,39 @@ export class ProviderDefaultStore {
     return this.db
       .prepare(
         `INSERT INTO model_provider_account_defaults
-          (provider, provider_account_id, default_api_key_account_id, created_by, updated_by,
-           created_at, updated_at)
-         SELECT ?, id, ${OLDEST_ACTIVE_KEY}, ?, ?, ?, ?
+          (owner_user_id, provider, provider_account_id, default_api_key_account_id, created_by,
+           updated_by, created_at, updated_at)
+         SELECT ?, ?, id, ${OLDEST_ACTIVE_KEY}, ?, ?, ?, ?
          FROM model_provider_accounts
-         WHERE id = ? AND provider = ? AND status = 'active' AND archived_at IS NULL
-           AND auth_kind = 'subscription'
+         WHERE id = ? AND provider = ? AND owner_user_id IS ? AND status = 'active'
+           AND archived_at IS NULL AND auth_kind = 'subscription'
            AND NOT EXISTS (
-             SELECT 1 FROM model_provider_account_defaults WHERE provider = ?
+             SELECT 1 FROM model_provider_account_defaults
+             WHERE owner_user_id = ? AND provider = ?
            )
            AND NOT EXISTS (
              SELECT 1 FROM model_provider_accounts
-             WHERE provider = ? AND status = 'active' AND archived_at IS NULL AND id <> ?
-               AND auth_kind = 'subscription'
+             WHERE provider = ? AND owner_user_id IS ? AND status = 'active'
+               AND archived_at IS NULL AND id <> ? AND auth_kind = 'subscription'
            )
-         ON CONFLICT(provider) DO NOTHING`
+         ON CONFLICT(owner_user_id, provider) DO NOTHING`
       )
       .bind(
+        this.ownerKey,
         provider,
         provider,
+        this.owner,
         actorId,
         actorId,
         now,
         now,
         accountId,
         provider,
+        this.owner,
+        this.ownerKey,
         provider,
         provider,
+        this.owner,
         accountId
       );
   }
@@ -225,31 +253,32 @@ export class ProviderDefaultStore {
           `UPDATE model_provider_account_defaults
            SET provider_account_id = ?, default_api_key_account_id = ?,
                unattended_mode = 'provider_account', updated_by = ?, updated_at = ?
-           WHERE provider = ? AND unattended_mode = 'api_key' AND default_api_key_account_id IS NULL
+           WHERE owner_user_id = ? AND provider = ? AND unattended_mode = 'api_key'
+             AND default_api_key_account_id IS NULL
              AND EXISTS (SELECT 1 FROM model_provider_accounts
-               WHERE id = ? AND provider = ? AND auth_kind = 'api_key')`
+               WHERE id = ? AND provider = ? AND owner_user_id IS ? AND auth_kind = 'api_key')`
         )
-        .bind(keyId, keyId, actorId, now, provider, keyId, provider),
+        .bind(keyId, keyId, actorId, now, this.ownerKey, provider, keyId, provider, this.owner),
       this.db
         .prepare(
           `INSERT INTO model_provider_account_defaults
-            (provider, provider_account_id, default_api_key_account_id, created_by, updated_by,
-             created_at, updated_at)
-           SELECT ?, id, id, ?, ?, ?, ?
+            (owner_user_id, provider, provider_account_id, default_api_key_account_id, created_by,
+             updated_by, created_at, updated_at)
+           SELECT ?, ?, id, id, ?, ?, ?, ?
            FROM model_provider_accounts
-           WHERE id = ? AND provider = ? AND auth_kind = 'api_key'
-           ON CONFLICT(provider) DO NOTHING`
+           WHERE id = ? AND provider = ? AND owner_user_id IS ? AND auth_kind = 'api_key'
+           ON CONFLICT(owner_user_id, provider) DO NOTHING`
         )
-        .bind(provider, actorId, actorId, now, now, keyId, provider),
+        .bind(this.ownerKey, provider, actorId, actorId, now, now, keyId, provider, this.owner),
       this.db
         .prepare(
           `UPDATE model_provider_account_defaults
            SET default_api_key_account_id = ?, updated_by = ?, updated_at = ?
-           WHERE provider = ? AND default_api_key_account_id IS NULL
+           WHERE owner_user_id = ? AND provider = ? AND default_api_key_account_id IS NULL
              AND EXISTS (SELECT 1 FROM model_provider_accounts
-               WHERE id = ? AND provider = ? AND auth_kind = 'api_key')`
+               WHERE id = ? AND provider = ? AND owner_user_id IS ? AND auth_kind = 'api_key')`
         )
-        .bind(keyId, actorId, now, provider, keyId, provider),
+        .bind(keyId, actorId, now, this.ownerKey, provider, keyId, provider, this.owner),
     ];
   }
 
@@ -260,37 +289,49 @@ export class ProviderDefaultStore {
    */
   bindKeyDeleted(keyId: string, provider: ModelProviderId, now: number): SqlStatement[] {
     assertProvider(provider);
+    const target = `EXISTS (SELECT 1 FROM model_provider_accounts AS target
+      WHERE target.id = ? AND target.provider = ? AND target.owner_user_id IS ?
+        AND target.auth_kind = 'api_key')`;
     return [
       this.db
         .prepare(
           `UPDATE model_provider_account_defaults
            SET default_api_key_account_id = (
                  SELECT oldest.id FROM model_provider_accounts AS oldest
-                 WHERE oldest.provider = ? AND oldest.auth_kind = 'api_key'
-                   AND oldest.status = 'active' AND oldest.archived_at IS NULL AND oldest.id <> ?
+                 WHERE oldest.provider = ? AND oldest.owner_user_id IS ?
+                   AND oldest.auth_kind = 'api_key' AND oldest.status = 'active'
+                   AND oldest.archived_at IS NULL AND oldest.id <> ?
                  ORDER BY oldest.created_at, oldest.id LIMIT 1),
                updated_at = ?
-           WHERE provider = ? AND default_api_key_account_id = ?
-             AND EXISTS (SELECT 1 FROM model_provider_accounts AS target
-                 WHERE target.id = ? AND target.provider = ? AND target.auth_kind = 'api_key')`
+           WHERE owner_user_id = ? AND provider = ? AND default_api_key_account_id = ?
+             AND ${target}`
         )
-        .bind(provider, keyId, now, provider, keyId, keyId, provider),
+        .bind(
+          provider,
+          this.owner,
+          keyId,
+          now,
+          this.ownerKey,
+          provider,
+          keyId,
+          keyId,
+          provider,
+          this.owner
+        ),
       this.db
         .prepare(
           `UPDATE model_provider_account_defaults
            SET provider_account_id = default_api_key_account_id, updated_at = ?
-           WHERE provider = ? AND provider_account_id = ? AND default_api_key_account_id IS NOT NULL
-             AND EXISTS (SELECT 1 FROM model_provider_accounts AS target
-                 WHERE target.id = ? AND target.provider = ? AND target.auth_kind = 'api_key')`
+           WHERE owner_user_id = ? AND provider = ? AND provider_account_id = ?
+             AND default_api_key_account_id IS NOT NULL AND ${target}`
         )
-        .bind(now, provider, keyId, keyId, provider),
+        .bind(now, this.ownerKey, provider, keyId, keyId, provider, this.owner),
       this.db
         .prepare(
-          `DELETE FROM model_provider_account_defaults WHERE provider = ? AND provider_account_id = ?
-             AND EXISTS (SELECT 1 FROM model_provider_accounts AS target
-                 WHERE target.id = ? AND target.provider = ? AND target.auth_kind = 'api_key')`
+          `DELETE FROM model_provider_account_defaults
+           WHERE owner_user_id = ? AND provider = ? AND provider_account_id = ? AND ${target}`
         )
-        .bind(provider, keyId, keyId, provider),
+        .bind(this.ownerKey, provider, keyId, keyId, provider, this.owner),
     ];
   }
 
@@ -305,8 +346,10 @@ export class ProviderDefaultStore {
   ): Promise<{ default: ProviderDefault | null; legacyApiKeyOnly: boolean }> {
     assertProvider(provider);
     const row = await this.db
-      .prepare("SELECT * FROM model_provider_account_defaults WHERE provider = ?")
-      .bind(provider)
+      .prepare(
+        "SELECT * FROM model_provider_account_defaults WHERE owner_user_id = ? AND provider = ?"
+      )
+      .bind(this.ownerKey, provider)
       .first<unknown>();
     return row
       ? effectiveDefault(parseDefaultRow(row))
@@ -319,7 +362,10 @@ export class ProviderDefaultStore {
 
   async list(): Promise<ProviderDefault[]> {
     const rows = await this.db
-      .prepare("SELECT * FROM model_provider_account_defaults ORDER BY provider")
+      .prepare(
+        "SELECT * FROM model_provider_account_defaults WHERE owner_user_id = ? ORDER BY provider"
+      )
+      .bind(this.ownerKey)
       .all<unknown>();
     return rows.results.map((row) => effectiveDefault(parseDefaultRow(row)).default);
   }
@@ -335,15 +381,16 @@ export class ProviderDefaultStore {
         .prepare(
           `UPDATE model_provider_account_defaults
            SET provider_account_id = default_api_key_account_id, unattended_mode = 'provider_account'
-           WHERE provider = ? AND default_api_key_account_id IS NOT NULL
+           WHERE owner_user_id = ? AND provider = ? AND default_api_key_account_id IS NOT NULL
              AND provider_account_id <> default_api_key_account_id`
         )
-        .bind(provider),
+        .bind(this.ownerKey, provider),
       this.db
         .prepare(
-          "DELETE FROM model_provider_account_defaults WHERE provider = ? AND default_api_key_account_id IS NULL"
+          `DELETE FROM model_provider_account_defaults
+           WHERE owner_user_id = ? AND provider = ? AND default_api_key_account_id IS NULL`
         )
-        .bind(provider),
+        .bind(this.ownerKey, provider),
     ]);
     return repointed.meta.changes + deleted.meta.changes > 0;
   }

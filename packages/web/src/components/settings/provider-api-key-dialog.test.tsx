@@ -131,11 +131,16 @@ describe("ProviderApiKeyDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(connect).toHaveBeenCalledWith("noop", {
-      NOOP_API_KEY: "sk-secret",
-      project: "p1",
-      region: "local",
-    });
+    expect(connect).toHaveBeenCalledWith(
+      "noop",
+      {
+        NOOP_API_KEY: "sk-secret",
+        project: "p1",
+        region: "local",
+      },
+      undefined,
+      "workspace"
+    );
   });
 
   it("prefills edit mode and omits an untouched secret from the update", async () => {
@@ -152,11 +157,16 @@ describe("ProviderApiKeyDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    expect(update).toHaveBeenCalledWith("noop", KEY_ID, {
-      project: "p2",
-      region: "mars",
-      labels: { team: "core" },
-    });
+    expect(update).toHaveBeenCalledWith(
+      "noop",
+      KEY_ID,
+      {
+        project: "p2",
+        region: "mars",
+        labels: { team: "core" },
+      },
+      "workspace"
+    );
     expect(connect).not.toHaveBeenCalled();
   });
 
@@ -225,7 +235,11 @@ describe("ProviderApiKeyDialog", () => {
     renderDialog(configured);
     fireEvent.click(screen.getByRole("button", { name: "Verify" }));
     await waitFor(() => expect(verify).toHaveBeenCalled());
-    expect(verify).toHaveBeenCalledWith("noop", { keyId: KEY_ID, fields: expect.any(Object) });
+    expect(verify).toHaveBeenCalledWith(
+      "noop",
+      { keyId: KEY_ID, fields: expect.any(Object) },
+      "workspace"
+    );
   });
 
   it("shows the server error and keeps the dialog open", async () => {
@@ -247,10 +261,14 @@ describe("ProviderApiKeyDialog", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Verification failed: bad credentials"
     );
-    expect(verify).toHaveBeenCalledWith("noop", {
-      keyId: undefined,
-      fields: { NOOP_API_KEY: "sk", region: "local" },
-    });
+    expect(verify).toHaveBeenCalledWith(
+      "noop",
+      {
+        keyId: undefined,
+        fields: { NOOP_API_KEY: "sk", region: "local" },
+      },
+      "workspace"
+    );
     expect(connect).not.toHaveBeenCalled();
 
     verify.mockResolvedValue({ ok: true });

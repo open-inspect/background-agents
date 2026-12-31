@@ -543,9 +543,13 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     (): void => messageQueue.broadcastPromptQueue(),
     (): Promise<void> => messageQueue.processMessageQueue()
   );
-  const readProviderConnections = createProviderConnectionsCache(() =>
-    getProviderConnections(db, env)
-  );
+  const readProviderConnections = createProviderConnectionsCache(async () => {
+    const session = sessionCoreRepository.getSession();
+    const indexed = session
+      ? await sessionIndexStore.get(resolvePublicSessionId(session, durableObjectId))
+      : null;
+    return getProviderConnections(db, env, indexed?.userId);
+  });
   const messageQueue: SessionMessageQueue = new SessionMessageQueue(
     backgroundTasks,
     log,

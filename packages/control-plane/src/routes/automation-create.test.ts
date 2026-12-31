@@ -82,6 +82,10 @@ vi.mock("../db/model-provider-accounts", () => ({
   }),
 }));
 
+vi.mock("../db/user-model-providers", () => ({
+  personalConnectionOwner: vi.fn(async () => null),
+}));
+
 vi.mock("../db/user-store", () => ({
   UserStore: vi.fn().mockImplementation(function () {
     return mockUserStore;

@@ -13,6 +13,7 @@ import type {
   ModelProviderApiKeyStatus,
   ModelProviderConnectionStatus,
 } from "@open-inspect/shared/model-providers";
+import { PersonalProvidersSettings } from "./personal-providers-settings";
 import { ProviderAccountsSettings } from "./provider-accounts-settings";
 import { CHATGPT_DEVICE_AUTHORIZATION_SETTINGS_URL } from "./provider-device-authorization-dialog";
 import { ANTHROPIC_CREDENTIAL_ROTATION_WARNING } from "./provider-authorization-code-dialog";
@@ -117,6 +118,7 @@ vi.mock("@/hooks/use-provider-accounts", () => ({
   }),
   runProviderAccountAction: (...args: unknown[]) => runAction(...args),
   archiveProviderAccount: (...args: unknown[]) => archiveAccount(...args),
+  removeProviderAccountDefault: (...args: unknown[]) => removeDefault(...args),
   connectProviderAccount: (...args: unknown[]) => connectAccount(...args),
   reconnectProviderAccount: (...args: unknown[]) => reconnectAccount(...args),
   renameProviderAccount: (...args: unknown[]) => renameAccount(...args),
@@ -149,6 +151,22 @@ vi.mock("@/hooks/use-model-providers", () => ({
   addProviderApiKey: vi.fn(),
   updateProviderApiKey: vi.fn(),
   renameProviderApiKey: (...args: unknown[]) => renameApiKey(...args),
+}));
+
+let userProvidersEnabled: boolean | undefined;
+let settingsError: Error | undefined;
+const setUserProvidersEnabled = vi.fn();
+const refreshSettings = vi.fn();
+const removeDefault = vi.fn();
+
+vi.mock("@/hooks/use-model-provider-settings", () => ({
+  useModelProviderSettings: () => ({
+    userProvidersEnabled,
+    loading: false,
+    error: settingsError,
+    refresh: refreshSettings,
+    setUserProvidersEnabled,
+  }),
 }));
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -197,6 +215,11 @@ describe("ProviderAccountsSettings", () => {
     accountsResult = [account];
     defaultsResult = [];
     allowedPermissions = null;
+    userProvidersEnabled = true;
+    settingsError = undefined;
+    setUserProvidersEnabled.mockResolvedValue(undefined);
+    removeDefault.mockResolvedValue(undefined);
+    archiveAccount.mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText: vi.fn().mockResolvedValue(undefined) },
@@ -245,6 +268,136 @@ describe("ProviderAccountsSettings", () => {
     });
   });
 
+  describe("personal providers setting", () => {
+    const toggle = () =>
+      screen.getByRole("switch", { name: /Allow members to connect their own providers/ });
+
+    it("lets an administrator turn personal providers off", () => {
+      render(<ProviderAccountsSettings />);
+
+      fireEvent.click(toggle());
+
+      expect(setUserProvidersEnabled).toHaveBeenCalledWith(false);
+    });
+
+    it("is read-only without permission to manage providers", () => {
+      allowedPermissions = new Set(["provider_accounts.read"]);
+
+      render(<ProviderAccountsSettings />);
+
+      expect(toggle()).toBeDisabled();
+    });
+  });
+
+  describe("the user's own connections", () => {
+    const renderPersonal = () => render(<PersonalProvidersSettings />);
+
+    beforeEach(() => {
+      allowedPermissions = new Set();
+    });
+
+    it("are managed without any workspace permission", async () => {
+      renderPersonal();
+
+      expect(screen.getByRole("heading", { name: "My providers" })).toBeInTheDocument();
+      expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Connect ChatGPT subscription" }));
+      await waitFor(() =>
+        expect(startAuthorization).toHaveBeenCalledWith(
+          "openai",
+          { operation: "create", displayName: "ChatGPT account" },
+          "personal"
+        )
+      );
+    });
+
+    it("can only be removed once the workspace turns them off", async () => {
+      userProvidersEnabled = false;
+
+      renderPersonal();
+
+      expect(screen.getByRole("note")).toHaveTextContent("turned off personal model providers");
+      expect(
+        screen.queryByRole("button", { name: "Connect ChatGPT subscription" })
+      ).not.toBeInTheDocument();
+      // Providers with nothing to remove are not listed.
+      expect(screen.queryByRole("region", { name: /xAI/ })).not.toBeInTheDocument();
+      fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Team ChatGPT" }), {
+        button: 0,
+        ctrlKey: false,
+      });
+      expect(await screen.findByRole("menuitem", { name: "Archive" })).toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: "Reconnect" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("menuitem", { name: "Disable" })).not.toBeInTheDocument();
+    });
+
+    it("lists a saved account that cannot be used, so it can be removed", () => {
+      userProvidersEnabled = false;
+      accountsResult = [{ ...account, status: "disabled" }];
+      modelProvidersResult = modelProvidersResult.map((status) => ({
+        ...status,
+        subscription: { connected: false, accounts: 0 },
+      }));
+
+      renderPersonal();
+
+      expect(screen.getByRole("region", { name: /ChatGPT/ })).toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: /xAI/ })).not.toBeInTheDocument();
+    });
+
+    it.each([true, false])(
+      "clear a default account before archiving it (allowed: %s)",
+      async (allowed) => {
+        userProvidersEnabled = allowed;
+        defaultsResult = [defaultRow(account.id, null)];
+
+        renderPersonal();
+        fireEvent.pointerDown(
+          screen.getByRole("button", { name: "More actions for Team ChatGPT" }),
+          { button: 0, ctrlKey: false }
+        );
+        fireEvent.click(await screen.findByRole("menuitem", { name: "Archive" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+
+        await waitFor(() => expect(archiveAccount).toHaveBeenCalledWith(account.id, "personal"));
+        expect(removeDefault).toHaveBeenCalledWith("openai", "personal");
+        expect(removeDefault.mock.invocationCallOrder[0]).toBeLessThan(
+          archiveAccount.mock.invocationCallOrder[0]
+        );
+      }
+    );
+
+    it("reread the defaults when archiving fails after the default was cleared", async () => {
+      defaultsResult = [defaultRow(account.id, null)];
+      archiveAccount.mockRejectedValue(new Error("Archive failed"));
+
+      renderPersonal();
+      fireEvent.pointerDown(screen.getByRole("button", { name: "More actions for Team ChatGPT" }), {
+        button: 0,
+        ctrlKey: false,
+      });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Archive" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Archive failed"));
+      expect(refresh).toHaveBeenCalled();
+    });
+
+    it("say so, with a retry, when the workspace setting cannot be read", () => {
+      userProvidersEnabled = undefined;
+      settingsError = new Error("unavailable");
+
+      renderPersonal();
+
+      expect(screen.getByRole("alert")).toHaveTextContent("Failed to check");
+      expect(
+        screen.queryByRole("button", { name: "Connect ChatGPT subscription" })
+      ).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(refreshSettings).toHaveBeenCalled();
+    });
+  });
+
   it("keeps read-only account details visible without management actions", () => {
     allowedPermissions = new Set(["provider_accounts.read"]);
 
@@ -270,10 +423,14 @@ describe("ProviderAccountsSettings", () => {
     expect(
       await screen.findByRole("heading", { name: "Reconnect Team ChatGPT" })
     ).toBeInTheDocument();
-    expect(startAuthorization).toHaveBeenCalledWith("openai", {
-      operation: "reconnect",
-      providerAccountId: account.id,
-    });
+    expect(startAuthorization).toHaveBeenCalledWith(
+      "openai",
+      {
+        operation: "reconnect",
+        providerAccountId: account.id,
+      },
+      "workspace"
+    );
     expect(screen.queryByLabelText("Refresh token")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Account ID")).not.toBeInTheDocument();
   });
@@ -283,10 +440,14 @@ describe("ProviderAccountsSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect ChatGPT subscription" }));
 
     expect(await screen.findByText("ABCD-EFGH")).toBeInTheDocument();
-    expect(startAuthorization).toHaveBeenCalledWith("openai", {
-      operation: "create",
-      displayName: "ChatGPT account",
-    });
+    expect(startAuthorization).toHaveBeenCalledWith(
+      "openai",
+      {
+        operation: "create",
+        displayName: "ChatGPT account",
+      },
+      "workspace"
+    );
     expect(screen.queryByLabelText("Refresh token")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Account ID")).not.toBeInTheDocument();
 
@@ -341,7 +502,9 @@ describe("ProviderAccountsSettings", () => {
     await screen.findByText("ABCD-EFGH");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
-    await waitFor(() => expect(cancelAuthorization).toHaveBeenCalledWith("openai", "b".repeat(64)));
+    await waitFor(() =>
+      expect(cancelAuthorization).toHaveBeenCalledWith("openai", "b".repeat(64), "workspace")
+    );
   });
 
   it("retry starts a fresh authorization request", async () => {
@@ -407,10 +570,14 @@ describe("ProviderAccountsSettings", () => {
     expect(
       await screen.findByRole("heading", { name: "Connect your SuperGrok account" })
     ).toBeInTheDocument();
-    expect(startAuthorization).toHaveBeenCalledWith("xai", {
-      operation: "create",
-      displayName: "SuperGrok account",
-    });
+    expect(startAuthorization).toHaveBeenCalledWith(
+      "xai",
+      {
+        operation: "create",
+        displayName: "SuperGrok account",
+      },
+      "workspace"
+    );
     expect(screen.queryByLabelText("Refresh token")).not.toBeInTheDocument();
     expect(screen.getByText("2K5A-5W2T")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Device Authorization" })).toHaveAttribute(
@@ -441,10 +608,14 @@ describe("ProviderAccountsSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(reconnectAccount).toHaveBeenCalledWith(legacyAccount.id, {
-        provider: "xai",
-        refreshToken: "legacy-token",
-      })
+      expect(reconnectAccount).toHaveBeenCalledWith(
+        legacyAccount.id,
+        {
+          provider: "xai",
+          refreshToken: "legacy-token",
+        },
+        "workspace"
+      )
     );
     expect(startAuthorization).not.toHaveBeenCalled();
   });
@@ -458,10 +629,14 @@ describe("ProviderAccountsSettings", () => {
     expect(
       await screen.findByRole("heading", { name: "Connect your Claude account" })
     ).toBeInTheDocument();
-    expect(startAuthorizationCode).toHaveBeenCalledWith("anthropic", {
-      operation: "create",
-      displayName: "Claude account",
-    });
+    expect(startAuthorizationCode).toHaveBeenCalledWith(
+      "anthropic",
+      {
+        operation: "create",
+        displayName: "Claude account",
+      },
+      "workspace"
+    );
     expect(startAuthorization).not.toHaveBeenCalled();
     const link = await screen.findByRole("link", { name: "Open Anthropic" });
     expect(link).toHaveAttribute("href", authorizationCodeStart.authorizationUrl);
@@ -480,11 +655,14 @@ describe("ProviderAccountsSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(connectAccount).toHaveBeenCalledWith({
-        provider: "anthropic",
-        displayName: "Claude account",
-        setupToken: "sk-ant-oat01-token",
-      })
+      expect(connectAccount).toHaveBeenCalledWith(
+        {
+          provider: "anthropic",
+          displayName: "Claude account",
+          setupToken: "sk-ant-oat01-token",
+        },
+        "workspace"
+      )
     );
     await waitFor(() => expect(refresh).toHaveBeenCalled());
     expect(toast.success).toHaveBeenCalledWith("Claude account connected");
@@ -533,10 +711,14 @@ describe("ProviderAccountsSettings", () => {
       await screen.findByRole("heading", { name: "Reconnect Team Claude" })
     ).toBeInTheDocument();
     expect(screen.getByText(ANTHROPIC_CREDENTIAL_ROTATION_WARNING)).toBeInTheDocument();
-    expect(startAuthorizationCode).toHaveBeenCalledWith("anthropic", {
-      operation: "reconnect",
-      providerAccountId: claudeAccount.id,
-    });
+    expect(startAuthorizationCode).toHaveBeenCalledWith(
+      "anthropic",
+      {
+        operation: "reconnect",
+        providerAccountId: claudeAccount.id,
+      },
+      "workspace"
+    );
     expect(await screen.findByRole("link", { name: "Open Anthropic" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Paste a setup token instead" }));
@@ -547,10 +729,14 @@ describe("ProviderAccountsSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(reconnectAccount).toHaveBeenCalledWith(claudeAccount.id, {
-        provider: "anthropic",
-        setupToken: "sk-ant-oat01-rotated",
-      })
+      expect(reconnectAccount).toHaveBeenCalledWith(
+        claudeAccount.id,
+        {
+          provider: "anthropic",
+          setupToken: "sk-ant-oat01-rotated",
+        },
+        "workspace"
+      )
     );
   });
 
@@ -571,7 +757,9 @@ describe("ProviderAccountsSettings", () => {
       ANTHROPIC_CREDENTIAL_ROTATION_WARNING
     );
     fireEvent.click(screen.getByRole("button", { name: "Disable" }));
-    await waitFor(() => expect(runAction).toHaveBeenCalledWith(claudeAccount.id, "disable"));
+    await waitFor(() =>
+      expect(runAction).toHaveBeenCalledWith(claudeAccount.id, "disable", "workspace")
+    );
   });
 
   it("keeps the changing countdown outside the live region", async () => {
@@ -728,7 +916,9 @@ describe("ProviderAccountsSettings", () => {
     const input = screen.getByRole("textbox", { name: "Name for Team ChatGPT" });
     fireEvent.change(input, { target: { value: " Renamed " } });
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(renameAccount).toHaveBeenCalledWith(account.id, "Renamed"));
+    await waitFor(() =>
+      expect(renameAccount).toHaveBeenCalledWith(account.id, "Renamed", "workspace")
+    );
   });
 
   it("hides the rename control from read-only users", () => {
@@ -806,7 +996,7 @@ describe("ProviderAccountsSettings", () => {
         screen.queryByRole("button", { name: /Make OpenAI API key .API key.* default/ })
       ).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: 'Make OpenAI API key "CI" default' }));
-      await waitFor(() => expect(setDefault).toHaveBeenCalledWith("openai", KEY_B));
+      await waitFor(() => expect(setDefault).toHaveBeenCalledWith("openai", KEY_B, "workspace"));
     });
 
     it("sets the default API key separately while a subscription account is the default", async () => {
@@ -816,7 +1006,9 @@ describe("ProviderAccountsSettings", () => {
       fireEvent.click(
         screen.getByRole("button", { name: 'Make OpenAI API key "CI" the default API key' })
       );
-      await waitFor(() => expect(setDefaultApiKey).toHaveBeenCalledWith("openai", KEY_B));
+      await waitFor(() =>
+        expect(setDefaultApiKey).toHaveBeenCalledWith("openai", KEY_B, "workspace")
+      );
     });
 
     it("lets the account become the default connection again", async () => {
@@ -828,7 +1020,9 @@ describe("ProviderAccountsSettings", () => {
         ctrlKey: false,
       });
       fireEvent.click(await screen.findByRole("menuitem", { name: "Make default" }));
-      await waitFor(() => expect(setDefault).toHaveBeenCalledWith("openai", account.id));
+      await waitFor(() =>
+        expect(setDefault).toHaveBeenCalledWith("openai", account.id, "workspace")
+      );
     });
 
     it("opens the edit dialog for the chosen key and removes by key id", async () => {
@@ -840,11 +1034,13 @@ describe("ProviderAccountsSettings", () => {
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
       fireEvent.click(screen.getByRole("button", { name: 'Verify OpenAI API key "CI"' }));
-      await waitFor(() => expect(verifyApiKey).toHaveBeenCalledWith("openai", { keyId: KEY_B }));
+      await waitFor(() =>
+        expect(verifyApiKey).toHaveBeenCalledWith("openai", { keyId: KEY_B }, "workspace")
+      );
 
       fireEvent.click(screen.getByRole("button", { name: 'Remove OpenAI API key "CI"' }));
       fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-      await waitFor(() => expect(removeApiKey).toHaveBeenCalledWith("openai", KEY_B));
+      await waitFor(() => expect(removeApiKey).toHaveBeenCalledWith("openai", KEY_B, "workspace"));
     });
 
     it("hides Make default from read-only users", () => {
@@ -867,7 +1063,7 @@ describe("ProviderAccountsSettings", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Make default" }));
 
     await waitFor(() => {
-      expect(setDefault).toHaveBeenCalledWith("openai", account.id);
+      expect(setDefault).toHaveBeenCalledWith("openai", account.id, "workspace");
     });
   });
 
@@ -976,7 +1172,7 @@ describe("ProviderAccountsSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Disable" }));
 
     await waitFor(() => {
-      expect(runAction).toHaveBeenCalledWith(account.id, "disable");
+      expect(runAction).toHaveBeenCalledWith(account.id, "disable", "workspace");
     });
   });
 
@@ -1117,7 +1313,9 @@ describe("ProviderAccountsSettings", () => {
       const input = screen.getByLabelText("Name for Team key");
       fireEvent.change(input, { target: { value: " Prod key " } });
       fireEvent.keyDown(input, { key: "Enter" });
-      await waitFor(() => expect(renameApiKey).toHaveBeenCalledWith("deepseek", KEY_A, "Prod key"));
+      await waitFor(() =>
+        expect(renameApiKey).toHaveBeenCalledWith("deepseek", KEY_A, "Prod key", "workspace")
+      );
     });
 
     it("shows the configured status with the last four characters and key actions", async () => {
@@ -1147,11 +1345,13 @@ describe("ProviderAccountsSettings", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Verify DeepSeek API key" }));
       await waitFor(() => expect(toast.success).toHaveBeenCalledWith("DeepSeek API key verified"));
-      expect(verifyApiKey).toHaveBeenCalledWith("deepseek", { keyId: KEY_A });
+      expect(verifyApiKey).toHaveBeenCalledWith("deepseek", { keyId: KEY_A }, "workspace");
 
       fireEvent.click(screen.getByRole("button", { name: "Remove DeepSeek API key" }));
       fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-      await waitFor(() => expect(removeApiKey).toHaveBeenCalledWith("deepseek", KEY_A));
+      await waitFor(() =>
+        expect(removeApiKey).toHaveBeenCalledWith("deepseek", KEY_A, "workspace")
+      );
       expect(refreshStatuses).toHaveBeenCalled();
     });
 
@@ -1265,7 +1465,9 @@ describe("ProviderAccountsSettings", () => {
       const confirm = within(await screen.findByRole("alertdialog"));
       expect(confirm.queryByText(/retain issued access/)).toBeNull();
       fireEvent.click(confirm.getByRole("button", { name: "Archive" }));
-      await waitFor(() => expect(archiveAccount).toHaveBeenCalledWith(vertexAccount.id));
+      await waitFor(() =>
+        expect(archiveAccount).toHaveBeenCalledWith(vertexAccount.id, "workspace")
+      );
     });
 
     it("labels the keyless edit as enabling when the account is disabled", async () => {
@@ -1298,10 +1500,14 @@ describe("ProviderAccountsSettings", () => {
       fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
 
       await waitFor(() => expect(reconnectAccount).toHaveBeenCalled());
-      expect(reconnectAccount).toHaveBeenCalledWith(vertexAccount.id, {
-        provider: "google-vertex",
-        fields: { project: "other", location: "us-east5", labels: { team: "core" } },
-      });
+      expect(reconnectAccount).toHaveBeenCalledWith(
+        vertexAccount.id,
+        {
+          provider: "google-vertex",
+          fields: { project: "other", location: "us-east5", labels: { team: "core" } },
+        },
+        "workspace"
+      );
     });
   });
 
@@ -1365,10 +1571,14 @@ describe("ProviderAccountsSettings", () => {
       fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
 
       await waitFor(() => expect(reconnectAccount).toHaveBeenCalled());
-      expect(reconnectAccount).toHaveBeenCalledWith(bedrockAccount.id, {
-        provider: "amazon-bedrock",
-        fields: { region: "eu-west-1" },
-      });
+      expect(reconnectAccount).toHaveBeenCalledWith(
+        bedrockAccount.id,
+        {
+          provider: "amazon-bedrock",
+          fields: { region: "eu-west-1" },
+        },
+        "workspace"
+      );
     });
   });
 });

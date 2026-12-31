@@ -95,10 +95,14 @@ describe("ProviderAuthorizationCodeDialog", () => {
     expect(
       screen.getByRole("heading", { name: "Connect your Claude account" })
     ).toBeInTheDocument();
-    expect(startAuthorization).toHaveBeenCalledWith("anthropic", {
-      operation: "create",
-      displayName: "Claude account",
-    });
+    expect(startAuthorization).toHaveBeenCalledWith(
+      "anthropic",
+      {
+        operation: "create",
+        displayName: "Claude account",
+      },
+      "workspace"
+    );
     const link = await screen.findByRole("link", { name: "Open Anthropic" });
     expect(link).toHaveAttribute("href", authorizationUrl);
     expect(link).toHaveAttribute("target", "_blank");
@@ -117,7 +121,8 @@ describe("ProviderAuthorizationCodeDialog", () => {
         "anthropic",
         transactionId,
         "code#state",
-        expect.any(AbortSignal)
+        expect.any(AbortSignal),
+        "workspace"
       )
     );
     await waitFor(() => expect(onConnected).toHaveBeenCalledWith(connected));
@@ -163,10 +168,14 @@ describe("ProviderAuthorizationCodeDialog", () => {
     expect(screen.getByRole("heading", { name: "Reconnect Team Claude" })).toBeInTheDocument();
     expect(screen.getByText(ANTHROPIC_CREDENTIAL_ROTATION_WARNING)).toBeInTheDocument();
     await waitFor(() =>
-      expect(startAuthorization).toHaveBeenCalledWith("anthropic", {
-        operation: "reconnect",
-        providerAccountId: reconnectTarget.providerAccountId,
-      })
+      expect(startAuthorization).toHaveBeenCalledWith(
+        "anthropic",
+        {
+          operation: "reconnect",
+          providerAccountId: reconnectTarget.providerAccountId,
+        },
+        "workspace"
+      )
     );
   });
 
@@ -189,7 +198,7 @@ describe("ProviderAuthorizationCodeDialog", () => {
     });
     expect(completeAuthorization).not.toHaveBeenCalled();
     // Switching methods ended the browser transaction; Back starts a fresh one.
-    expect(cancelAuthorization).toHaveBeenCalledWith("anthropic", transactionId);
+    expect(cancelAuthorization).toHaveBeenCalledWith("anthropic", transactionId, "workspace");
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(await screen.findByRole("link", { name: "Open Anthropic" })).toBeInTheDocument();
@@ -228,7 +237,7 @@ describe("ProviderAuthorizationCodeDialog", () => {
 
     expect(onClose).toHaveBeenCalledOnce();
     await waitFor(() =>
-      expect(cancelAuthorization).toHaveBeenCalledWith("anthropic", transactionId)
+      expect(cancelAuthorization).toHaveBeenCalledWith("anthropic", transactionId, "workspace")
     );
     expect(completeAuthorization).not.toHaveBeenCalled();
   });
@@ -292,7 +301,7 @@ describe("ProviderAuthorizationCodeDialog", () => {
 
     expect(onClose).toHaveBeenCalledOnce();
     await waitFor(() =>
-      expect(cancelAuthorization).toHaveBeenCalledWith("anthropic", transactionId)
+      expect(cancelAuthorization).toHaveBeenCalledWith("anthropic", transactionId, "workspace")
     );
   });
 });

@@ -148,6 +148,12 @@ export const USER_MERGE_COUNT_KEYS = [
   "providerAccountsUpdatedRepointed",
   "providerAccountDefaultsCreatedRepointed",
   "providerAccountDefaultsUpdatedRepointed",
+  "personalProviderDefaultsDeduped",
+  "personalProviderDefaultsRebound",
+  "personalProviderSessionsRebound",
+  "personalProviderAccountsDeduped",
+  "personalProviderAccountsRepointed",
+  "personalProviderDefaultsRepointed",
   "skillsCreatedRepointed",
   "skillsUpdatedRepointed",
   "skillRevisionsCreatedRepointed",
@@ -287,6 +293,150 @@ function mergeUserSetting(options: {
   ];
 }
 
+/**
+ * Pairs of personal accounts, one per user, that connect the same identity. One of each pair is
+ * retired: the merged-in user's, unless only theirs is active.
+ */
+const DUPLICATE_PERSONAL_ACCOUNTS = `model_provider_accounts AS retired
+  JOIN model_provider_accounts AS kept
+    ON kept.provider = retired.provider AND kept.external_account_id = retired.external_account_id
+  WHERE retired.archived_at IS NULL AND kept.archived_at IS NULL AND (
+    (retired.owner_user_id = ? AND kept.owner_user_id = ?
+      AND (kept.status = 'active' OR retired.status <> 'active'))
+    OR (retired.owner_user_id = ? AND kept.owner_user_id = ?
+      AND kept.status = 'active' AND retired.status <> 'active'))`;
+
+const duplicateValues = (survivorId: string, loserId: string) => [
+  loserId,
+  survivorId,
+  survivorId,
+  loserId,
+];
+
+const RETIRED_ACCOUNT_IDS = `SELECT retired.id FROM ${DUPLICATE_PERSONAL_ACCOUNTS}`;
+
+/** The account that takes over from the retired one `column` names. */
+const keptAccountId = (column: string) =>
+  `(SELECT kept.id FROM ${DUPLICATE_PERSONAL_ACCOUNTS} AND retired.id = ${column})`;
+
+/**
+ * A loser's default the survivor's replaces, or one whose account gives way to one that cannot be a
+ * default. A loser's default on an account that gives way to an active one is rebound instead.
+ */
+const DROPPED_PERSONAL_DEFAULT = `owner_user_id = ? AND (
+    EXISTS (
+      SELECT 1 FROM model_provider_account_defaults AS survivor_default
+      WHERE survivor_default.owner_user_id = ?
+        AND survivor_default.provider = model_provider_account_defaults.provider
+    )
+    OR provider_account_id IN (${RETIRED_ACCOUNT_IDS} AND kept.status <> 'active')
+  )`;
+
+const droppedDefaultValues = (survivorId: string, loserId: string) => [
+  loserId,
+  survivorId,
+  ...duplicateValues(survivorId, loserId),
+];
+
+/** Moves whatever names a retired account to the one kept in its place. */
+function rebindRetiredAccount(options: {
+  readonly key: UserMergeCountKey;
+  readonly table: string;
+  /** Rows an earlier operation deletes, which a preview must not count. */
+  readonly dropped?: {
+    readonly sql: string;
+    readonly values: (survivorId: string, loserId: string) => string[];
+  };
+}): MergeOperation {
+  const { table, dropped } = options;
+  const rows = `provider_account_id IN (${RETIRED_ACCOUNT_IDS})${
+    dropped ? ` AND NOT (${dropped.sql})` : ""
+  }`;
+  const rowValues = (survivorId: string, loserId: string) => [
+    ...duplicateValues(survivorId, loserId),
+    ...(dropped?.values(survivorId, loserId) ?? []),
+  ];
+  return {
+    key: options.key,
+    execute: (db, survivorId, loserId, gate) =>
+      db
+        .prepare(
+          `UPDATE ${table}
+           SET provider_account_id = ${keptAccountId(`${table}.provider_account_id`)}
+           WHERE ${rows} AND ${gate.sql}`
+        )
+        .bind(
+          ...duplicateValues(survivorId, loserId),
+          ...rowValues(survivorId, loserId),
+          ...gate.values
+        ),
+    preview: (db, survivorId, loserId) =>
+      db
+        .prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE ${rows}`)
+        .bind(...rowValues(survivorId, loserId)),
+  };
+}
+
+/**
+ * Personal provider connections move to the survivor. Defaults and session pins leave a retired
+ * account before it is archived: a default on it would stop that, and a session could not use it.
+ */
+const PERSONAL_PROVIDER_OPERATIONS: readonly MergeOperation[] = [
+  {
+    key: "personalProviderDefaultsDeduped",
+    execute: (db, survivorId, loserId, gate) =>
+      db
+        .prepare(
+          `DELETE FROM model_provider_account_defaults
+           WHERE ${DROPPED_PERSONAL_DEFAULT} AND ${gate.sql}`
+        )
+        .bind(...droppedDefaultValues(survivorId, loserId), ...gate.values),
+    preview: (db, survivorId, loserId) =>
+      db
+        .prepare(
+          `SELECT COUNT(*) AS count FROM model_provider_account_defaults
+           WHERE ${DROPPED_PERSONAL_DEFAULT}`
+        )
+        .bind(...droppedDefaultValues(survivorId, loserId)),
+  },
+  rebindRetiredAccount({
+    key: "personalProviderDefaultsRebound",
+    table: "model_provider_account_defaults",
+    dropped: { sql: DROPPED_PERSONAL_DEFAULT, values: droppedDefaultValues },
+  }),
+  rebindRetiredAccount({
+    key: "personalProviderSessionsRebound",
+    table: "session_model_provider_auth",
+  }),
+  {
+    key: "personalProviderAccountsDeduped",
+    execute: (db, survivorId, loserId, gate) =>
+      db
+        .prepare(
+          `UPDATE model_provider_accounts
+           SET archived_at = ?, lifecycle_version = lifecycle_version + 1
+           WHERE id IN (${RETIRED_ACCOUNT_IDS}) AND ${gate.sql}`
+        )
+        .bind(Date.now(), ...duplicateValues(survivorId, loserId), ...gate.values),
+    preview: (db, survivorId, loserId) =>
+      db
+        .prepare(
+          `SELECT COUNT(*) AS count FROM model_provider_accounts
+           WHERE id IN (${RETIRED_ACCOUNT_IDS})`
+        )
+        .bind(...duplicateValues(survivorId, loserId)),
+  },
+  regularRepoint("personalProviderAccountsRepointed", "model_provider_accounts", "owner_user_id"),
+  {
+    ...regularRepoint(
+      "personalProviderDefaultsRepointed",
+      "model_provider_account_defaults",
+      "owner_user_id"
+    ),
+    subtract: "personalProviderDefaultsDeduped",
+  },
+];
+
 const BEFORE_SKILL_PROFILE_OPERATIONS = [
   ...dedupeThenRepoint({
     dedupeKey: "identitiesDeduped",
@@ -415,6 +565,7 @@ const FINAL_REPOINT_OPERATIONS = [
 
 const TABLE_OPERATIONS = [
   ...BEFORE_SKILL_PROFILE_OPERATIONS,
+  ...PERSONAL_PROVIDER_OPERATIONS,
   SKILL_CATALOG_GENERATION_OPERATION,
   ...SKILL_PROFILE_OPERATIONS,
   ...FINAL_REPOINT_OPERATIONS,
@@ -739,6 +890,7 @@ export async function mergeUsers(
       .bind(survivorId, loserId, ...gate.values)
   );
   addOperations(BEFORE_SKILL_PROFILE_OPERATIONS);
+  addOperations(PERSONAL_PROVIDER_OPERATIONS);
 
   // Profile resolution uses this generation as a consistency fence. Advance
   // it before any profile membership or ownership rows are changed.

@@ -84,6 +84,19 @@ export const SETTINGS_GROUPS = [
         ),
       },
       {
+        id: "my-providers",
+        label: "My providers",
+        description: "Connect your own model subscriptions and API keys",
+        keywords: "model provider accounts subscription api key personal credentials",
+        icon: KeyIcon,
+        visibility: publicSettings,
+        panel: lazyPanel(() =>
+          import("./personal-providers-settings").then(
+            ({ PersonalProvidersSettings }) => PersonalProvidersSettings
+          )
+        ),
+      },
+      {
         id: "access-tokens",
         label: "Access tokens",
         description: "Tokens for tools that call the API as you",

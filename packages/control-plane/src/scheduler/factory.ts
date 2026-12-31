@@ -134,12 +134,12 @@ export function createScheduler(
     resolveTarget: (automation, run) =>
       resolveAutomationSessionTarget(env, run, createRequestContext(automation, run), log),
     grants: new TeamRepositoryGrantStore(db),
-    resolveProviderAuth: (automationId, harness) =>
-      resolveAutomationProviderAuth(db, automationId, harness),
+    resolveProviderAuth: (automationId, harness, userId) =>
+      resolveAutomationProviderAuth(db, automationId, harness, userId),
     // A saved model whose provider has since been disconnected fails the run with a
     // configuration error naming the provider; it never falls back to another model.
-    validateHarness: async (input, modes) =>
-      validateHarnessExecution(db, input, modes, await getProviderConnections(db, env)),
+    validateHarness: async (input, modes, userId) =>
+      validateHarnessExecution(db, input, modes, await getProviderConnections(db, env, userId)),
   });
   const attribution = new AutomationAttributionService({ users, scmProvider, db, env, log });
   const failures = new AutomationFailureService(store, log);

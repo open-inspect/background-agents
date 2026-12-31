@@ -306,7 +306,7 @@ export async function handleCreateSession(
 
   // Validate harness, model and reasoning effort once for both DO init and D1 index
   const harness = getValidHarnessOrDefault(body.harness);
-  const providerConnections = await getProviderConnections(ctx.db, env);
+  const providerConnections = await getProviderConnections(ctx.db, env, resolvedUserId);
   let selection;
   try {
     selection = await resolveHarnessSelection(ctx.db, {
@@ -382,7 +382,8 @@ export async function handleCreateSession(
       await assertModelProviderSelectionUsable(
         ctx.db,
         body.providerSelections,
-        getModelProviderId(model)
+        getModelProviderId(model),
+        resolvedUserId
       );
     }
     providerAuth = await resolveSessionProviderAuth(ctx.db, {
@@ -393,6 +394,7 @@ export async function handleCreateSession(
         ctx.principal?.kind === "personal-access-token" ||
         (spawnSource !== undefined && spawnSource !== "user"),
       harness,
+      userId: resolvedUserId,
     });
   } catch (e) {
     if (e instanceof ProviderAccountSelectionPolicyError) return error(e.message, e.status);

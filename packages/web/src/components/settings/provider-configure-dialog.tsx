@@ -12,6 +12,7 @@ import {
   type SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
 import { accountSavedMessage, keylessAccountName } from "@/lib/credential-copy";
+import { useConnectionScope } from "@/hooks/use-connection-scope";
 import { connectProviderAccount, reconnectProviderAccount } from "@/hooks/use-provider-accounts";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -61,6 +62,7 @@ export function ProviderConfigureDialog({
   onClose,
   onSaved,
 }: ProviderConfigureDialogProps) {
+  const scope = useConnectionScope();
   const fields = useMemo(() => keylessSubscriptionFields(provider), [provider]);
   const stored = useMemo(() => storedFromConfig(account), [account]);
   const editing = account !== null;
@@ -95,9 +97,9 @@ export function ProviderConfigureDialog({
     setSaving(true);
     try {
       if (account) {
-        await reconnectProviderAccount(account.id, { provider, fields: payload });
+        await reconnectProviderAccount(account.id, { provider, fields: payload }, scope);
       } else {
-        await connectProviderAccount({ provider, displayName: name, fields: payload });
+        await connectProviderAccount({ provider, displayName: name, fields: payload }, scope);
       }
       toast.success(accountSavedMessage(provider, account ? "reconnect" : "create"));
       onSaved({ operation: account ? "reconnect" : "create" });

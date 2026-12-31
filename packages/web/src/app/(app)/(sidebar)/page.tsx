@@ -60,10 +60,9 @@ import {
 } from "@/hooks/use-managed-skills";
 import type { SessionTargetRequestFields } from "@/lib/session-target";
 import type { PromptSkillSuggestionSource } from "@/lib/prompt-skill-completion";
-import { useModelProviders } from "@/hooks/use-model-providers";
 import { harnessesWithCredentials } from "@/lib/provider-credentials";
 import { NoConnectedModelsNotice } from "@/components/model-provider-connection-notice";
-import { useProviderAccounts } from "@/hooks/use-provider-accounts";
+import { useSessionCredentials } from "@/hooks/use-session-credentials";
 import { useWarmDraftSession, type WarmDraftSessionRequest } from "@/hooks/use-warm-draft-session";
 import { useCurrentUserAuthorization } from "@/hooks/use-current-user-authorization";
 import { useActiveTeam } from "@/hooks/use-active-team";
@@ -177,12 +176,11 @@ export default function Home() {
   } = usePromptDraft(NEW_SESSION_PROMPT_DRAFT_ID);
   const [warmRequested, setWarmRequested] = useState(false);
   const [skillSelection, setSkillSelection] = useState<SessionSkillSelection>({ mode: "all" });
-  const providerAccounts = useProviderAccounts();
+  const { providerAccounts, modelProviders } = useSessionCredentials();
   const sessionAttachments = useSessionAttachments();
   const models = useEnabledModels();
-  const { providers: modelProviders } = useModelProviders();
   // Credentials are unknown (nothing is hidden) until both the statuses and accounts have loaded.
-  const credentialsKnown = !providerAccounts.loading;
+  const credentialsKnown = !providerAccounts.loading && providerAccounts.pinsVerifiable;
   const availableHarnesses = credentialsKnown
     ? harnessesWithCredentials(modelProviders, providerAccounts.accounts)
     : undefined;
@@ -197,6 +195,7 @@ export default function Home() {
   const { connections } = useAuthConnections({
     enabledModels: models.enabledModels,
     providerConnections: models.providerConnections,
+    includePersonal: true,
   });
   const agentContext: AgentConfigContext = {
     connections,

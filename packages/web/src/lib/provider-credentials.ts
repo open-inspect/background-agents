@@ -8,7 +8,42 @@ import type {
   ModelProviderConnectionStatus,
   ModelProviderId,
 } from "@open-inspect/shared/model-providers";
-import type { ModelProviderAccount } from "@open-inspect/shared/types/provider-accounts";
+import type {
+  ModelProviderAccount,
+  ModelProviderAccountDefault,
+} from "@open-inspect/shared/types/provider-accounts";
+
+/** A user's own default for a provider comes ahead of the workspace's. */
+export function withPersonalDefaults(
+  workspace: readonly ModelProviderAccountDefault[],
+  own: readonly ModelProviderAccountDefault[]
+): ModelProviderAccountDefault[] {
+  return [
+    ...own,
+    ...workspace.filter((entry) => !own.some((mine) => mine.provider === entry.provider)),
+  ];
+}
+
+/**
+ * The workspace's statuses with a user's own connections added. Unknown workspace statuses (an
+ * empty list) stay unknown.
+ */
+export function withPersonalStatuses(
+  workspace: readonly ModelProviderConnectionStatus[],
+  own: readonly ModelProviderConnectionStatus[]
+): ModelProviderConnectionStatus[] {
+  return workspace.map((status) => {
+    const mine = own.find((entry) => entry.id === status.id);
+    if (!mine?.apiKey?.configured || !status.apiKey) return status;
+    return {
+      ...status,
+      apiKey: {
+        configured: true,
+        keys: [...(mine.apiKey.keys ?? []), ...(status.apiKey.keys ?? [])],
+      },
+    };
+  });
+}
 
 /**
  * Helpers over GET /model-providers statuses and connected accounts. Statuses that are not

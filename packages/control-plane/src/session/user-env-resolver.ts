@@ -33,6 +33,8 @@ import { getModelProvider, type ModelProviderId } from "@open-inspect/shared/mod
 import type { Env } from "../types";
 import { ModelProviderAccountStore } from "../db/model-provider-accounts";
 import { ProviderCredentialStore } from "../db/provider-account-credentials";
+import { usableOwners, type ConnectionOwner } from "../db/connection-owner";
+import { personalConnectionOwner } from "../db/user-model-providers";
 import { modelProviderAccountAdapterRegistry } from "../auth/model-provider-account-default-adapters";
 import { credentialFieldsToEnv } from "../model-providers/credential-env";
 import type { SqlDatabase } from "../db/sql-database";
@@ -72,6 +74,8 @@ interface UserEnvContext {
   providerAccountIds: Partial<Record<SubscriptionProviderId, string>>;
   /** The API key bound at session creation, per provider in api_key mode. */
   apiKeyIds: Partial<Record<SubscriptionProviderId, string>>;
+  /** The session owner, when their own provider connections may be used. */
+  personalOwner: ConnectionOwner;
 }
 
 export class UserEnvResolver {
@@ -137,10 +141,13 @@ export class UserEnvResolver {
     const provider = model.split("/", 1)[0] as SubscriptionProviderId;
     const accountId = context.providerAccountIds[provider];
     if (!accountId || context.providerAuthModes[provider] !== "provider_account") return null;
-    const account = await new ModelProviderAccountStore(this.db).getById(accountId);
+    const account = await new ModelProviderAccountStore(this.db).getById(
+      accountId,
+      usableOwners(context.personalOwner)
+    );
     const subscription = SUBSCRIPTION_PROVIDER_DISPLAY_METADATA[provider].subscriptionName;
     if (!account || account.archivedAt !== null) {
-      return `The connected ${subscription} account for this session was removed. Start a new session with another account or an API key.`;
+      return `The connected ${subscription} account for this session was removed or is no longer available. Start a new session with another account or an API key.`;
     }
     if (account.status !== "active") {
       const state = account.status === "disabled" ? "disabled" : "needs to be reconnected";
@@ -192,6 +199,9 @@ export class UserEnvResolver {
       )
     ) as Partial<Record<SubscriptionProviderId, string>>;
 
+    // Checked on every start: the workspace may have turned personal connections off since.
+    const personalOwner = await personalConnectionOwner(db, indexedSession.userId);
+
     // Fail hard on secret loading — sandboxes must not silently lose secrets
     const encryptionKey = this.repoSecretsEncryptionKey;
     const globalStore = new GlobalSecretsStore(db, encryptionKey);
@@ -241,19 +251,24 @@ export class UserEnvResolver {
       providerApiKeyEnv: await this.loadProviderApiKeyEnv(
         providerAuthModes,
         apiKeyIds,
-        session.model
+        session.model,
+        personalOwner
       ),
-      providerAccountEnv: await this.loadProviderAccountEnv(providerAuthModes, providerAccountIds),
+      providerAccountEnv: await this.loadProviderAccountEnv(
+        providerAuthModes,
+        providerAccountIds,
+        personalOwner
+      ),
     });
-    return { sandboxEnv, providerAuthModes, providerAccountIds, apiKeyIds };
+    return { sandboxEnv, providerAuthModes, providerAccountIds, apiKeyIds, personalOwner };
   }
 
   /**
    * Env vars from stored provider API keys, keyed by provider. Provider credentials come only from
    * the provider store, and only one key is decrypted per provider: the key the session was bound
    * to, else (providers without a session binding) the provider's default
-   * API key. A key deleted since binding contributes nothing: the session never silently runs on
-   * another key. Providers bound to a connected account (provider_account mode) are skipped, so
+   * API key, the session owner's own before the workspace's. A key deleted since binding
+   * contributes nothing: the session never silently runs on another key. Providers bound to a connected account (provider_account mode) are skipped, so
    * their keys are never decrypted for the session.
    *
    * Providers can share an env var (OpenCode Zen and Go both use OPENCODE_API_KEY). The result is
@@ -263,11 +278,13 @@ export class UserEnvResolver {
   private async loadProviderApiKeyEnv(
     providerAuthModes: Record<SubscriptionProviderId, ProviderAuthMode>,
     apiKeyIds: Partial<Record<SubscriptionProviderId, string>>,
-    model: string
+    model: string,
+    personalOwner: ConnectionOwner
   ): Promise<Partial<Record<ModelProviderId, Record<string, string>>>> {
     const result: Partial<Record<ModelProviderId, Record<string, string>>> = {};
     const sessionProvider = model.split("/", 1)[0];
-    const providers = (await listConfiguredApiKeyProviders(this.db)).sort(
+    const owners = usableOwners(personalOwner);
+    const providers = (await listConfiguredApiKeyProviders(this.db, owners)).sort(
       (a, b) => Number(a === sessionProvider) - Number(b === sessionProvider) || a.localeCompare(b)
     );
     for (const provider of providers) {
@@ -280,14 +297,18 @@ export class UserEnvResolver {
         continue;
       }
       // One unreadable key must not block sessions that never use that provider.
-      let stored: Awaited<ReturnType<typeof readProviderApiKey>>;
+      let stored: Awaited<ReturnType<typeof readProviderApiKey>> = null;
       try {
-        stored = await readProviderApiKey(
-          this.db,
-          this.env,
-          provider,
-          apiKeyIds[provider as SubscriptionProviderId]
-        );
+        for (const owner of owners) {
+          stored = await readProviderApiKey(
+            this.db,
+            this.env,
+            provider,
+            apiKeyIds[provider as SubscriptionProviderId],
+            owner
+          );
+          if (stored) break;
+        }
       } catch (error) {
         this.log.error("provider_api_key.unreadable", {
           provider,
@@ -311,8 +332,10 @@ export class UserEnvResolver {
    */
   private async loadProviderAccountEnv(
     providerAuthModes: Record<SubscriptionProviderId, ProviderAuthMode>,
-    providerAccountIds: Partial<Record<SubscriptionProviderId, string>>
+    providerAccountIds: Partial<Record<SubscriptionProviderId, string>>,
+    personalOwner: ConnectionOwner
   ): Promise<Partial<Record<ModelProviderId, Record<string, string>>>> {
+    const accounts = new ModelProviderAccountStore(this.db);
     const result: Partial<Record<ModelProviderId, Record<string, string>>> = {};
     const credentials = new ProviderCredentialStore(
       this.db,
@@ -331,6 +354,7 @@ export class UserEnvResolver {
       const fields = getModelProvider(provider)?.subscription?.fields;
       if (!adapter?.publicConfig || !fields) continue;
       try {
+        if (!(await accounts.getById(accountId, usableOwners(personalOwner)))) continue;
         const state = await credentials.readCredentialState(accountId, provider);
         if (!state) continue;
         const credential = adapter.parseCredential(state.payload, state.credentialSchemaVersion);

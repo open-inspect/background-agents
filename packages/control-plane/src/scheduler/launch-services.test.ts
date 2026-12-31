@@ -539,7 +539,7 @@ describe("AutomationLaunchAdmissionService", () => {
 
   it("resolves and validates fresh provider routing for each admission", async () => {
     const { deps, service } = admissionHarness();
-    expect(await service.resolveProviderAuth(automation)).toEqual({
+    expect(await service.resolveProviderAuth(automation, "user-1")).toEqual({
       providerAuth: [
         { provider: "openai", authMode: "api_key", selectionSource: "unattended_policy" },
       ],
@@ -553,7 +553,7 @@ describe("AutomationLaunchAdmissionService", () => {
       },
     ]);
 
-    expect(await service.resolveProviderAuth(automation)).toEqual({
+    expect(await service.resolveProviderAuth(automation, "user-1")).toEqual({
       providerAuth: [
         {
           provider: "openai",
@@ -567,12 +567,14 @@ describe("AutomationLaunchAdmissionService", () => {
     expect(deps.validateHarness).toHaveBeenNthCalledWith(
       1,
       { harness: "codex", model: automation.model, reasoningEffort: null },
-      { openai: "api_key" }
+      { openai: "api_key" },
+      "user-1"
     );
     expect(deps.validateHarness).toHaveBeenNthCalledWith(
       2,
       { harness: "codex", model: automation.model, reasoningEffort: null },
-      { openai: "provider_account" }
+      { openai: "provider_account" },
+      "user-1"
     );
   });
 
@@ -581,11 +583,12 @@ describe("AutomationLaunchAdmissionService", () => {
     const error = new HarnessAdmissionError("account incompatible");
     deps.validateHarness.mockRejectedValue(error);
 
-    expect(await service.resolveProviderAuth(automation)).toEqual({ error });
-    expect(deps.resolveProviderAuth).toHaveBeenCalledWith(automation.id, "codex");
+    expect(await service.resolveProviderAuth(automation, "user-1")).toEqual({ error });
+    expect(deps.resolveProviderAuth).toHaveBeenCalledWith(automation.id, "codex", "user-1");
     expect(deps.validateHarness).toHaveBeenCalledWith(
       { harness: "codex", model: automation.model, reasoningEffort: null },
-      { openai: "api_key" }
+      { openai: "api_key" },
+      "user-1"
     );
   });
 
@@ -594,7 +597,7 @@ describe("AutomationLaunchAdmissionService", () => {
     const error = new Error("provider unavailable");
     deps.resolveProviderAuth.mockRejectedValue(error);
 
-    expect(await service.resolveProviderAuth(automation)).toEqual({ error });
+    expect(await service.resolveProviderAuth(automation, "user-1")).toEqual({ error });
     expect(deps.validateHarness).not.toHaveBeenCalled();
   });
 });

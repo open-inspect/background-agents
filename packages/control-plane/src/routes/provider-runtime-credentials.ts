@@ -20,6 +20,7 @@ import { modelProviderAccountAdapterRegistry } from "../auth/model-provider-acco
 import { ModelProviderAccountStore } from "../db/model-provider-accounts";
 import { ProviderCredentialStore } from "../db/provider-account-credentials";
 import { SessionIndexStore } from "../db/session-index";
+import { getSessionProviderAccount } from "../model-provider-accounts/session-account";
 import { createLogger } from "../logger";
 import { admit, dispatch } from "../routing/admit";
 import type { ControlPlaneHonoEnv } from "../routing/hono-env";
@@ -96,11 +97,11 @@ async function handleRuntimeCredential(
     return error("Session does not use a connected provider account", 404);
   }
 
-  const accounts = new ModelProviderAccountStore(ctx.db);
-  const account = await accounts.getById(binding.providerAccountId);
+  const account = await getSessionProviderAccount(ctx.db, sessionId, binding.providerAccountId);
   if (!account || account.provider !== provider) {
     return error("Provider account not found", 404);
   }
+  const accounts = new ModelProviderAccountStore(ctx.db);
   if (account.archivedAt !== null) return error("Provider account is archived", 410);
   if (account.status !== "active") {
     return error(`Provider account is ${account.status.replace("_", " ")}`, 409);

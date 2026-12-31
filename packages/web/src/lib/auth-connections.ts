@@ -260,6 +260,54 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
   }));
 }
 
+/** Labels a user's own connection apart from the workspace's. */
+const PERSONAL_LABEL_SUFFIX = " (yours)";
+
+/** Stands for "the provider's default key" or "default connection", not one in particular. */
+function isUnnamed(connection: AuthConnection): boolean {
+  return connection.selection?.accountId === undefined;
+}
+
+/**
+ * The connections of a session's creator: their own first, then the workspace's. Their own default
+ * and default API key come ahead of the workspace's, so the workspace's stop being defaults where
+ * the user has their own, and entries that would only follow a default are left out.
+ */
+export function withPersonalConnections(
+  workspace: readonly AuthConnection[],
+  personal: readonly AuthConnection[]
+): AuthConnection[] {
+  if (personal.length === 0) return [...workspace];
+  return MODEL_PROVIDERS.flatMap(({ id }) => {
+    const own = personal.filter((connection) => connection.provider === id);
+    const shared = workspace.filter((connection) => connection.provider === id);
+    if (own.length === 0) return shared;
+    const labelled = own.map((connection) => ({
+      ...connection,
+      id: `personal|${connection.id}`,
+      label: `${connection.label}${PERSONAL_LABEL_SUFFIX}`,
+    }));
+    const hasDefault = own.some((connection) => connection.isDefault);
+    const hasKey = own.some((connection) => connection.mode === "api_key");
+    // Without pins, a provider always uses the user's own key.
+    if (hasKey && !isSubscriptionProviderId(id)) return labelled;
+    return [
+      ...labelled,
+      ...shared
+        .filter(
+          (connection) =>
+            !(isUnnamed(connection) && connection.mode === "api_key" && hasKey) &&
+            !(connection.mode === "default" && hasDefault)
+        )
+        .map((connection) => ({
+          ...connection,
+          isDefault: connection.isDefault && !hasDefault,
+          isDefaultKey: connection.isDefaultKey && !hasKey,
+        })),
+    ];
+  });
+}
+
 /** The provider a configuration authenticates with: its model's, else the one it pins. */
 export function authProviderOf(
   model: string,

@@ -16,6 +16,14 @@ import {
 } from "../db/provider-api-keys";
 import { describeApiKeyFields } from "./credential-identity";
 import type { SqlDatabase } from "../db/sql-database";
+import {
+  WORKSPACE_OWNERS,
+  ownerCondition,
+  usableOwners,
+  type ConnectionOwner,
+  type ConnectionOwners,
+} from "../db/connection-owner";
+import { personalConnectionOwner, userModelProvidersEnabled } from "../db/user-model-providers";
 import type { Env } from "../types";
 
 interface ConnectionStatusEnv {
@@ -23,28 +31,29 @@ interface ConnectionStatusEnv {
 }
 
 /**
- * Read-only connection status for every catalog provider.
- *
- * Subscription accounts and global secrets are workspace-wide (neither table
- * has an owner or team scope), so the status is the same for every caller. An
- * account counts only while it is `active` and not archived; `disabled` and
+ * Read-only connection status for every catalog provider, over the connections of `owners`: the
+ * workspace's unless a caller widens or narrows it. An account counts only while it is `active` and not archived; `disabled` and
  * `reconnect_required` accounts cannot serve a request. API keys live in the
  * provider store; here they are detected by provider name only, and nothing is
  * decrypted (see getModelProviderConnectionStatusesWithFields for the fields).
  */
 export async function getModelProviderConnectionStatuses(
   db: SqlDatabase,
-  env: ConnectionStatusEnv
+  env: ConnectionStatusEnv,
+  owners: ConnectionOwners = WORKSPACE_OWNERS
 ): Promise<ModelProviderConnectionStatus[]> {
+  const owned = ownerCondition("owner_user_id", owners);
   const [accountRows, apiKeyProviders] = await Promise.all([
     db
       .prepare(
         `SELECT provider, COUNT(*) AS accounts FROM model_provider_accounts
          WHERE status = 'active' AND archived_at IS NULL AND auth_kind = 'subscription'
+           AND ${owned.sql}
          GROUP BY provider`
       )
+      .bind(...owned.params)
       .all<{ provider: string; accounts: number }>(),
-    listConfiguredApiKeyProviders(db),
+    listConfiguredApiKeyProviders(db, owners),
   ]);
 
   const activeAccounts = new Map(accountRows.results.map((row) => [row.provider, row.accounts]));
@@ -65,13 +74,28 @@ export async function getModelProviderConnectionStatuses(
 
 /**
  * Which credential kinds each connected provider has, for admission checks. Whether a harness can
- * use them is decided by `isProviderConnectedForHarness` (shared harnesses).
+ * use them is decided by `isProviderConnectedForHarness` (shared harnesses). Covers the
+ * workspace's connections and, for work done for `userId`, that user's own.
  */
 export async function getProviderConnections(
   db: SqlDatabase,
+  env: ConnectionStatusEnv,
+  userId?: ConnectionOwner
+): Promise<ProviderConnection[]> {
+  const owners = usableOwners(await personalConnectionOwner(db, userId));
+  return providerConnectionsFromStatuses(await getModelProviderConnectionStatuses(db, env, owners));
+}
+
+/**
+ * Connections that make a model eligible to be enabled for the workspace: the workspace's, and
+ * every user's while users may connect their own.
+ */
+export async function getEnablementProviderConnections(
+  db: SqlDatabase,
   env: ConnectionStatusEnv
 ): Promise<ProviderConnection[]> {
-  return providerConnectionsFromStatuses(await getModelProviderConnectionStatuses(db, env));
+  const owners: ConnectionOwners = (await userModelProvidersEnabled(db)) ? "all" : WORKSPACE_OWNERS;
+  return providerConnectionsFromStatuses(await getModelProviderConnectionStatuses(db, env, owners));
 }
 
 /** How long a session Durable Object reuses provider connections it read. */
@@ -180,9 +204,10 @@ function creatorFields(key: { createdByName: string | null; createdAt: number })
 async function apiKeyStatuses(
   db: SqlDatabase,
   env: Pick<Env, "PROVIDER_ACCOUNTS_ENCRYPTION_KEY" | "ENABLE_NOOP_PROVIDER">,
-  provider: ModelProviderDefinition
+  provider: ModelProviderDefinition,
+  owner: ConnectionOwner
 ): Promise<ModelProviderApiKeyStatus[] | undefined> {
-  const keys = await listProviderApiKeysTolerant(db, env, provider.id);
+  const keys = await listProviderApiKeysTolerant(db, env, provider.id, owner);
   return keys.map((key) =>
     key.unreadable
       ? {
@@ -203,17 +228,18 @@ async function apiKeyStatuses(
   );
 }
 
-/** Status for GET /model-providers: configured API keys also report their fields (secrets masked). */
+/** One owner's status, where configured API keys also report their fields (secrets masked). */
 export async function getModelProviderConnectionStatusesWithFields(
   db: SqlDatabase,
-  env: Pick<Env, "PROVIDER_ACCOUNTS_ENCRYPTION_KEY" | "ENABLE_NOOP_PROVIDER">
+  env: Pick<Env, "PROVIDER_ACCOUNTS_ENCRYPTION_KEY" | "ENABLE_NOOP_PROVIDER">,
+  owner: ConnectionOwner = null
 ): Promise<ModelProviderConnectionStatus[]> {
-  const statuses = await getModelProviderConnectionStatuses(db, env);
+  const statuses = await getModelProviderConnectionStatuses(db, env, [owner]);
   return Promise.all(
     statuses.map(async (status) => {
       const provider = getModelProvider(status.id);
       if (!status.apiKey?.configured || !provider) return status;
-      const keys = await apiKeyStatuses(db, env, provider);
+      const keys = await apiKeyStatuses(db, env, provider, owner);
       return keys ? { ...status, apiKey: { configured: true, keys } } : status;
     })
   );

@@ -34,7 +34,12 @@ import {
   requirePermission,
 } from "./shared";
 import { parseJsonBody } from "./body";
-import { getModelProviderConnectionStatuses } from "../model-providers/connection-status";
+import {
+  getEnablementProviderConnections,
+  getModelProviderConnectionStatuses,
+} from "../model-providers/connection-status";
+import { usableOwners } from "../db/connection-owner";
+import { personalConnectionOwner } from "../db/user-model-providers";
 
 const logger = createLogger("router:model-preferences");
 
@@ -57,6 +62,7 @@ async function getModelPreferences(
       enabledModels: snapshot.enabledModels,
       revision: snapshot.revision,
       ...(await connectionsOrEmpty(env, ctx)),
+      ...(await enablementConnectionsOrEmpty(env, ctx)),
     });
   } catch (e) {
     logger.error("Failed to get model preferences", {
@@ -75,12 +81,34 @@ async function getModelPreferences(
 }
 
 /**
+ * For callers who manage the enabled models: the connections that make a model eligible to be
+ * enabled, which include other users' own. Omitted for everyone else, and when unreadable.
+ */
+async function enablementConnectionsOrEmpty(
+  env: Env,
+  ctx: RequestContext
+): Promise<{ enablementProviderConnections?: ProviderConnection[] }> {
+  if (!ctx.authorization?.permissions.includes("models.preferences.manage")) return {};
+  try {
+    return { enablementProviderConnections: await getEnablementProviderConnections(ctx.db, env) };
+  } catch (e) {
+    logger.error("Failed to get model providers for enablement", {
+      error: e instanceof Error ? e.message : String(e),
+      request_id: ctx.request_id,
+      trace_id: ctx.trace_id,
+    });
+    return {};
+  }
+}
+
+/**
  * Connection status is additive context for preference readers, so a failure to
  * read it never hides the preferences. The fields are omitted rather than empty:
  * `[]` would claim that no provider is connected.
  *
- * `providerConnections` says which credential kinds each provider has, so a
- * reader can tell whether a harness can use it (`isProviderConnectedForHarness`).
+ * `providerConnections` says which credential kinds each provider has for the
+ * caller (the workspace's and their own), so a reader can tell whether a harness
+ * can use it (`isProviderConnectedForHarness`).
  * `connectedProviders` (providers with any connection) stays for bots deployed
  * before `providerConnections` existed.
  */
@@ -89,7 +117,10 @@ async function connectionsOrEmpty(
   ctx: RequestContext
 ): Promise<{ connectedProviders?: ModelProviderId[]; providerConnections?: ProviderConnection[] }> {
   try {
-    const statuses = await getModelProviderConnectionStatuses(ctx.db, env);
+    const owners = usableOwners(
+      await personalConnectionOwner(ctx.db, canonicalUserIdOf(ctx.principal))
+    );
+    const statuses = await getModelProviderConnectionStatuses(ctx.db, env, owners);
     return {
       connectedProviders: connectedProviderIds(statuses),
       providerConnections: providerConnectionsFromStatuses(statuses),

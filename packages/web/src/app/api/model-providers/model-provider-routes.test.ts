@@ -72,6 +72,23 @@ describe("model provider BFF routes", () => {
     expect(vi.mocked(controlPlaneUserFetch).mock.calls[0][1]).toMatchObject({ method });
   });
 
+  it("proxies the user's own connections when the browser asks for the personal scope", async () => {
+    const personal = (path: string) =>
+      new NextRequest(`http://localhost/api${path}?scope=personal`, {
+        headers: { Cookie: "openinspect.session_token=value" },
+      });
+
+    await listProviders(personal("/model-providers"), { params: Promise.resolve(undefined) });
+    await DELETE(personal("/model-providers/noop/api-keys/key"), {
+      params: Promise.resolve(keyParams),
+    });
+
+    expect(vi.mocked(controlPlaneUserFetch).mock.calls.map(([path]) => path)).toEqual([
+      "/me/model-providers",
+      `/me/model-providers/noop/api-keys/${keyParams.keyId}`,
+    ]);
+  });
+
   it("rejects unknown providers before proxying", async () => {
     const response = await create(request("POST", { fields: {} }), {
       params: Promise.resolve({ provider: "../secrets" }),

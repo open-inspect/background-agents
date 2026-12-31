@@ -1,3 +1,7 @@
+import { controlPlaneScopedPath } from "@/lib/connection-scope";
 import { settingsProxy } from "@/lib/settings-proxy";
 
-export const { GET } = settingsProxy(() => "/model-providers", "model providers");
+export const { GET } = settingsProxy(
+  (_params, request) => controlPlaneScopedPath("/model-providers", request.nextUrl.searchParams),
+  "model providers"
+);

@@ -63,11 +63,11 @@ describe("route policy table", () => {
   });
 
   it("publishes the complete canonical route catalog", () => {
-    expect(routes).toHaveLength(281);
+    expect(routes).toHaveLength(309);
 
     const paths = routes.map((route) => route.path);
-    expect(new Set(paths).size).toBe(217);
-    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(281);
+    expect(new Set(paths).size).toBe(238);
+    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(309);
     expect(routeFor("POST", "/sessions/session-1/sandbox-bootstrap")).toMatchObject({
       authentication: { kind: "handler-authenticated" },
       supportedScmProviders: "all",
@@ -513,6 +513,20 @@ describe("route policy table", () => {
     }
   });
 
+  it("gives every workspace management route a personal twin open to any active user", () => {
+    const managed = routes.filter(
+      (route) =>
+        /^\/model-provider(s\/|-account)/.test(route.path) && route.authentication.kind === "user"
+    );
+    expect(managed.length).toBeGreaterThan(0);
+    for (const route of managed) {
+      const personal = routes.find(
+        (candidate) => candidate.method === route.method && candidate.path === `/me${route.path}`
+      );
+      expect(personal?.authorization.kind, `${route.method} ${route.path}`).toBe("active-self");
+    }
+  });
+
   it("keeps contextual route requirements explicit", () => {
     expect(routeFor("GET", "/keyboard-shortcuts")?.authorization).toEqual({
       kind: "active-self",
@@ -684,6 +698,11 @@ describe("route policy table", () => {
     ["DELETE", `/model-providers/anthropic/api-keys/${"0".repeat(32)}`, "user"],
     ["POST", `/model-providers/anthropic/api-keys/${"0".repeat(32)}/verify`, "user"],
     ["POST", "/admin/model-providers/migrate-secrets", "user"],
+    ["GET", "/me/model-providers", "user"],
+    ["GET", "/me/model-provider-accounts", "user"],
+    ["POST", "/me/model-provider-accounts", "user"],
+    ["GET", "/model-provider-settings", "user"],
+    ["PUT", "/model-provider-settings", "user"],
   ])("owns the auth policy for %s %s", (method, path, expectedKind) => {
     expect(routeFor(method, path)?.authentication.kind).toBe(expectedKind);
   });

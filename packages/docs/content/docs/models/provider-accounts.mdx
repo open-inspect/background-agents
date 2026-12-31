@@ -32,7 +32,23 @@ Each provider has one card under Settings › Model Providers, with **Connect Ch
 | API key           | Choose **Add API key** on the provider's card; add as many keys as you need. Each key is stored encrypted in the control plane and is installation-wide.                                                 | Every provider. The only option for OpenCode Zen, OpenCode Go, Kimi Coding Plan, Z.AI Coding Plan, and DeepSeek. For Google Vertex AI it is a service account, and for Amazon Bedrock a Bedrock API key.                                                                                            |
 | Connected account | Choose **Connect ChatGPT subscription**, **Connect SuperGrok subscription**, or **Connect Claude subscription** on the provider's card. Credentials stay in the control plane, encrypted and write-only. | OpenAI (ChatGPT) on OpenCode and Codex sessions; xAI (SuperGrok) on OpenCode sessions; Anthropic (Claude) on Claude Agent sessions only. Google Vertex AI (Application Default Credentials) and Amazon Bedrock (AWS default credentials) also have keyless connections, for OpenCode sessions only. |
 
-Connections are installation-wide: every admitted user can select them, and they are not scoped to a repository or private to whoever connected them. Viewing the page needs `provider_accounts.read`; connecting and managing providers needs `provider_accounts.manage`.
+Connections made here are installation-wide: every admitted user can select them, and they are not scoped to a repository or private to whoever connected them. Viewing the page needs `provider_accounts.read`; connecting and managing providers needs `provider_accounts.manage`. People can also connect [providers of their own](#personal-providers).
+
+## Personal providers
+
+Under **Settings › My providers**, anyone can connect their own subscriptions and API keys, the same way as on Model Providers. Only you can see and manage them. Archiving your default account also clears it as your default.
+
+- **Which sessions use them.** Sessions you create, including ones you start from Slack, GitHub, or Linear, and automations that run as you. Your default connection for a provider comes ahead of the workspace's, and your default API key is used before the workspace's. A session can still select a workspace connection.
+- **Where they cannot be saved.** Automation and integration settings are shared, so they can only pin workspace connections. An automation left on its defaults uses the defaults of the person it runs as.
+- **Which models are available.** A model can be enabled under Settings › Models once the workspace or any member has connected its provider. It can only be used by sessions that have a connection for it.
+
+<Callout type="warn" title="Sharing a session shares your connection">
+  When a session you created uses your connection, every prompt in it does, whoever sends it. In
+  API-key mode your key is in the sandbox environment, where anyone who can prompt the session or
+  open its terminal can read it.
+</Callout>
+
+**Allow members to connect their own providers**, on Settings › Model Providers, is on by default and needs `provider_accounts.manage` to change. While it is off, nobody can add or change a personal connection, and personal connections are not used. Saved connections are kept and their owners can remove them. Sessions running on a default API key of yours move to the workspace's when their sandbox next starts. Sessions bound to a subscription account of yours (including your default one) or to a key you selected can no longer use it.
 
 ## Prerequisites
 

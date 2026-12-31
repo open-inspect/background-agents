@@ -13,6 +13,13 @@ import {
 } from "@open-inspect/shared/harnesses";
 import { modelProviderAccountAdapterRegistry } from "../auth/model-provider-account-default-adapters";
 import { ModelProviderAccountStore } from "../db/model-provider-accounts";
+import {
+  WORKSPACE_OWNERS,
+  usableOwners,
+  type ConnectionOwner,
+  type ConnectionOwners,
+} from "../db/connection-owner";
+import { personalConnectionOwner } from "../db/user-model-providers";
 import type { SqlDatabase } from "../db/sql-database";
 import { providerApiKeyLookup } from "../db/provider-api-keys";
 import {
@@ -30,7 +37,7 @@ export class ProviderSelectionError extends Error {
 
 /**
  * Parse saved per-provider auth selections and check that every pinned connection exists and is
- * usable now. A removed, archived or disabled account or key is rejected (the policy throws
+ * usable now. Saved selections are shared, so they may only name workspace connections. A removed, archived or disabled account or key is rejected (the policy throws
  * `ProviderAccountSelectionPolicyError`), never swapped for the provider default. Shared by
  * automations and integration settings so both accept exactly the same selections.
  */
@@ -53,11 +60,16 @@ export async function parseAndValidateProviderSelections(
   return parsed.data;
 }
 
-function selectionPolicy(db: SqlDatabase): ProviderAccountSelectionPolicy {
+/** The selection policy over the connections of `owners`; any other connection is not found. */
+export function selectionPolicy(
+  db: SqlDatabase,
+  owners: ConnectionOwners = WORKSPACE_OWNERS
+): ProviderAccountSelectionPolicy {
+  const accounts = new ModelProviderAccountStore(db);
   return new ProviderAccountSelectionPolicy(
-    new ModelProviderAccountStore(db),
+    { getById: (id) => accounts.getById(id, owners) },
     modelProviderAccountAdapterRegistry,
-    providerApiKeyLookup(db)
+    providerApiKeyLookup(db, owners)
   );
 }
 
@@ -118,12 +130,14 @@ export async function selectSessionProviderSelections(
 export async function assertModelProviderSelectionUsable(
   db: SqlDatabase,
   selections: ModelProviderSelections,
-  modelProvider: string | undefined
+  modelProvider: string | undefined,
+  userId?: ConnectionOwner
 ): Promise<void> {
   const provider = SUBSCRIPTION_PROVIDER_IDS.find((id) => id === modelProvider);
   const selection = provider ? selections[provider] : undefined;
   if (provider && selection?.mode === "api_key" && !selection.accountId) {
-    await selectionPolicy(db).validateKeylessApiKeyUse({ provider }, "Selected");
+    const owners = usableOwners(await personalConnectionOwner(db, userId));
+    await selectionPolicy(db, owners).validateKeylessApiKeyUse({ provider }, "Selected");
   }
 }
 

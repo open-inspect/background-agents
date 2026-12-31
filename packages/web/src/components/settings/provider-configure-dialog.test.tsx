@@ -105,11 +105,14 @@ describe("ProviderConfigureDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ operation: "create" }));
-    expect(connect).toHaveBeenCalledWith({
-      provider: "google-vertex",
-      displayName: "Application Default Credentials",
-      fields: { project: "my-proj", location: "global", labels: { team: "core" } },
-    });
+    expect(connect).toHaveBeenCalledWith(
+      {
+        provider: "google-vertex",
+        displayName: "Application Default Credentials",
+        fields: { project: "my-proj", location: "global", labels: { team: "core" } },
+      },
+      "workspace"
+    );
   });
 
   it("rejects an invalid label value client-side", async () => {
@@ -172,11 +175,14 @@ describe("ProviderConfigureDialog for AWS default credentials", () => {
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ operation: "create" }));
-    expect(connect).toHaveBeenCalledWith({
-      provider: "amazon-bedrock",
-      displayName: "AWS default credentials",
-      fields: { region: "us-east-1" },
-    });
+    expect(connect).toHaveBeenCalledWith(
+      {
+        provider: "amazon-bedrock",
+        displayName: "AWS default credentials",
+        fields: { region: "us-east-1" },
+      },
+      "workspace"
+    );
   });
 
   it("reconnects an existing disabled account with its stored region", async () => {
@@ -201,10 +207,14 @@ describe("ProviderConfigureDialog for AWS default credentials", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save and enable" }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ operation: "reconnect" }));
-    expect(reconnect).toHaveBeenCalledWith("d".repeat(32), {
-      provider: "amazon-bedrock",
-      fields: { region: "eu-west-1" },
-    });
+    expect(reconnect).toHaveBeenCalledWith(
+      "d".repeat(32),
+      {
+        provider: "amazon-bedrock",
+        fields: { region: "eu-west-1" },
+      },
+      "workspace"
+    );
   });
 
   it("shows an error message and disables save when editing a keyless account with no config", () => {
@@ -259,9 +269,13 @@ describe("ProviderConfigureDialog for AWS default credentials", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ operation: "reconnect" }));
-    expect(reconnect).toHaveBeenCalledWith("d".repeat(32), {
-      provider: "amazon-bedrock",
-      fields: { region: "ap-southeast-2" },
-    });
+    expect(reconnect).toHaveBeenCalledWith(
+      "d".repeat(32),
+      {
+        provider: "amazon-bedrock",
+        fields: { region: "ap-southeast-2" },
+      },
+      "workspace"
+    );
   });
 });

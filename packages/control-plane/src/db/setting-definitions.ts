@@ -170,6 +170,15 @@ export const KEYBOARD_SHORTCUTS_SETTING = defineSetting({
   writePolicy: "last_write_wins",
 });
 
+/** Whether users may connect their own model providers, beside the workspace's. */
+export const USER_MODEL_PROVIDERS_SETTING = defineSetting<boolean>({
+  category: SETTING_CATEGORIES.models,
+  key: "user_providers_enabled",
+  schema: z.boolean(),
+  defaultValue: () => true,
+  writePolicy: "last_write_wins",
+});
+
 /** Every definition above; a test checks that all are listed and no two share a row. */
 export const SETTING_DEFINITIONS: readonly SettingDefinition<unknown>[] = [
   ADMISSION_RULES_SETTING,
@@ -177,5 +186,6 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition<unknown>[] = [
   API_ACCESS_POLICY_SETTING,
   INCLUDE_PERSONAL_MEMORIES_SETTING,
   KEYBOARD_SHORTCUTS_SETTING,
+  USER_MODEL_PROVIDERS_SETTING,
   ...Object.values(INTEGRATION_SETTINGS),
 ];

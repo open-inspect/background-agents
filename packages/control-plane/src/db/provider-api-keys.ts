@@ -18,12 +18,18 @@ type StoreEnv = Pick<Env, "PROVIDER_ACCOUNTS_ENCRYPTION_KEY">;
 import { ProviderDefaultStore } from "./provider-account-defaults";
 import { D1ModelProviderAccountAtomicWriter } from "./model-provider-account-atomic-writer";
 import type { SqlDatabase } from "./sql-database";
+import {
+  WORKSPACE_OWNERS,
+  ownerCondition,
+  type ConnectionOwner,
+  type ConnectionOwners,
+} from "./connection-owner";
 
 /**
  * Provider API keys: any number of active `auth_kind = 'api_key'` rows in
- * model_provider_accounts per provider (global scope), each with an encrypted
- * `{ kind: "api_key", fields }` payload bound to the account and provider. One
- * of them is the provider's default API key (model_provider_account_defaults).
+ * model_provider_accounts per provider and owner (the workspace or one user), each with an
+ * encrypted `{ kind: "api_key", fields }` payload bound to the account and provider. One of them
+ * is that owner's default API key for the provider (model_provider_account_defaults).
  */
 
 export class ProviderApiKeyNotFoundError extends Error {
@@ -61,7 +67,7 @@ export interface StoredApiKey {
   fields: Record<string, ApiKeyFieldValue>;
 }
 
-/** Active keys of a provider, oldest first; `keyId` narrows to one. */
+/** Active keys of a provider and one owner; `keyId` narrows to one. */
 const SELECT_KEYS = `SELECT accounts.id, credentials.encrypted_payload,
        credentials.credential_schema_version, credentials.credential_version,
        accounts.display_name, accounts.created_at,
@@ -71,6 +77,7 @@ JOIN model_provider_account_credentials AS credentials
   ON credentials.provider_account_id = accounts.id
 LEFT JOIN users ON users.id = accounts.created_by
 WHERE accounts.provider = ? AND accounts.auth_kind = 'api_key'
+  AND accounts.owner_user_id IS ?
   AND accounts.archived_at IS NULL AND accounts.status = 'active'`;
 const ORDER_OLDEST_FIRST = " ORDER BY accounts.created_at, accounts.id";
 
@@ -103,42 +110,45 @@ async function readStored(
   db: SqlDatabase,
   env: StoreEnv,
   provider: ModelProviderId,
-  keyId: string
+  keyId: string,
+  owner: ConnectionOwner
 ): Promise<StoredApiKey | null> {
   const row = await db
     .prepare(`${SELECT_KEYS} AND accounts.id = ?`)
-    .bind(provider, keyId)
+    .bind(provider, owner, keyId)
     .first<StoredRow>();
   return row ? decryptRow(env, provider, row) : null;
 }
 
-/** The id of the provider's default API key, or null when it has none. */
+/** The id of the owner's default API key for the provider, or null when it has none. */
 export async function readDefaultApiKeyId(
   db: SqlDatabase,
-  provider: ModelProviderId
+  provider: ModelProviderId,
+  owner: ConnectionOwner = null
 ): Promise<string | null> {
   // Defaults are read only through ProviderDefaultStore, the one place a scoped default plugs in.
-  return (await new ProviderDefaultStore(db).get(provider))?.defaultApiKeyAccountId ?? null;
+  return (await new ProviderDefaultStore(db, owner).get(provider))?.defaultApiKeyAccountId ?? null;
 }
 
-async function selectKeyRows(db: SqlDatabase, provider: ModelProviderId) {
+async function selectKeyRows(db: SqlDatabase, provider: ModelProviderId, owner: ConnectionOwner) {
   const [rows, defaultId] = await Promise.all([
     db
       .prepare(SELECT_KEYS + ORDER_OLDEST_FIRST)
-      .bind(provider)
+      .bind(provider, owner)
       .all<StoredRow>(),
-    readDefaultApiKeyId(db, provider),
+    readDefaultApiKeyId(db, provider, owner),
   ]);
   return { rows: rows.results, defaultId };
 }
 
-/** All active keys of a provider with decrypted fields, oldest first; each is flagged `isDefault`. */
+/** An owner's active keys of a provider with decrypted fields, oldest first; each flagged `isDefault`. */
 export async function listProviderApiKeys(
   db: SqlDatabase,
   env: StoreEnv,
-  provider: ModelProviderId
+  provider: ModelProviderId,
+  owner: ConnectionOwner = null
 ): Promise<Array<StoredApiKey & { isDefault: boolean }>> {
-  const { rows, defaultId } = await selectKeyRows(db, provider);
+  const { rows, defaultId } = await selectKeyRows(db, provider, owner);
   const keys: Array<StoredApiKey & { isDefault: boolean }> = [];
   for (const row of rows) {
     keys.push({ ...(await decryptRow(env, provider, row)), isDefault: row.id === defaultId });
@@ -153,7 +163,8 @@ export async function listProviderApiKeys(
 export async function listProviderApiKeysTolerant(
   db: SqlDatabase,
   env: StoreEnv,
-  provider: ModelProviderId
+  provider: ModelProviderId,
+  owner: ConnectionOwner = null
 ): Promise<
   Array<
     | (StoredApiKey & { isDefault: boolean; unreadable?: false })
@@ -167,7 +178,7 @@ export async function listProviderApiKeysTolerant(
       }
   >
 > {
-  const { rows, defaultId } = await selectKeyRows(db, provider);
+  const { rows, defaultId } = await selectKeyRows(db, provider, owner);
   return Promise.all(
     rows.map(async (row) => {
       const isDefault = row.id === defaultId;
@@ -188,25 +199,26 @@ export async function listProviderApiKeysTolerant(
 }
 
 /**
- * One key's fields: the key `keyId`, or the provider's default API key when omitted. The default
+ * One of the owner's keys: the key `keyId`, or their default API key when omitted. The default
  * falls back to the oldest key if the default row is missing or points at nothing usable.
  */
 export async function readProviderApiKey(
   db: SqlDatabase,
   env: StoreEnv,
   provider: ModelProviderId,
-  keyId?: string
+  keyId?: string,
+  owner: ConnectionOwner = null
 ): Promise<{ id: string; fields: Record<string, ApiKeyFieldValue>; displayName: string } | null> {
   let stored: StoredApiKey | null;
   if (keyId !== undefined) {
-    stored = await readStored(db, env, provider, keyId);
+    stored = await readStored(db, env, provider, keyId, owner);
   } else {
-    const defaultId = await readDefaultApiKeyId(db, provider);
-    stored = defaultId ? await readStored(db, env, provider, defaultId) : null;
+    const defaultId = await readDefaultApiKeyId(db, provider, owner);
+    stored = defaultId ? await readStored(db, env, provider, defaultId, owner) : null;
     if (!stored) {
       const oldest = await db
         .prepare(`${SELECT_KEYS}${ORDER_OLDEST_FIRST} LIMIT 1`)
-        .bind(provider)
+        .bind(provider, owner)
         .first<StoredRow>();
       stored = oldest ? await decryptRow(env, provider, oldest) : null;
     }
@@ -216,64 +228,81 @@ export async function readProviderApiKey(
     : null;
 }
 
-/** Whether `keyId` is an active API key of the provider; nothing is decrypted. */
+/** Whether `keyId` is an active API key of the provider among `owners`; nothing is decrypted. */
 export async function apiKeyExists(
   db: SqlDatabase,
   provider: ModelProviderId,
-  keyId: string
+  keyId: string,
+  owners: ConnectionOwners = WORKSPACE_OWNERS
 ): Promise<boolean> {
+  const owned = ownerCondition("owner_user_id", owners);
   const row = await db
     .prepare(
       `SELECT 1 AS ok FROM model_provider_accounts
        WHERE id = ? AND provider = ? AND auth_kind = 'api_key' AND archived_at IS NULL
-         AND status = 'active'`
+         AND status = 'active' AND ${owned.sql}`
     )
-    .bind(keyId, provider)
+    .bind(keyId, provider, ...owned.params)
     .first<{ ok: number }>();
   return row !== null;
 }
 
 /**
- * Whether the provider has any active API key; nothing is decrypted. A session with no key
- * pinned runs on the default key, else the oldest (see readProviderApiKey), so this is exactly
- * whether such a session gets an API key.
+ * Whether `owners` have any active API key of the provider; nothing is decrypted. A session with
+ * no key pinned runs on a default key, else the oldest (see readProviderApiKey), so this is
+ * exactly whether such a session gets an API key.
  */
 export async function hasActiveApiKey(
   db: SqlDatabase,
-  provider: ModelProviderId
+  provider: ModelProviderId,
+  owners: ConnectionOwners = WORKSPACE_OWNERS
 ): Promise<boolean> {
+  const owned = ownerCondition("owner_user_id", owners);
   const row = await db
     .prepare(
       `SELECT 1 AS ok FROM model_provider_accounts
        WHERE provider = ? AND auth_kind = 'api_key' AND archived_at IS NULL AND status = 'active'
+         AND ${owned.sql}
        LIMIT 1`
     )
-    .bind(provider)
+    .bind(provider, ...owned.params)
     .first<{ ok: number }>();
   return row !== null;
 }
 
 /** The selection policy's view of the stored API keys. */
-export function providerApiKeyLookup(db: SqlDatabase): ProviderApiKeyLookup {
+export function providerApiKeyLookup(
+  db: SqlDatabase,
+  owners: ConnectionOwners = WORKSPACE_OWNERS
+): ProviderApiKeyLookup {
   return {
-    exists: (provider, keyId) => apiKeyExists(db, provider, keyId),
-    hasAny: (provider) => hasActiveApiKey(db, provider),
+    exists: (provider, keyId) => apiKeyExists(db, provider, keyId, owners),
+    hasAny: (provider) => hasActiveApiKey(db, provider, owners),
   };
 }
 
-/** Providers with an active API key, by name only: nothing is decrypted. */
-export async function listConfiguredApiKeyProviders(db: SqlDatabase): Promise<ModelProviderId[]> {
+/** Providers with an active API key among `owners`, by name only: nothing is decrypted. */
+export async function listConfiguredApiKeyProviders(
+  db: SqlDatabase,
+  owners: ConnectionOwners = WORKSPACE_OWNERS
+): Promise<ModelProviderId[]> {
+  const owned = ownerCondition("owner_user_id", owners);
   const rows = await db
     .prepare(
       `SELECT DISTINCT provider FROM model_provider_accounts
-       WHERE auth_kind = 'api_key' AND archived_at IS NULL AND status = 'active'`
+       WHERE auth_kind = 'api_key' AND archived_at IS NULL AND status = 'active' AND ${owned.sql}`
     )
+    .bind(...owned.params)
     .all<{ provider: ModelProviderId }>();
   return rows.results.map((row) => row.provider);
 }
 
-function writer(db: SqlDatabase, env: StoreEnv): D1ModelProviderAccountAtomicWriter {
-  return new D1ModelProviderAccountAtomicWriter(db, env.PROVIDER_ACCOUNTS_ENCRYPTION_KEY);
+function writer(
+  db: SqlDatabase,
+  env: StoreEnv,
+  owner: ConnectionOwner = null
+): D1ModelProviderAccountAtomicWriter {
+  return new D1ModelProviderAccountAtomicWriter(db, env.PROVIDER_ACCOUNTS_ENCRYPTION_KEY, owner);
 }
 
 /** `base`, then "base 2", ...: the first name the provider's other keys do not already use. */
@@ -281,14 +310,16 @@ async function uniqueDisplayName(
   db: SqlDatabase,
   provider: ModelProviderId,
   base: string,
+  owner: ConnectionOwner,
   excludeKeyId?: string
 ): Promise<string> {
   const rows = await db
     .prepare(
       `SELECT display_name FROM model_provider_accounts
-       WHERE provider = ? AND auth_kind = 'api_key' AND archived_at IS NULL AND id != ?`
+       WHERE provider = ? AND owner_user_id IS ? AND auth_kind = 'api_key' AND archived_at IS NULL
+         AND id != ?`
     )
-    .bind(provider, excludeKeyId ?? "")
+    .bind(provider, owner, excludeKeyId ?? "")
     .all<{ display_name: string }>();
   const used = new Set(rows.results.map((row) => row.display_name));
   if (!used.has(base)) return base;
@@ -328,11 +359,12 @@ export async function createProviderApiKey(
   provider: ModelProviderId,
   fields: Record<string, ApiKeyFieldValue>,
   actor: { userId: string | null },
-  displayName?: string
+  displayName?: string,
+  owner: ConnectionOwner = null
 ): Promise<string> {
   const id = generateId(16);
   const merged = overlayApiKeyFields({}, fields);
-  await writer(db, env).createApiKeyAccount({
+  await writer(db, env, owner).createApiKeyAccount({
     id,
     provider,
     displayName:
@@ -340,7 +372,8 @@ export async function createProviderApiKey(
       (await uniqueDisplayName(
         db,
         provider,
-        derivedName(provider, merged) ?? DEFAULT_API_KEY_DISPLAY_NAME
+        derivedName(provider, merged) ?? DEFAULT_API_KEY_DISPLAY_NAME,
+        owner
       )),
     actorId: actor.userId,
     payload: { kind: "api_key", fields: overlayApiKeyFields({}, fields) },
@@ -382,11 +415,12 @@ export async function mergeProviderApiKey(
   keyId: string,
   patch: Record<string, ApiKeyFieldValue>,
   actor: { userId: string | null },
-  displayName?: string
+  displayName?: string,
+  owner: ConnectionOwner = null
 ): Promise<void> {
-  const atomic = writer(db, env);
+  const atomic = writer(db, env, owner);
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
-    const stored = await readStored(db, env, provider, keyId);
+    const stored = await readStored(db, env, provider, keyId, owner);
     if (!stored) throw new ProviderApiKeyNotFoundError(provider);
     const fields = overlayApiKeyFields(stored.fields, patch);
     let name = displayName;
@@ -403,7 +437,7 @@ export async function mergeProviderApiKey(
           (stored.displayName.startsWith(`${oldName} `) &&
             /^\d+$/.test(stored.displayName.slice(oldName.length + 1))))
       ) {
-        name = await uniqueDisplayName(db, provider, newName, keyId);
+        name = await uniqueDisplayName(db, provider, newName, owner, keyId);
       }
     }
     const replaced = await atomic.replaceApiKeyCredential({
@@ -427,10 +461,11 @@ export async function renameProviderApiKey(
   provider: ModelProviderId,
   keyId: string,
   displayName: string,
-  actor: { userId: string | null }
+  actor: { userId: string | null },
+  owner: ConnectionOwner = null
 ): Promise<void> {
   if (
-    !(await writer(db, env).renameApiKeyAccount(
+    !(await writer(db, env, owner).renameApiKeyAccount(
       provider,
       keyId,
       displayName,
@@ -450,7 +485,8 @@ export async function deleteProviderApiKey(
   db: SqlDatabase,
   env: StoreEnv,
   provider: ModelProviderId,
-  keyId: string
+  keyId: string,
+  owner: ConnectionOwner = null
 ): Promise<boolean> {
-  return writer(db, env).deleteApiKeyAccount(provider, keyId, Date.now());
+  return writer(db, env, owner).deleteApiKeyAccount(provider, keyId, Date.now());
 }

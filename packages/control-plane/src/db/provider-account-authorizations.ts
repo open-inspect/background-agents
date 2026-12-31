@@ -265,7 +265,15 @@ const LIVE_STATES_SQL = PROVIDER_AUTHORIZATION_LIVE_STATES.map((state) => `'${st
 const TERMINAL_REPLAY_RETENTION_MS = 10 * 60 * 1000;
 
 export class ProviderAccountAuthorizationStore {
-  constructor(private readonly db: SqlDatabase) {}
+  private readonly personal: 0 | 1;
+
+  /** `personal` authorizations connect an account for the initiating user, not the workspace. */
+  constructor(
+    private readonly db: SqlDatabase,
+    personal = false
+  ) {
+    this.personal = personal ? 1 : 0;
+  }
 
   async recordAttempt(id: string, userId: string, now: number): Promise<boolean> {
     const cutoff = now - 60_000;
@@ -311,17 +319,17 @@ export class ProviderAccountAuthorizationStore {
     const authorizationKind: ProviderAuthorizationKind = input.authorizationKind ?? "device";
     const sameTarget =
       input.operation === "create"
-        ? "provider = ? AND operation = 'create'"
+        ? "provider = ? AND personal = ? AND operation = 'create'"
         : "operation = 'reconnect' AND provider_account_id = ?";
     const targetBindings =
-      input.operation === "create" ? [input.provider] : [input.providerAccountId];
+      input.operation === "create" ? [input.provider, this.personal] : [input.providerAccountId];
     const inserted = this.db
       .prepare(
         `INSERT INTO model_provider_account_authorizations
            (id, user_id, provider, authorization_kind, operation, provider_account_id,
             target_account_status, target_account_lifecycle_version, display_name, next_poll_at,
-            expires_at, state, created_at, updated_at)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'initiating', ?, ?
+            expires_at, state, created_at, updated_at, personal)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'initiating', ?, ?, ?
          WHERE (
            SELECT COUNT(*) FROM model_provider_account_authorizations
            WHERE user_id = ? AND state IN (${LIVE_STATES_SQL}) AND NOT (${sameTarget})
@@ -341,15 +349,18 @@ export class ProviderAccountAuthorizationStore {
         input.expiresAt,
         input.now,
         input.now,
+        this.personal,
         input.userId,
         ...targetBindings
       );
     const supersedeTarget =
       input.operation === "create"
-        ? "user_id = ? AND provider = ? AND operation = 'create'"
+        ? "user_id = ? AND provider = ? AND personal = ? AND operation = 'create'"
         : "provider_account_id = ? AND operation = 'reconnect'";
     const supersedeBindings =
-      input.operation === "create" ? [input.userId, input.provider] : [input.providerAccountId];
+      input.operation === "create"
+        ? [input.userId, input.provider, this.personal]
+        : [input.providerAccountId];
     const results = await this.db.batch([
       inserted,
       this.db
@@ -405,8 +416,11 @@ export class ProviderAccountAuthorizationStore {
 
   async getOwned(userId: string, id: string): Promise<ProviderAuthorization | null> {
     const row = await this.db
-      .prepare("SELECT * FROM model_provider_account_authorizations WHERE id = ? AND user_id = ?")
-      .bind(id, userId)
+      .prepare(
+        `SELECT * FROM model_provider_account_authorizations
+         WHERE id = ? AND user_id = ? AND personal = ?`
+      )
+      .bind(id, userId, this.personal)
       .first<unknown>();
     return row ? decodeAuthorization(parseProviderAuthorizationRow(row)) : null;
   }

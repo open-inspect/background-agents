@@ -7,6 +7,7 @@ import type {
   StartProviderAuthorizationCodeResponse,
   SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
+import { useConnectionScope } from "@/hooks/use-connection-scope";
 import {
   cancelProviderAuthorizationCode,
   completeProviderAuthorizationCode,
@@ -116,6 +117,7 @@ export function useProviderAuthorizationCode(
   target: StartProviderAuthorizationCodeRequest,
   onConnected: (result: ConnectedAuthorization) => void
 ) {
+  const scope = useConnectionScope();
   // Provider and target are frozen for one flow; remount with a new key to change either.
   const [{ initialProvider, initialTarget }] = useState(() => ({
     initialProvider: provider,
@@ -205,7 +207,7 @@ export function useProviderAuthorizationCode(
         return;
       }
       flow.cancellationRequested = true;
-      void cancelProviderAuthorizationCode(initialProvider, flow.transactionId).catch(
+      void cancelProviderAuthorizationCode(initialProvider, flow.transactionId, scope).catch(
         () => undefined
       );
     };
@@ -238,7 +240,8 @@ export function useProviderAuthorizationCode(
           const result = await readProviderAuthorizationCodeStatus(
             initialProvider,
             flow.transactionId,
-            controller.signal
+            controller.signal,
+            scope
           );
           if (!flow.active || flow.phase.kind !== "reconciling") return;
           if (settleFromResponse(result)) return;
@@ -285,7 +288,8 @@ export function useProviderAuthorizationCode(
           initialProvider,
           flow.transactionId,
           trimmed,
-          controller.signal
+          controller.signal,
+          scope
         );
         if (!flow.active || flow.phase.kind !== "completing") return;
         if (!settleFromResponse(result)) {
@@ -315,7 +319,7 @@ export function useProviderAuthorizationCode(
 
     const start = async () => {
       try {
-        const result = await startProviderAuthorizationCode(initialProvider, initialTarget);
+        const result = await startProviderAuthorizationCode(initialProvider, initialTarget, scope);
         flow.transactionId = result.transactionId;
         if (!flow.active) {
           flow.cancel();
@@ -350,7 +354,7 @@ export function useProviderAuthorizationCode(
       flow.cancel();
       if (flowRef.current === flow) flowRef.current = null;
     };
-  }, [attempt, initialProvider, initialTarget]);
+  }, [attempt, initialProvider, initialTarget, scope]);
 
   useEffect(() => {
     if (localDeadline === null || (status !== "awaiting_code" && status !== "completing")) return;

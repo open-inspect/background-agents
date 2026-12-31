@@ -61,6 +61,7 @@ describe("Model preferences API", () => {
       revision: 0,
       connectedProviders: [],
       providerConnections: [],
+      enablementProviderConnections: [],
     });
   });
 
@@ -75,6 +76,7 @@ describe("Model preferences API", () => {
       revision: 1,
       connectedProviders: [],
       providerConnections: [],
+      enablementProviderConnections: [],
     });
   });
 
@@ -90,6 +92,7 @@ describe("Model preferences API", () => {
       revision: 1,
       connectedProviders: [],
       providerConnections: [],
+      enablementProviderConnections: [],
     });
     expect(await getStoredModels()).toEqual(stored);
   });
@@ -104,6 +107,7 @@ describe("Model preferences API", () => {
       revision: 1,
       connectedProviders: [],
       providerConnections: [],
+      enablementProviderConnections: [],
     });
   });
 
@@ -117,6 +121,7 @@ describe("Model preferences API", () => {
       revision: 1,
       connectedProviders: [],
       providerConnections: [],
+      enablementProviderConnections: [],
     });
   });
 
@@ -131,6 +136,7 @@ describe("Model preferences API", () => {
       revision: 1,
       connectedProviders: [],
       providerConnections: [],
+      enablementProviderConnections: [],
     });
   });
 

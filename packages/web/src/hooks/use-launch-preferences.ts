@@ -74,6 +74,8 @@ export interface LaunchPreferencesInput {
   providerAccounts: {
     accounts: ModelProviderAccount[];
     loading: boolean;
+    /** False while some connections are unknown, which keeps the saved pins as they are. */
+    pinsVerifiable?: boolean;
   };
   /** GET /model-providers statuses; empty while unknown. Pins to deleted API keys are dropped. */
   modelProviders?: readonly ModelProviderConnectionStatus[];
@@ -153,9 +155,10 @@ export function useLaunchPreferences(
     hasHydratedPreferencesRef.current = true;
   }, [storage]);
 
+  const pinsVerifiable = !providerAccounts.loading && providerAccounts.pinsVerifiable !== false;
   const availableProviderSelections = reconcileProviderSelectionsForHarness(
     harness,
-    providerAccounts.loading
+    !pinsVerifiable
       ? providerSelections
       : reconcileProviderSelections(providerSelections, providerAccounts.accounts, modelProviders)
   );

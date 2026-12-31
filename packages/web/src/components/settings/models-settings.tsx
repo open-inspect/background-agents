@@ -18,18 +18,20 @@ export function ModelsSettings() {
   const {
     enabledModels: storedEnabledModels,
     providerConnections,
+    enablementProviderConnections,
     loading,
     error,
     saving,
     updateModels,
   } = useEnabledModels();
   const enabledModels = new Set(storedEnabledModels);
+  // Enabling is for the whole workspace, so any user's own connection counts.
   // This tab has no harness: a model counts as connected when some harness that runs it can use
   // its provider's connection (an API key, or a subscription that harness accepts). A model no
   // harness can reach cannot be selected anywhere. It stays listed so it can be found, but it can
   // only be switched off until its provider is connected.
   const providerConnected = (modelId: ValidModel) =>
-    unconnectedModelProviderForAnyHarness(modelId, providerConnections) === null;
+    unconnectedModelProviderForAnyHarness(modelId, enablementProviderConnections) === null;
 
   const toggleModel = (modelId: ValidModel) => {
     const enabled = !enabledModels.has(modelId);
@@ -79,7 +81,8 @@ export function ModelsSettings() {
       <p className="text-sm text-muted-foreground mb-6">
         Choose which models appear in the model selector across the web UI and Slack bot. Only
         models from a connected provider can be selected; connect providers in{" "}
-        <ModelProvidersSettingsLink />. Changes are saved automatically.
+        <ModelProvidersSettingsLink />. A provider a member connected for themselves counts, and its
+        models are only usable by those who connected it. Changes are saved automatically.
       </p>
 
       <div className="space-y-6">
@@ -115,13 +118,18 @@ export function ModelsSettings() {
                   const isEnabled = enabledModels.has(model.id);
                   const missingProvider = unconnectedModelProviderForAnyHarness(
                     model.id,
-                    providerConnections
+                    enablementProviderConnections
                   );
+                  // Eligible only through other members' own connections.
+                  const membersOnly =
+                    !missingProvider &&
+                    unconnectedModelProviderForAnyHarness(model.id, providerConnections) !== null;
                   // Connected by a subscription only some harnesses can use (a Claude
                   // subscription runs Anthropic models on Claude Agent, not on OpenCode).
-                  const onlyOn = missingProvider
-                    ? null
-                    : harnessesReachingModel(model.id, providerConnections);
+                  const onlyOn =
+                    missingProvider || membersOnly
+                      ? null
+                      : harnessesReachingModel(model.id, providerConnections);
                   return (
                     <div
                       key={model.id}
@@ -151,6 +159,11 @@ export function ModelsSettings() {
                               ? `Add ${apiKeyCredentialName(missingProvider.id)}`
                               : "Connect provider"}
                           </ModelProvidersSettingsLink>
+                        </span>
+                      )}
+                      {membersOnly && (
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          Connected by some members only
                         </span>
                       )}
                       {onlyOn && (

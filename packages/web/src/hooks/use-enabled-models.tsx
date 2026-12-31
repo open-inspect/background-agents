@@ -31,6 +31,7 @@ const modelPreferencesSchema = z.object({
   revision: z.number().int().nonnegative(),
   // Parsed leniently by parseProviderConnections; absent from older control planes.
   providerConnections: z.unknown().optional(),
+  enablementProviderConnections: z.unknown().optional(),
 });
 type ModelPreferencesResponse = z.infer<typeof modelPreferencesSchema>;
 
@@ -49,6 +50,11 @@ export function useEnabledModels(): {
    * filter with `selectableModelOptionsForHarness` or `resolveHarnessModelSelection`.
    */
   providerConnections: ProviderConnection[] | undefined;
+  /**
+   * What makes a model eligible to be enabled: also the connections of other users. Only sent to
+   * callers who manage the enabled models; `providerConnections` otherwise.
+   */
+  enablementProviderConnections: ProviderConnection[] | undefined;
   loading: boolean;
   error: unknown;
   saving: boolean;
@@ -80,6 +86,14 @@ export function useEnabledModels(): {
     [data?.providerConnections, error, isLoading]
   );
 
+  const enablementProviderConnections = useMemo(
+    () =>
+      isLoading || error
+        ? undefined
+        : (parseProviderConnections(data?.enablementProviderConnections) ?? providerConnections),
+    [data?.enablementProviderConnections, error, isLoading, providerConnections]
+  );
+
   const updateModels = useCallback(
     async (changes: readonly ModelPreferenceChange[]): Promise<void> => {
       if (isLoading || error) {
@@ -109,6 +123,7 @@ export function useEnabledModels(): {
               enabledModels: next,
               revision: data?.revision ?? INITIAL_MODEL_PREFERENCES_REVISION,
               providerConnections: data?.providerConnections,
+              enablementProviderConnections: data?.enablementProviderConnections,
             },
             rollbackOnError: true,
             // A write response may omit the connection status; keep the last known one.
@@ -120,6 +135,10 @@ export function useEnabledModels(): {
                       result.providerConnections ??
                       current?.providerConnections ??
                       data?.providerConnections,
+                    enablementProviderConnections:
+                      result.enablementProviderConnections ??
+                      current?.enablementProviderConnections ??
+                      data?.enablementProviderConnections,
                   }
                 : current,
             revalidate: false,
@@ -132,13 +151,22 @@ export function useEnabledModels(): {
         setActiveWrites((current) => current - 1);
       }
     },
-    [data?.providerConnections, data?.revision, enabledModels, error, isLoading, mutate]
+    [
+      data?.enablementProviderConnections,
+      data?.providerConnections,
+      data?.revision,
+      enabledModels,
+      error,
+      isLoading,
+      mutate,
+    ]
   );
 
   return {
     enabledModels,
     enabledModelOptions,
     providerConnections,
+    enablementProviderConnections,
     loading: isLoading,
     error,
     saving: activeWrites > 0,

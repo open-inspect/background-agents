@@ -8,6 +8,7 @@ import {
 } from "@open-inspect/shared/types/provider-accounts";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { controlPlaneScopedPath } from "@/lib/connection-scope";
 import { PRIVATE_NO_STORE_HEADERS } from "@/lib/control-plane-json-proxy";
 import { settingsProxy } from "@/lib/settings-proxy";
 
@@ -45,7 +46,11 @@ export function providerAccountSettingsProxy<P>(
   label: string,
   valid: (params: P) => boolean
 ) {
-  const handlers = settingsProxy(buildPath, label);
+  const handlers = settingsProxy<P>(
+    (params, request) =>
+      controlPlaneScopedPath(buildPath(params, request), request.nextUrl.searchParams),
+    label
+  );
   const handler =
     (method: keyof typeof handlers) =>
     async (request: NextRequest, context: { params: Promise<P> }) =>

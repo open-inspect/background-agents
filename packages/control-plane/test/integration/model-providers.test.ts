@@ -136,6 +136,7 @@ describe("GET /model-preferences connectedProviders", () => {
       revision: 0,
       connectedProviders: [],
       providerConnections: [],
+      enablementProviderConnections: [],
     });
   });
 

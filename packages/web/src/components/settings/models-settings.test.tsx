@@ -52,7 +52,8 @@ function apiKey(id: ProviderConnection["id"]): ProviderConnection {
 function renderSettings(
   enabledModels = ["openai/gpt-5.4"],
   children: ReactNode = <ModelsSettings />,
-  providerConnections?: ProviderConnection[]
+  providerConnections?: ProviderConnection[],
+  enablementProviderConnections?: ProviderConnection[]
 ) {
   return render(
     <SWRConfig
@@ -63,6 +64,7 @@ function renderSettings(
             enabledModels,
             revision: 1,
             ...(providerConnections ? { providerConnections } : {}),
+            ...(enablementProviderConnections ? { enablementProviderConnections } : {}),
           },
         },
         revalidateIfStale: false,
@@ -80,6 +82,18 @@ function getModelSwitch(name: RegExp) {
 }
 
 describe("ModelsSettings", () => {
+  it("lets a model be enabled when only other members have connected its provider", () => {
+    renderSettings(
+      ["openai/gpt-5.4"],
+      <ModelsSettings />,
+      [apiKey("openai")],
+      [apiKey("openai"), apiKey("anthropic")]
+    );
+
+    expect(getModelSwitch(/Claude Haiku 4.5/)).toBeEnabled();
+    expect(screen.getAllByText("Connected by some members only").length).toBeGreaterThan(0);
+  });
+
   it("shows a skeleton while model preferences load", () => {
     render(
       <SWRConfig value={{ provider: () => new Map(), fetcher: () => new Promise(() => {}) }}>

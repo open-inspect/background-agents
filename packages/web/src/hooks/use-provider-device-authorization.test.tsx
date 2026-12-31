@@ -199,7 +199,7 @@ describe("useProviderDeviceAuthorization", () => {
     });
 
     expect(startProviderDeviceAuthorization).toHaveBeenCalledOnce();
-    expect(startProviderDeviceAuthorization).toHaveBeenCalledWith("xai", createTarget);
+    expect(startProviderDeviceAuthorization).toHaveBeenCalledWith("xai", createTarget, "workspace");
   });
 
   it("best-effort cancels an unfinished transaction on cleanup", async () => {
@@ -214,7 +214,11 @@ describe("useProviderDeviceAuthorization", () => {
 
     unmount();
 
-    expect(cancelProviderDeviceAuthorization).toHaveBeenCalledWith("xai", transactionId);
+    expect(cancelProviderDeviceAuthorization).toHaveBeenCalledWith(
+      "xai",
+      transactionId,
+      "workspace"
+    );
   });
 
   it("retries from a fresh transaction after a start failure", async () => {

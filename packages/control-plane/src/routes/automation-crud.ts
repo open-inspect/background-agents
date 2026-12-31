@@ -360,7 +360,7 @@ async function handleCreateAutomation(
       harness,
       model: body.model,
       reasoningEffort: body.reasoningEffort,
-      providerConnections: await getProviderConnections(ctx.db, env),
+      providerConnections: await getProviderConnections(ctx.db, env, resolvedUserId),
     });
   } catch (cause) {
     if (cause instanceof HarnessAdmissionError) return harnessErrorResponse(cause);
@@ -404,7 +404,7 @@ async function handleCreateAutomation(
   );
   if (harnessAuthIncompatibility) return error(harnessAuthIncompatibility.message, 400);
   try {
-    await validateHarnessAutomationAuth(ctx.db, harness, model, providerSelections);
+    await validateHarnessAutomationAuth(ctx.db, harness, model, providerSelections, resolvedUserId);
   } catch (cause) {
     if (cause instanceof HarnessAdmissionError) return harnessErrorResponse(cause);
     if (cause instanceof ProviderAccountSelectionPolicyError)
@@ -694,7 +694,7 @@ async function handleUpdateAutomation(
         reasoningEffort: body.reasoningEffort,
         executionChanged,
         providerConnections: executionChanged
-          ? await getProviderConnections(ctx.db, env)
+          ? await getProviderConnections(ctx.db, env, existing.user_id)
           : undefined,
       }
     );
@@ -703,7 +703,8 @@ async function handleUpdateAutomation(
         ctx.db,
         nextHarness,
         updatedSelection.model,
-        nextProviderSelections ?? {}
+        nextProviderSelections ?? {},
+        existing.user_id
       );
   } catch (cause) {
     if (cause instanceof HarnessAdmissionError) return harnessErrorResponse(cause);

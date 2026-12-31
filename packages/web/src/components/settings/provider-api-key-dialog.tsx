@@ -14,6 +14,7 @@ import {
   verifyProviderApiKey,
   type ApiKeyFields,
 } from "@/hooks/use-model-providers";
+import { useConnectionScope } from "@/hooks/use-connection-scope";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ErrorBanner } from "@/components/ui/error-banner";
@@ -46,6 +47,7 @@ export function ProviderApiKeyDialog({
   onClose,
   onSaved,
 }: ProviderApiKeyDialogProps) {
+  const scope = useConnectionScope();
   const fields = provider.apiKey?.fields ?? [];
   const editing = status !== null;
   const credential = apiKeyCredentialName(provider.id);
@@ -91,16 +93,17 @@ export function ProviderApiKeyDialog({
     const revision = formRevisionRef.current;
     try {
       if (action === "verify") {
-        const result = await verifyProviderApiKey(provider.id, {
-          keyId: status?.id,
-          fields: payload,
-        });
+        const result = await verifyProviderApiKey(
+          provider.id,
+          { keyId: status?.id, fields: payload },
+          scope
+        );
         if (revision === formRevisionRef.current) setVerification(result);
         return;
       }
       await (status
-        ? updateProviderApiKey(provider.id, status.id, payload)
-        : addProviderApiKey(provider.id, payload));
+        ? updateProviderApiKey(provider.id, status.id, payload, scope)
+        : addProviderApiKey(provider.id, payload, undefined, scope));
       toast.success(`${provider.displayName} ${credential} ${editing ? "updated" : "connected"}`);
       onSaved();
     } catch (caught) {

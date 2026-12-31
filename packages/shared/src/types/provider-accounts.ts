@@ -180,6 +180,12 @@ export function parseProviderAccountMetadata(raw: string | null | undefined) {
   }
 }
 
+/** Whether users may connect their own model providers, beside the workspace's. */
+export const userModelProviderSettingsSchema = z.strictObject({
+  userProvidersEnabled: z.boolean(),
+});
+export type UserModelProviderSettings = z.infer<typeof userModelProviderSettingsSchema>;
+
 export const modelProviderAccountSchema = z.strictObject({
   id: modelProviderAccountIdSchema,
   provider: subscriptionProviderIdSchema,
@@ -193,6 +199,8 @@ export const modelProviderAccountSchema = z.strictObject({
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
   archivedAt: z.number().int().nonnegative().nullable(),
+  /** The user a personal connection belongs to; absent for workspace connections. */
+  ownerUserId: z.string().min(1).optional(),
   /** Name of the user who connected the account; absent when unknown or not resolved. */
   createdByName: z.string().min(1).nullable().optional(),
   /** Non-secret facts captured from the provider at connect time. */

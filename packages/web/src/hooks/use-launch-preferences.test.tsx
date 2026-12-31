@@ -254,6 +254,20 @@ describe("useLaunchPreferences", () => {
     expect(result.current.providerSelections).toEqual({});
   });
 
+  it("keeps pins while some connections could not be read", () => {
+    const storage = memoryStorage({ [PROVIDER_KEY]: JSON.stringify(pin) });
+    const { result } = renderHook(() =>
+      useLaunchPreferences(
+        { ...input, providerAccounts: { accounts: [], loading: false, pinsVerifiable: false } },
+        storage
+      )
+    );
+
+    expect(result.current.providerSelections).toEqual(pin);
+    expect(result.current.providerReady).toBe(true);
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
   it("drops incompatible harness pins permanently, but retains unrelated provider pins", () => {
     const anthropicAccount = { ...account, id: "b".repeat(32), provider: "anthropic" as const };
     const selections: ModelProviderSelections = {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { getModelProvider } from "@open-inspect/shared/model-providers";
+import { controlPlaneScopedPath } from "@/lib/connection-scope";
 import { PRIVATE_NO_STORE_HEADERS } from "@/lib/control-plane-json-proxy";
 import { settingsProxy } from "@/lib/settings-proxy";
 
@@ -16,10 +17,13 @@ export function modelProviderApiKeyProxy<P extends Params = Params>(
   label: string
 ) {
   const handlers = settingsProxy<P>(
-    (params) =>
-      `/model-providers/${encodeURIComponent(params.provider)}${
-        typeof suffix === "string" ? suffix : suffix(params)
-      }`,
+    (params, request) =>
+      controlPlaneScopedPath(
+        `/model-providers/${encodeURIComponent(params.provider)}${
+          typeof suffix === "string" ? suffix : suffix(params)
+        }`,
+        request.nextUrl.searchParams
+      ),
     label
   );
   const handler =

@@ -138,6 +138,9 @@ vi.mock("@/hooks/use-current-user-authorization", () => ({
   }),
 }));
 
+vi.mock("@/hooks/use-model-provider-settings", () => ({
+  useModelProviderSettings: () => ({ userProvidersEnabled: false, loading: false }),
+}));
 vi.mock("@/hooks/use-active-team", () => ({
   useActiveTeam: () => ({
     activeTeamId: mocks.activeTeamId,

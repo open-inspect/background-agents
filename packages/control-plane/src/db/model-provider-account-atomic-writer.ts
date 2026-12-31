@@ -19,6 +19,7 @@ import {
 } from "./provider-account-credentials";
 import type { SqlDatabase, SqlStatement } from "./sql-database";
 import { ProviderDefaultStore } from "./provider-account-defaults";
+import type { ConnectionOwner } from "./connection-owner";
 
 interface CredentialWriteInput {
   providerAccountId: string;
@@ -127,14 +128,16 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
   private readonly authorizations: ProviderAccountAuthorizationStore;
   private readonly defaults: ProviderDefaultStore;
 
+  /** `owner` is who new connections belong to, and whose connections may be changed. */
   constructor(
     private readonly db: SqlDatabase,
-    private readonly encryptionKey: string
+    private readonly encryptionKey: string,
+    private readonly owner: ConnectionOwner = null
   ) {
-    this.accounts = new ModelProviderAccountStore(db);
+    this.accounts = new ModelProviderAccountStore(db, owner);
     this.credentials = new ProviderCredentialStore(db, encryptionKey);
-    this.authorizations = new ProviderAccountAuthorizationStore(db);
-    this.defaults = new ProviderDefaultStore(db);
+    this.authorizations = new ProviderAccountAuthorizationStore(db, owner !== null);
+    this.defaults = new ProviderDefaultStore(db, owner);
   }
 
   /**
@@ -162,12 +165,12 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
         .prepare(
           `INSERT INTO model_provider_accounts
             (id, provider, display_name, status, auth_kind, created_by, updated_by,
-             last_verified_at, created_at, updated_at)
-           SELECT ?, ?, ?, 'active', 'api_key', ?, ?, ?, ?, ?
+             last_verified_at, created_at, updated_at, owner_user_id)
+           SELECT ?, ?, ?, 'active', 'api_key', ?, ?, ?, ?, ?, ?
            WHERE ? = 0 OR NOT EXISTS (
              SELECT 1 FROM model_provider_accounts
-             WHERE provider = ? AND auth_kind = 'api_key' AND archived_at IS NULL
-               AND status = 'active')`
+             WHERE provider = ? AND owner_user_id IS ? AND auth_kind = 'api_key'
+               AND archived_at IS NULL AND status = 'active')`
         )
         .bind(
           input.id,
@@ -178,8 +181,10 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           input.now,
           input.now,
           input.now,
+          this.owner,
           input.onlyIfNoKeys ? 1 : 0,
-          input.provider
+          input.provider,
+          this.owner
         ),
       this.db
         .prepare(
@@ -217,7 +222,8 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
                credential_version = credential_version + 1, updated_at = ?
            WHERE provider_account_id = ? AND credential_version = ?
              AND EXISTS (SELECT 1 FROM model_provider_accounts
-               WHERE id = ? AND provider = ? AND auth_kind = 'api_key' AND archived_at IS NULL)`
+               WHERE id = ? AND provider = ? AND owner_user_id IS ? AND auth_kind = 'api_key'
+                 AND archived_at IS NULL)`
         )
         .bind(
           encryptedPayload,
@@ -226,7 +232,8 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           input.accountId,
           input.expectedCredentialVersion,
           input.accountId,
-          input.provider
+          input.provider,
+          this.owner
         ),
       this.db
         .prepare(
@@ -254,10 +261,10 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
         `UPDATE model_provider_accounts
          SET display_name = ?, updated_by = ?, updated_at = ?,
              lifecycle_version = lifecycle_version + 1
-         WHERE id = ? AND provider = ? AND auth_kind = 'api_key' AND archived_at IS NULL
-           AND status = 'active'`
+         WHERE id = ? AND provider = ? AND owner_user_id IS ? AND auth_kind = 'api_key'
+           AND archived_at IS NULL AND status = 'active'`
       )
-      .bind(displayName, actorId, now, keyId, provider)
+      .bind(displayName, actorId, now, keyId, provider, this.owner)
       .run();
     return result.meta.changes > 0;
   }
@@ -278,14 +285,15 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           `DELETE FROM model_provider_account_credentials
            WHERE provider_account_id IN (
              SELECT id FROM model_provider_accounts
-             WHERE id = ? AND provider = ? AND auth_kind = 'api_key')`
+             WHERE id = ? AND provider = ? AND owner_user_id IS ? AND auth_kind = 'api_key')`
         )
-        .bind(keyId, provider),
+        .bind(keyId, provider, this.owner),
       this.db
         .prepare(
-          "DELETE FROM model_provider_accounts WHERE id = ? AND provider = ? AND auth_kind = 'api_key'"
+          `DELETE FROM model_provider_accounts
+           WHERE id = ? AND provider = ? AND owner_user_id IS ? AND auth_kind = 'api_key'`
         )
-        .bind(keyId, provider),
+        .bind(keyId, provider, this.owner),
     ]);
     return results[results.length - 1].meta.changes > 0;
   }
@@ -398,11 +406,12 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
         .prepare(
           `INSERT INTO model_provider_accounts
             (id, provider, display_name, external_account_id, status, created_by, updated_by,
-             last_verified_at, created_at, updated_at, metadata)
-           SELECT ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?
+             last_verified_at, created_at, updated_at, metadata, owner_user_id)
+           SELECT ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?
            WHERE EXISTS (${authorizationGuard})
              AND NOT EXISTS (SELECT 1 FROM model_provider_accounts
-               WHERE provider = ? AND external_account_id = ? AND archived_at IS NULL)`
+               WHERE provider = ? AND external_account_id = ? AND owner_user_id IS ?
+                 AND archived_at IS NULL)`
         )
         .bind(
           input.accountId,
@@ -415,9 +424,11 @@ export class D1ModelProviderAccountAtomicWriter implements ModelProviderAccountA
           input.now,
           input.now,
           serializeProviderAccountMetadata(input.metadata),
+          this.owner,
           ...guardValues,
           input.authorization.provider,
-          input.externalAccountId
+          input.externalAccountId,
+          this.owner
         ),
       this.db
         .prepare(

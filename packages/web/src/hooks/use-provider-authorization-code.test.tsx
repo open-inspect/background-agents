@@ -22,7 +22,7 @@ vi.mock("./use-provider-accounts", () => ({
 function neverSettles<T>(): (...args: unknown[]) => Promise<T> {
   return (...args) =>
     new Promise((_, reject) => {
-      const signal = args[args.length - 1] as AbortSignal;
+      const signal = args[3] as AbortSignal;
       signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), {
         once: true,
       });
@@ -88,7 +88,11 @@ describe("useProviderAuthorizationCode", () => {
 
     await flushEffects();
 
-    expect(startProviderAuthorizationCode).toHaveBeenCalledWith("anthropic", createTarget);
+    expect(startProviderAuthorizationCode).toHaveBeenCalledWith(
+      "anthropic",
+      createTarget,
+      "workspace"
+    );
     expect(result.current.status).toBe("awaiting_code");
     expect(result.current.authorization?.authorizationUrl).toBe(authorizationUrl);
     expect(result.current.remainingMs).toBe(60_000);
@@ -111,7 +115,8 @@ describe("useProviderAuthorizationCode", () => {
       "anthropic",
       transactionId,
       "code#state",
-      expect.any(AbortSignal)
+      expect.any(AbortSignal),
+      "workspace"
     );
     expect(result.current.status).toBe("connected");
     expect(onConnected).toHaveBeenCalledWith(connected);
@@ -278,7 +283,7 @@ describe("useProviderAuthorizationCode", () => {
     await act(async () => {
       completion = result.current.complete("code");
     });
-    const signal = vi.mocked(completeProviderAuthorizationCode).mock.calls[0][3] as AbortSignal;
+    const signal = vi.mocked(completeProviderAuthorizationCode).mock.calls[0][3]!;
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(signal.aborted).toBe(true);
     expect(result.current.status).toBe("completing");
@@ -301,11 +306,15 @@ describe("useProviderAuthorizationCode", () => {
     await act(async () => {
       void result.current.complete("code");
     });
-    const signal = vi.mocked(completeProviderAuthorizationCode).mock.calls[0][3] as AbortSignal;
+    const signal = vi.mocked(completeProviderAuthorizationCode).mock.calls[0][3]!;
     unmount();
 
     expect(signal.aborted).toBe(true);
-    expect(cancelProviderAuthorizationCode).toHaveBeenCalledWith("anthropic", transactionId);
+    expect(cancelProviderAuthorizationCode).toHaveBeenCalledWith(
+      "anthropic",
+      transactionId,
+      "workspace"
+    );
   });
 
   it("expires when no code arrives before the deadline", async () => {
@@ -377,7 +386,11 @@ describe("useProviderAuthorizationCode", () => {
     rerender({ target: { operation: "create" as const, displayName: "Changed account" } });
 
     expect(startProviderAuthorizationCode).toHaveBeenCalledOnce();
-    expect(startProviderAuthorizationCode).toHaveBeenCalledWith("anthropic", createTarget);
+    expect(startProviderAuthorizationCode).toHaveBeenCalledWith(
+      "anthropic",
+      createTarget,
+      "workspace"
+    );
   });
 
   it("best-effort cancels an unfinished transaction on cleanup", async () => {
@@ -388,7 +401,11 @@ describe("useProviderAuthorizationCode", () => {
 
     unmount();
 
-    expect(cancelProviderAuthorizationCode).toHaveBeenCalledWith("anthropic", transactionId);
+    expect(cancelProviderAuthorizationCode).toHaveBeenCalledWith(
+      "anthropic",
+      transactionId,
+      "workspace"
+    );
   });
 
   it("preserves permanent start failure metadata", async () => {

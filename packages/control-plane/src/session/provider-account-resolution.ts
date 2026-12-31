@@ -9,6 +9,8 @@ import {
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
 import { ProviderDefaultStore } from "../db/provider-account-defaults";
+import { usableOwners, type ConnectionOwner } from "../db/connection-owner";
+import { personalConnectionOwner } from "../db/user-model-providers";
 import { providerApiKeyLookup } from "../db/provider-api-keys";
 import { ModelProviderAccountStore } from "../db/model-provider-accounts";
 import type { SessionModelProviderAuthInput } from "../model-provider-accounts/provider-auth-contracts";
@@ -21,7 +23,11 @@ import {
 } from "../model-provider-accounts/selection-policy";
 
 interface ProviderAccountResolutionStores {
+  /** The workspace's defaults. */
   defaults: Pick<ProviderDefaultStore, "lookup">;
+  /** The session user's own defaults, which come first; absent when they have none to use. */
+  userDefaults?: Pick<ProviderDefaultStore, "lookup">;
+  /** Over the connections the session may use, like `apiKeys`. */
   accounts: Pick<ModelProviderAccountStore, "getById">;
   adapters: ProviderAccountAdapterLookup;
   /** Whether an id names an active API key of the provider. */
@@ -38,6 +44,10 @@ export interface ProviderAccountResolutionInput {
    * account the harness cannot use.
    */
   harness: HarnessId;
+  /** The user the session belongs to, whose own connections it may use. */
+  userId?: ConnectionOwner;
+  /** The providers to resolve; defaults to every subscription provider. */
+  providers?: readonly SubscriptionProviderId[];
 }
 
 /**
@@ -63,7 +73,10 @@ async function resolveProvider(
   stores: ProviderAccountResolutionStores,
   policy: ProviderAccountSelectionPolicy
 ): Promise<SessionModelProviderAuthInput> {
-  const { default: providerDefault, legacyApiKeyOnly } = await stores.defaults.lookup(provider);
+  const own = await stores.userDefaults?.lookup(provider);
+  const { default: providerDefault, legacyApiKeyOnly } = own?.default
+    ? own
+    : await stores.defaults.lookup(provider);
   const defaultKeyId = providerDefault?.defaultApiKeyAccountId ?? null;
   // Preserve the complete routing shape without binding unreachable strict-harness accounts.
   const capabilities = getHarnessCapabilities(input.harness);
@@ -106,7 +119,11 @@ async function resolveProvider(
   if (input.unattended && legacyApiKeyOnly) {
     return apiKey(provider, "unattended_policy", defaultKeyId);
   }
-  const defaultSource = input.unattended ? "unattended_policy" : "installation_default";
+  const defaultSource = own?.default
+    ? "user_default"
+    : input.unattended
+      ? "unattended_policy"
+      : "installation_default";
   // A default connection that is an API key is also the default API key.
   if (providerDefault.providerAccountId === defaultKeyId) {
     return apiKey(provider, defaultSource, defaultKeyId);
@@ -138,7 +155,9 @@ export async function resolveProviderAccountSelections(
     stores.apiKeys
   );
   const resolved = await Promise.all(
-    SUBSCRIPTION_PROVIDER_IDS.map((provider) => resolveProvider(provider, input, stores, policy))
+    (input.providers ?? SUBSCRIPTION_PROVIDER_IDS).map((provider) =>
+      resolveProvider(provider, input, stores, policy)
+    )
   );
   return resolved.filter((auth) => !isNoOpProviderAuth(auth, input));
 }
@@ -159,14 +178,18 @@ function isNoOpProviderAuth(
   return !(explicit?.mode === "api_key" && explicit.accountId !== undefined);
 }
 
-export function resolveSessionProviderAuth(
+export async function resolveSessionProviderAuth(
   db: SqlDatabase,
   input: ProviderAccountResolutionInput
 ): Promise<SessionModelProviderAuthInput[]> {
+  const userId = await personalConnectionOwner(db, input.userId);
+  const owners = usableOwners(userId);
+  const accounts = new ModelProviderAccountStore(db);
   return resolveProviderAccountSelections(input, {
     defaults: new ProviderDefaultStore(db),
-    accounts: new ModelProviderAccountStore(db),
+    ...(userId ? { userDefaults: new ProviderDefaultStore(db, userId) } : {}),
+    accounts: { getById: (id) => accounts.getById(id, owners) },
     adapters: modelProviderAccountAdapterRegistry,
-    apiKeys: providerApiKeyLookup(db),
+    apiKeys: providerApiKeyLookup(db, owners),
   });
 }

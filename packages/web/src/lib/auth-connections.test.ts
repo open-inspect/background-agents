@@ -16,6 +16,7 @@ import {
   clearAuthConnection,
   currentAuthConnection,
   listAuthConnections,
+  withPersonalConnections,
   resolveAgentConfig,
   type AgentConfigContext,
   type AgentSelection,
@@ -521,5 +522,63 @@ describe("chooseAgentModel and clearAuthConnection", () => {
       reasoningEffort: "",
       providerSelections: { openai: { mode: "api_key" } },
     });
+  });
+});
+
+describe("withPersonalConnections", () => {
+  const sharedDefault = {
+    provider: "openai" as const,
+    providerAccountId: KEY_ID,
+    defaultApiKeyAccountId: KEY_ID,
+    createdBy: null,
+    updatedBy: null,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const shared = listAuthConnections(
+    sources({
+      providerStatuses: [keyed("openai", [{ id: KEY_ID, displayName: "Team", isDefault: true }])],
+      defaults: [sharedDefault],
+    })
+  );
+  const own = listAuthConnections(
+    sources({
+      providerStatuses: [
+        keyed("openai", [{ id: OTHER_KEY_ID, displayName: "Mine", isDefault: true }]),
+      ],
+      defaults: [
+        {
+          ...sharedDefault,
+          providerAccountId: OTHER_KEY_ID,
+          defaultApiKeyAccountId: OTHER_KEY_ID,
+        },
+      ],
+      providerConnections: [],
+    })
+  );
+
+  it("puts the user's connections first and makes theirs the defaults", () => {
+    const openai = withPersonalConnections(shared, own).filter((c) => c.provider === "openai");
+
+    expect(openai.map((c) => [c.selection?.accountId, c.isDefault, c.isDefaultKey])).toEqual([
+      [OTHER_KEY_ID, true, true],
+      [KEY_ID, false, false],
+    ]);
+    expect(openai[0].label).toContain("(yours)");
+    expect(openai[1].label).not.toContain("(yours)");
+  });
+
+  it("leaves out a shared default-key entry the user's own key would replace", () => {
+    const unlisted = listAuthConnections(
+      sources({ providerStatuses: [keyed("openai", "unlisted")] })
+    );
+
+    const openai = withPersonalConnections(unlisted, own).filter((c) => c.provider === "openai");
+
+    expect(openai.map((c) => c.selection?.accountId)).toEqual([OTHER_KEY_ID]);
+  });
+
+  it("changes nothing for a user with no connections of their own", () => {
+    expect(withPersonalConnections(shared, [])).toEqual(shared);
   });
 });

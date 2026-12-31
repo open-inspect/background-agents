@@ -61,6 +61,12 @@
         "reason": "sessions_seed_legacy_provider_auth (already in 0064, re-created with a third row) covers sessions the previous worker inserts between the migration and the new worker deploy, which the new worker rejects as incomplete without an anthropic row."
       }
     },
+    "terraform/d1/migrations/0116_user_model_providers.sql": {
+      "create-trigger": {
+        "occurrences": ["CREATE TRIGGER"],
+        "reason": "model_provider_accounts_protect_default (from 0064, re-created unchanged because rebuilding the defaults table it reads requires dropping it) stops a default account being disabled or archived, including by a writer racing a default change. A portable form needs every disable, archive and default writer to check the other table in its own conditional statement."
+      }
+    },
     "terraform/d1/migrations/0095_managed_mcp.sql": {
       "create-trigger": {
         "occurrences": ["CREATE TRIGGER", "CREATE TRIGGER", "CREATE TRIGGER", "CREATE TRIGGER"],

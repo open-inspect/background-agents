@@ -7,6 +7,7 @@ import type {
   StartProviderDeviceAuthorizationResponse,
   SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
+import { useConnectionScope } from "@/hooks/use-connection-scope";
 import {
   cancelProviderDeviceAuthorization,
   pollProviderDeviceAuthorization,
@@ -47,6 +48,7 @@ export function useProviderDeviceAuthorization(
   target: StartProviderDeviceAuthorizationRequest,
   onConnected: (result: ConnectedAuthorization) => void
 ) {
+  const scope = useConnectionScope();
   // Provider and target are frozen for one flow; remount with a new key to change either.
   const [{ initialProvider, initialTarget }] = useState(() => ({
     initialProvider: provider,
@@ -87,7 +89,9 @@ export function useProviderDeviceAuthorization(
     const cancel = () => {
       if (!transactionId || finished || cancellationRequested) return;
       cancellationRequested = true;
-      void cancelProviderDeviceAuthorization(initialProvider, transactionId).catch(() => undefined);
+      void cancelProviderDeviceAuthorization(initialProvider, transactionId, scope).catch(
+        () => undefined
+      );
     };
     cancelCurrentRef.current = cancel;
 
@@ -118,7 +122,8 @@ export function useProviderDeviceAuthorization(
         const result = await pollProviderDeviceAuthorization(
           initialProvider,
           transactionId,
-          controller.signal
+          controller.signal,
+          scope
         );
         if (!active || finished) return;
         if (result.status === "pending") {
@@ -162,7 +167,11 @@ export function useProviderDeviceAuthorization(
 
     const start = async () => {
       try {
-        const result = await startProviderDeviceAuthorization(initialProvider, initialTarget);
+        const result = await startProviderDeviceAuthorization(
+          initialProvider,
+          initialTarget,
+          scope
+        );
         transactionId = result.transactionId;
         if (!active) {
           cancel();
@@ -201,7 +210,7 @@ export function useProviderDeviceAuthorization(
       cancel();
       if (cancelCurrentRef.current === cancel) cancelCurrentRef.current = () => undefined;
     };
-  }, [attempt, initialProvider, initialTarget]);
+  }, [attempt, initialProvider, initialTarget, scope]);
 
   useEffect(() => {
     if (localDeadline === null || status !== "pending") return;

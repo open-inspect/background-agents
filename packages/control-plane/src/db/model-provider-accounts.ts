@@ -11,6 +11,7 @@ import {
   assertModelProviderId,
   type ModelProviderId,
 } from "../model-provider-accounts/provider-auth-contracts";
+import { ownerCondition, type ConnectionOwner, type ConnectionOwners } from "./connection-owner";
 
 export type { ModelProviderAccountStatus };
 export type ModelProviderAccount = SharedModelProviderAccount;
@@ -30,6 +31,7 @@ interface AccountRow {
   archived_at: number | null;
   lifecycle_version: number;
   metadata?: string | null;
+  owner_user_id?: string | null;
   /** Present only on queries that join `users`. */
   created_by_name?: string | null;
 }
@@ -100,6 +102,7 @@ function toAccount(row: AccountRow): ModelProviderAccount {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     archivedAt: row.archived_at,
+    ...(row.owner_user_id ? { ownerUserId: row.owner_user_id } : {}),
     ...(row.created_by_name ? { createdByName: row.created_by_name } : {}),
     ...(metadata ? { metadata } : {}),
   };
@@ -109,8 +112,16 @@ function toLifecycleSnapshot(row: AccountRow): ModelProviderAccountLifecycleSnap
   return { account: toAccount(row), lifecycleVersion: row.lifecycle_version };
 }
 
+/**
+ * Subscription accounts of one owner: the workspace unless a user is named. Creates, reads and
+ * management writes are limited to that owner. Writes that follow a use of a credential (usage
+ * time, expiry, refresh) are keyed by account ID alone.
+ */
 export class ModelProviderAccountStore {
-  constructor(private readonly db: SqlDatabase) {}
+  constructor(
+    private readonly db: SqlDatabase,
+    private readonly owner: ConnectionOwner = null
+  ) {}
 
   async create(input: CreateModelProviderAccount): Promise<void> {
     await this.bindCreate(input).run();
@@ -124,8 +135,8 @@ export class ModelProviderAccountStore {
         `INSERT INTO model_provider_accounts (
            id, provider, display_name, external_account_id,
            status, created_by, updated_by, last_verified_at,
-           created_at, updated_at, metadata
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           created_at, updated_at, metadata, owner_user_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         input.id,
@@ -138,7 +149,8 @@ export class ModelProviderAccountStore {
         input.lastVerifiedAt ?? null,
         now,
         now,
-        serializeProviderAccountMetadata(input.metadata)
+        serializeProviderAccountMetadata(input.metadata),
+        this.owner
       );
   }
 
@@ -161,19 +173,37 @@ export class ModelProviderAccountStore {
     return value === undefined ? undefined : { value, expectedRaw: row?.metadata ?? null };
   }
 
-  async getById(id: string): Promise<ModelProviderAccount | null> {
-    const row = await this.db
-      .prepare("SELECT * FROM model_provider_accounts WHERE id = ? AND auth_kind = 'subscription'")
-      .bind(id)
+  private async readById(id: string, owners: ConnectionOwners): Promise<AccountRow | null> {
+    const owned = ownerCondition("owner_user_id", owners);
+    return this.db
+      .prepare(
+        `SELECT * FROM model_provider_accounts
+         WHERE id = ? AND auth_kind = 'subscription' AND ${owned.sql}`
+      )
+      .bind(id, ...owned.params)
       .first<AccountRow>();
+  }
+
+  /** Who a connection of either kind belongs to; null for the workspace or an unknown ID. */
+  async findOwner(id: string): Promise<ConnectionOwner> {
+    const row = await this.db
+      .prepare("SELECT owner_user_id FROM model_provider_accounts WHERE id = ?")
+      .bind(id)
+      .first<{ owner_user_id: string | null }>();
+    return row?.owner_user_id ?? null;
+  }
+
+  /** `owners` widens the read where an account is used rather than managed. */
+  async getById(
+    id: string,
+    owners: ConnectionOwners = [this.owner]
+  ): Promise<ModelProviderAccount | null> {
+    const row = await this.readById(id, owners);
     return row ? toAccount(row) : null;
   }
 
   async getLifecycleSnapshot(id: string): Promise<ModelProviderAccountLifecycleSnapshot | null> {
-    const row = await this.db
-      .prepare("SELECT * FROM model_provider_accounts WHERE id = ? AND auth_kind = 'subscription'")
-      .bind(id)
-      .first<AccountRow>();
+    const row = await this.readById(id, [this.owner]);
     return row ? toLifecycleSnapshot(row) : null;
   }
 
@@ -185,10 +215,10 @@ export class ModelProviderAccountStore {
     const row = await this.db
       .prepare(
         `SELECT * FROM model_provider_accounts
-         WHERE provider = ? AND external_account_id = ?
+         WHERE provider = ? AND external_account_id = ? AND owner_user_id IS ?
             AND archived_at IS NULL AND auth_kind = 'subscription'`
       )
-      .bind(provider, externalAccountId)
+      .bind(provider, externalAccountId, this.owner)
       .first<AccountRow>();
     return row ? toAccount(row) : null;
   }
@@ -201,10 +231,10 @@ export class ModelProviderAccountStore {
     const row = await this.db
       .prepare(
         `SELECT * FROM model_provider_accounts
-         WHERE provider = ? AND external_account_id = ?
+         WHERE provider = ? AND external_account_id = ? AND owner_user_id IS ?
            AND archived_at IS NULL AND auth_kind = 'subscription'`
       )
-      .bind(provider, externalAccountId)
+      .bind(provider, externalAccountId, this.owner)
       .first<AccountRow>();
     return row ? toLifecycleSnapshot(row) : null;
   }
@@ -298,6 +328,7 @@ export class ModelProviderAccountStore {
       provider ? "accounts.provider = ?" : null,
       includeArchived ? null : "accounts.archived_at IS NULL",
       "accounts.auth_kind = 'subscription'",
+      "accounts.owner_user_id IS ?",
     ]
       .filter(Boolean)
       .join(" AND ");
@@ -309,7 +340,9 @@ export class ModelProviderAccountStore {
        WHERE ${qualified}
        ORDER BY accounts.provider, accounts.display_name, accounts.id`
     );
-    const result = await (provider ? statement.bind(provider) : statement).all<AccountRow>();
+    const result = await statement
+      .bind(...(provider ? [provider] : []), this.owner)
+      .all<AccountRow>();
     return result.results.map(toAccount);
   }
 
@@ -325,9 +358,10 @@ export class ModelProviderAccountStore {
       .prepare(
         `UPDATE model_provider_accounts
          SET display_name = ?, updated_by = ?, updated_at = ?
-         WHERE id = ? AND archived_at IS NULL AND auth_kind = 'subscription'`
+         WHERE id = ? AND archived_at IS NULL AND auth_kind = 'subscription'
+           AND owner_user_id IS ?`
       )
-      .bind(input.displayName, input.actorId ?? null, input.now ?? Date.now(), id)
+      .bind(input.displayName, input.actorId ?? null, input.now ?? Date.now(), id, this.owner)
       .run();
     return result.meta.changes > 0;
   }
@@ -343,9 +377,10 @@ export class ModelProviderAccountStore {
         `UPDATE model_provider_accounts
          SET status = ?, updated_by = ?, updated_at = ?,
              lifecycle_version = lifecycle_version + 1
-         WHERE id = ? AND archived_at IS NULL AND auth_kind = 'subscription'`
+         WHERE id = ? AND archived_at IS NULL AND auth_kind = 'subscription'
+           AND owner_user_id IS ?`
       )
-      .bind(status, actorId, now, id)
+      .bind(status, actorId, now, id, this.owner)
       .run();
     return result.meta.changes > 0;
   }
@@ -385,9 +420,10 @@ export class ModelProviderAccountStore {
         `UPDATE model_provider_accounts
          SET archived_at = ?, updated_by = ?, updated_at = ?,
              lifecycle_version = lifecycle_version + 1
-         WHERE id = ? AND archived_at IS NULL AND auth_kind = 'subscription'`
+         WHERE id = ? AND archived_at IS NULL AND auth_kind = 'subscription'
+           AND owner_user_id IS ?`
       )
-      .bind(now, actorId, now, id)
+      .bind(now, actorId, now, id, this.owner)
       .run();
     return result.meta.changes > 0;
   }

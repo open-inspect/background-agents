@@ -43,6 +43,18 @@ const COUNT_EFFECTS: Record<UserMergeCountKey, CountEffect> = {
     "model provider connection",
     "model provider connections"
   ),
+  personalProviderAccountsRepointed: moved(
+    "personal provider connection",
+    "personal provider connections"
+  ),
+  personalProviderDefaultsRepointed: REATTRIBUTED,
+  personalProviderDefaultsRebound: REATTRIBUTED,
+  personalProviderSessionsRebound: REATTRIBUTED,
+  personalProviderAccountsDeduped: DUPLICATE,
+  personalProviderDefaultsDeduped: {
+    kind: "replaced_setting",
+    label: "personal provider defaults",
+  },
   memoryAuthorsRepointed: REATTRIBUTED,
   memoryRevisionAuthorsRepointed: REATTRIBUTED,
   memoryDecidersRepointed: REATTRIBUTED,
