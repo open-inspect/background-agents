@@ -420,6 +420,25 @@ describe("distinct Modal backend identities", () => {
     );
 
     it.each([
+      ["a 502", new ModalApiError("Modal API error: 502 ", 502, undefined, "")],
+      ["a lost response", new Error("response lost")],
+    ])(
+      "keeps a modal-vm save unknown when %s is followed by an edge refusal",
+      async (_name, first) => {
+        const { client, provider } = fixture("modal-vm");
+        client.snapshotSandbox.mockRejectedValueOnce(first).mockRejectedValueOnce(edgeRefusal());
+
+        const failure = await provider.takeSnapshot(snapshot).then(
+          () => undefined,
+          (e: unknown) => e
+        );
+        expect(client.snapshotSandbox).toHaveBeenCalledTimes(2);
+        expect(failure).toBeDefined();
+        expect(failure).not.toBeInstanceOf(SandboxSnapshotNotDeliveredError);
+      }
+    );
+
+    it.each([
       ["an unmarked 530", new ModalApiError("Modal API error: 530 ", 530, undefined, "")],
       [
         "a 502",

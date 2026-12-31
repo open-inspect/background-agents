@@ -155,7 +155,8 @@ async function modalEndpointUrl(
   apiUrl: string | undefined
 ): Promise<string> {
   if (apiUrl) return `${apiUrl.replace(/\/+$/, "")}/${functionName}`;
-  const source = buildModalWorkspaceSlug(workspace, environmentWebSuffix);
+  // Modal normalizes the source to lowercase before it shortens and hashes the label.
+  const source = buildModalWorkspaceSlug(workspace, environmentWebSuffix).toLowerCase();
   const label = await shortenModalEndpointLabel(`${source}--${MODAL_APP_NAME}-${functionName}`);
   return `https://${label}.modal.run`;
 }

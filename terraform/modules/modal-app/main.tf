@@ -5,7 +5,7 @@
 locals {
   # Combine all secrets for the create-secrets script
   secrets_json         = jsonencode(var.secrets)
-  modal_workspace_slug = var.modal_environment_web_suffix == "" ? var.workspace : "${var.workspace}-${var.modal_environment_web_suffix}"
+  modal_workspace_slug = lower(var.modal_environment_web_suffix == "" ? var.workspace : "${var.workspace}-${var.modal_environment_web_suffix}")
 
   # Modal serves a web endpoint whose host label is longer than 63 characters at
   # label[:56] + "-" + sha256(label)[:6]; the unshortened host does not resolve.

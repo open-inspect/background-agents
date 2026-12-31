@@ -228,6 +228,15 @@ describe("ModalClient", () => {
       ).toBe("https://tidewater-robotics-lab-prod-e--open-inspect-api-snapshot-d96831.modal.run");
     });
 
+    it("lowercases a mixed-case workspace before hashing, as Modal does", async () => {
+      expect(
+        await urlCalledBy(
+          createModalClient("secret", "Tidewater-Robotics", "lab-prod-eu1"),
+          "createSandbox"
+        )
+      ).toBe("https://tidewater-robotics-lab-prod-eu1--open-inspect-api-create-b69192.modal.run");
+    });
+
     it("shortens every over-long function host and leaves short ones alone", async () => {
       const client = createModalClient("secret", "tidewater-robotics", "lab-prod-eu1");
       const urls: Record<string, string> = {};

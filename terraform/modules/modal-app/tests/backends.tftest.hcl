@@ -74,3 +74,14 @@ run "health_label_over_63_characters_is_shortened_like_modal" {
     error_message = "The health endpoint host must be shortened when its label exceeds 63 characters."
   }
 }
+run "mixed_case_workspace_is_lowercased_before_hashing" {
+  command = plan
+  variables {
+    workspace                    = "Tidewater-Robotics"
+    modal_environment_web_suffix = "lab-prod-eu1"
+  }
+  assert {
+    condition     = output.api_create_sandbox_url == "https://tidewater-robotics-lab-prod-eu1--open-inspect-api-create-b69192.modal.run"
+    error_message = "Modal lowercases the workspace before it shortens and hashes the host label."
+  }
+}

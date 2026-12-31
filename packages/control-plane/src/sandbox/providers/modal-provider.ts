@@ -335,6 +335,7 @@ export class ModalSandboxProvider implements SandboxProvider, ModalImageBuildPro
    * Take a filesystem snapshot of the sandbox.
    */
   async takeSnapshot(config: SnapshotConfig): Promise<SnapshotResult> {
+    let retried = false;
     try {
       const request = {
         providerObjectId: config.providerObjectId,
@@ -357,6 +358,7 @@ export class ModalSandboxProvider implements SandboxProvider, ModalImageBuildPro
           isModalRequestUndelivered(error)
         )
           throw error;
+        retried = true;
         result = await this.client.snapshotSandbox(request, config.correlation);
       }
 
@@ -379,7 +381,8 @@ export class ModalSandboxProvider implements SandboxProvider, ModalImageBuildPro
         sourceObjectId: result.sourceObjectId,
       };
     } catch (error) {
-      if (isModalRequestUndelivered(error)) {
+      // After a retry the first request may still have started a capture.
+      if (!retried && isModalRequestUndelivered(error)) {
         throw new SandboxSnapshotNotDeliveredError(
           `Snapshot request did not reach Modal (HTTP ${error.status}): ${error.message}`,
           error
