@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createExecutionContext, env } from "cloudflare:test";
 import { createProviderApiKey } from "../../src/db/provider-api-keys";
 import { ProviderDefaultStore } from "../../src/db/provider-account-defaults";
+import { SessionInternalPaths } from "../../src/session/contracts";
 import { cleanD1Tables } from "./cleanup";
 import {
   initNamedSession,
@@ -55,14 +56,14 @@ async function openAISession(authMode: "provider_account" | "api_key" = "provide
         : [],
   });
   await seedSandboxAuth(stub, { authToken: "sandbox-token", sandboxId: "sandbox-1" });
-  const ask = (body: unknown, provider = "openai") =>
+  const ask = (body: unknown, provider = "openai", routeEnv = env) =>
     routeRequest(
       new Request(`http://localhost/sessions/${name}/provider-auth/${provider}/api-key-fallback`, {
         method: "POST",
         headers: { Authorization: "Bearer sandbox-token", "Content-Type": "application/json" },
         body: JSON.stringify(body),
       }),
-      env,
+      routeEnv,
       createExecutionContext()
     );
   const request = async (estimateUsd: number | null = 1) =>
@@ -220,6 +221,64 @@ describe("API key fallback", () => {
     const response = await session.ask({ type: "request_key" });
     expect(response.status).toBe(409);
     expect(await response.text()).not.toContain("sk-fallback-secret");
+  });
+
+  it.each([
+    ["disabled", "status = 'disabled'"],
+    ["waiting for a reconnect", "status = 'reconnect_required'"],
+    ["archived", "archived_at = 1"],
+  ])("refuses a session whose account is %s", async (_state, change) => {
+    await seedOpenAI();
+    await setLimit(5);
+    const session = await openAISession();
+    const { requestId } = await session.request(1);
+    await env.DB.prepare(
+      "DELETE FROM model_provider_account_defaults WHERE provider = 'openai'"
+    ).run();
+    await env.DB.prepare(`UPDATE model_provider_accounts SET ${change} WHERE id = ?`)
+      .bind(ACCOUNT_ID)
+      .run();
+
+    const answer = await session.ask({
+      type: "request_key",
+      estimateUsd: 1,
+      costs: [{ requestId, costUsd: 0.5 }],
+    });
+    expect(await answer.json()).toEqual({ granted: false, message: null });
+    expect((await readSettings()).spentTodayUsd).toBe(0.5);
+  });
+
+  it("releases the reservation when the switch cannot be delivered", async () => {
+    await seedOpenAI();
+    await setLimit(1);
+    const session = await openAISession();
+    const failing = (stub: DurableObjectStub) =>
+      new Proxy(stub, {
+        get(target, property) {
+          if (property !== "fetch") return Reflect.get(target, property);
+          return async (request: Request) => {
+            if (new URL(request.url).pathname === SessionInternalPaths.apiKeyFallback) {
+              throw new Error("runtime unreachable");
+            }
+            return target.fetch(request);
+          };
+        },
+      });
+    const SESSION = new Proxy(env.SESSION, {
+      get(target, property) {
+        if (property === "get") return (id: DurableObjectId) => failing(target.get(id));
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    const answer = await session.ask({ type: "request_key", estimateUsd: 1 }, "openai", {
+      ...env,
+      SESSION,
+    });
+    expect(answer.status).toBe(503);
+    expect((await readSettings()).spentTodayUsd).toBe(0);
+    expect(await session.request(1)).toMatchObject({ granted: true });
   });
 
   it("refuses other providers and people without permission", async () => {

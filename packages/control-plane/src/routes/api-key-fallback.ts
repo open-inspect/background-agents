@@ -17,9 +17,11 @@ import {
 import { z } from "zod";
 import { generateId } from "../auth/crypto";
 import { ApiKeyFallbackStore } from "../db/api-key-fallback";
+import { ModelProviderAccountStore } from "../db/model-provider-accounts";
 import { readProviderApiKey } from "../db/provider-api-keys";
 import { SessionIndexStore } from "../db/session-index";
 import { createLogger } from "../logger";
+import { providerAccountIneligibility } from "../model-provider-accounts/account-lifecycle-policy";
 import { credentialFieldsToEnv } from "../model-providers/credential-env";
 import { admit, dispatch } from "../routing/admit";
 import type { ControlPlaneHonoEnv } from "../routing/hono-env";
@@ -181,6 +183,10 @@ async function handleSandboxRequest(
     });
     return json({ granted: false, message });
   };
+  // A disabled or archived account gets no new access, and the key standing in for it is access.
+  const account = await new ModelProviderAccountStore(ctx.db).getById(binding.providerAccountId);
+  const ineligibility = account ? providerAccountIneligibility(account, "active_use") : "missing";
+  if (ineligibility) return refuse(`account_${ineligibility}`, null);
   const dailyLimitUsd = await store.getDailyLimit(FALLBACK_PROVIDER);
   // Without a message the sandbox shows the provider's own usage-limit error, as with no fallback.
   if (dailyLimitUsd === null) return refuse("off", null);
@@ -209,8 +215,16 @@ async function handleSandboxRequest(
     to: "api_key",
     sandboxId: ctx.principal.sandboxId ?? "",
     resetsAt: body.resetsAt,
+  }).catch((cause: unknown) => {
+    logger.error("api_key_fallback.record_failed", {
+      event: "api_key_fallback.record_failed",
+      session_id: sessionId,
+      error: cause instanceof Error ? cause : String(cause),
+    });
+    return null;
   });
-  if (!recorded.ok) {
+  // The sandbox never learns this request's id, so only this side can release its reservation.
+  if (!recorded?.ok) {
     await store.settle(requestId, sessionId, 0);
     return error("Could not record the API key fallback", 503);
   }

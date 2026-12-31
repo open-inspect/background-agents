@@ -117,8 +117,9 @@ The API key fallback is granted the same way. When ChatGPT answers that the usag
 the runtime plugin asks `POST /sessions/:id/provider-auth/openai/api-key-fallback` before each
 request it sends with the key. The control plane checks the daily limit and reserves the request's
 estimated cost in one step, records the switch on the session, and only then returns the default API
-key, so a session whose account never reaches its limit never receives it. The plugin reports what a
-request cost before it asks for the next one.
+key. The control plane takes the plugin's word that the limit was reached: while the fallback is on,
+any running session on a connected account could ask for the key, within the daily limit. The plugin
+reports what a request cost before it asks for the next one.
 
 Children inherit their parent's pinned provider authentication. Disabling or archiving an account
 blocks future broker calls, but an access token already issued to a running sandbox remains usable
