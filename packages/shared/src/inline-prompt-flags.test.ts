@@ -46,6 +46,23 @@ describe("parseInlinePromptFlags", () => {
     });
   });
 
+  it.each(["\t", "\n", "\r\n", "\u00a0"])("accepts %j as a delimiter", (delimiter) => {
+    const prompt = ["!model", "null/model", "!reasoning", "high", "fix it"].join(delimiter);
+    expect(parseInlinePromptFlags(prompt)).toEqual({
+      ok: true,
+      text: "fix it",
+      options: { model: "null/model", reasoningEffort: "high" },
+    });
+  });
+
+  it("requires a delimiter after the flag name", () => {
+    expect(parseInlinePromptFlags("!modelnull/model fix it")).toEqual({
+      ok: true,
+      text: "!modelnull/model fix it",
+      options: {},
+    });
+  });
+
   it("rejects missing and duplicate values", () => {
     expect(parseInlinePromptFlags("!model")).toEqual({
       ok: false,

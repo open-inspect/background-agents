@@ -15,49 +15,26 @@ export const EMPTY_INLINE_PROMPT_OPTIONS: InlinePromptOptions = {};
 export type ParseInlinePromptFlagsResult =
   { ok: true; text: string; options: InlinePromptOptions } | { ok: false; error: string };
 
-const FLAG_NAMES = ["model", "reasoning"] as const;
-type FlagName = (typeof FLAG_NAMES)[number];
-
-function readFlag(text: string): { name: FlagName; value: string; length: number } | null {
-  for (const name of FLAG_NAMES) {
-    const colonPrefix = `!${name}:`;
-    if (text.startsWith(colonPrefix)) {
-      const value = text.slice(colonPrefix.length).match(/^\S*/)?.[0] ?? "";
-      return { name, value, length: colonPrefix.length + value.length };
-    }
-
-    const spacePrefix = `!${name}`;
-    if (text === spacePrefix || text.startsWith(`${spacePrefix} `)) {
-      const afterName = text.slice(spacePrefix.length);
-      const whitespaceLength = afterName.match(/^\s*/)?.[0].length ?? 0;
-      const value = afterName.slice(whitespaceLength).match(/^\S*/)?.[0] ?? "";
-      return {
-        name,
-        value,
-        length: spacePrefix.length + whitespaceLength + value.length,
-      };
-    }
-  }
-  return null;
-}
+// A flag name, then ":" or whitespace (or nothing at all), then its value.
+const FLAG_PATTERN = /^!(model|reasoning)(?::|\s+|$)(\S*)/;
 
 /** Parse a contiguous prefix of model and reasoning flags. */
 export function parseInlinePromptFlags(text: string): ParseInlinePromptFlagsResult {
   let remaining = text.trimStart();
   const options: InlinePromptOptions = {};
 
-  while (remaining) {
-    const flag = readFlag(remaining);
-    if (!flag) break;
-    if (!flag.value || flag.value.startsWith("!")) {
-      return { ok: false, error: `The !${flag.name} flag requires a value.` };
+  let match: RegExpExecArray | null;
+  while ((match = FLAG_PATTERN.exec(remaining))) {
+    const [flag, name, value] = match;
+    if (!value || value.startsWith("!")) {
+      return { ok: false, error: `The !${name} flag requires a value.` };
     }
 
-    const field = flag.name === "model" ? "model" : "reasoningEffort";
+    const field = name === "model" ? "model" : "reasoningEffort";
     if (options[field]) {
-      return { ok: false, error: `The !${flag.name} flag can only be specified once.` };
+      return { ok: false, error: `The !${name} flag can only be specified once.` };
     }
-    options[field] = flag.value;
+    options[field] = value;
     remaining = remaining.slice(flag.length).trimStart();
   }
 
