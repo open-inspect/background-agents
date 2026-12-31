@@ -134,7 +134,7 @@ describe("POST /integration-settings/github/app-configuration/check", () => {
       eventTypes: [],
       commitStatusAutomations: false,
     });
-    mocks.getAdmissionPolicy.mockResolvedValue({ revision: 0, rules: emptyAdmissionRules() });
+    mocks.getAdmissionPolicy.mockResolvedValue({ version: 0, value: emptyAdmissionRules() });
     mocks.readCachedRepositories.mockResolvedValue([]);
     mocks.introspect.mockResolvedValue({ ok: true, snapshot: snapshot() });
   });
@@ -177,7 +177,7 @@ describe("POST /integration-settings/github/app-configuration/check", () => {
   ])(
     "reports the organization subscription that %s organization rule makes worth having",
     async (_source, envOverrides, managedRules) => {
-      mocks.getAdmissionPolicy.mockResolvedValue({ revision: 1, rules: managedRules });
+      mocks.getAdmissionPolicy.mockResolvedValue({ version: 1, value: managedRules });
       const withoutOrganization = snapshot();
       withoutOrganization.installation!.events = GRANTED.events.filter(
         (event) => event !== "organization"

@@ -63,23 +63,18 @@ afterAll(() => {
 
 beforeEach(async () => {
   await cleanD1Tables();
-  // A test may delete or rewrite the singleton policy row; start each one from the seeded state.
-  await env.DB.prepare(
-    `INSERT OR REPLACE INTO workspace_admission_policy
-       (id, schema_version, revision, rules_json)
-     VALUES (1, 1, 0, ?)`
-  )
-    .bind(
-      JSON.stringify({
-        allowedGitHubUsers: [],
-        allowedEmails: [],
-        allowedEmailDomains: [],
-        allowedGitHubOrganizations: [],
-      })
-    )
-    .run();
   membershipStatus = "active";
 });
+
+/** Store the managed sign-in rules document as is, so a test can also save one that cannot be read. */
+async function saveAdmissionRules(valueJson: string): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at)
+     VALUES ('security', 'admission_rules', ?, 1, 0, 0)`
+  )
+    .bind(valueJson)
+    .run();
+}
 
 async function signedWebRequest(
   bindings: Bindings,
@@ -278,18 +273,14 @@ describe("POST /internal/github-organization-member-removed", () => {
       ALLOWED_GITHUB_ORGS: "",
       ALLOWED_EMAILS: "recovery@example.com",
     };
-    await env.DB.prepare(
-      "UPDATE workspace_admission_policy SET rules_json = ?, revision = revision + 1 WHERE id = 1"
-    )
-      .bind(
-        JSON.stringify({
-          allowedGitHubUsers: [],
-          allowedEmails: [],
-          allowedEmailDomains: [],
-          allowedGitHubOrganizations: ["acme"],
-        })
-      )
-      .run();
+    await saveAdmissionRules(
+      JSON.stringify({
+        allowedGitHubUsers: [],
+        allowedEmails: [],
+        allowedEmailDomains: [],
+        allowedGitHubOrganizations: ["acme"],
+      })
+    );
     const userId = await signInAsOctocat(settingsPolicy);
     membershipStatus = "removed";
 
@@ -362,7 +353,7 @@ describe("POST /internal/github-organization-member-removed", () => {
 
   it("suspends nobody when the admission policy is unreadable", async () => {
     const userId = await signInAsOctocat(ORG_ONLY_POLICY);
-    await env.DB.prepare("DELETE FROM workspace_admission_policy WHERE id = 1").run();
+    await saveAdmissionRules("not json");
     membershipStatus = "removed";
 
     const response = await reportRemoval(ORG_ONLY_POLICY);

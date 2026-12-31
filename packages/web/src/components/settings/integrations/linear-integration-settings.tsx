@@ -25,18 +25,18 @@ import {
   checkHarnessCompatibility,
   getHarnessCapabilities,
   getHarnessLabel,
-  getHarnessReasoningConfig,
   getValidHarnessOrDefault,
-  isValidHarnessReasoningEffort,
-  reconcileProviderSelectionsForHarness,
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
 import { useEnabledModels } from "@/hooks/use-enabled-models";
+import { useAgentConfigContext } from "@/hooks/use-auth-connections";
 import {
-  selectableModelOptionsForHarness,
-  shouldClearModelForHarness,
-} from "@/lib/session-harness";
+  resolveAgentConfig,
+  type AgentConfigContext,
+  type AgentSelection,
+} from "@/lib/auth-connections";
+import { shouldClearModelForHarness } from "@/lib/session-harness";
 import type { ProviderConnection } from "@open-inspect/shared/model-providers";
 import { browserApiFetch } from "@/lib/browser-api-fetch";
 import { IntegrationSettingsSkeleton } from "./integration-settings-skeleton";
@@ -47,9 +47,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -63,15 +61,18 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { ModelReasoningDefaultsFields } from "./model-reasoning-defaults-fields";
-import { HarnessSelect } from "./harness-select";
+import { AgentConfigFields } from "@/components/agent-config-fields";
+import {
+  NoSelectableModelsNotice,
+  UNCONNECTED_DEFAULT_CONSEQUENCE,
+  UnconnectedModelNotice,
+} from "@/components/model-provider-connection-notice";
 import { useCurrentUserAuthorization } from "@/hooks/use-current-user-authorization";
 import { AddRepositoryOverride } from "../add-repository-override";
 import { RepositoryScopeSelector } from "./repository-scope-selector";
-import { UnconnectedModelSelectItem } from "./unconnected-model-select-item";
-import { UNCONNECTED_DEFAULT_CONSEQUENCE } from "./model-reasoning-defaults-fields";
 import {
-  IntegrationProviderAuthFields,
+  ClassificationProviderAuthField,
+  classificationOnlyPinProvider,
   providerSelectionsForHarness,
   savedProviderSelections,
 } from "./integration-provider-auth-fields";
@@ -84,7 +85,6 @@ import {
 
 const GLOBAL_SETTINGS_KEY = "/api/integration-settings/linear";
 const REPO_SETTINGS_KEY = "/api/integration-settings/linear/repos";
-const INHERIT_MODEL_VALUE = "__inherit__";
 
 interface GlobalResponse {
   settings: LinearGlobalConfig | null;
@@ -179,6 +179,7 @@ export function LinearIntegrationSettings() {
             inheritedHarness={getValidHarnessOrDefault(settings?.defaults?.harness)}
             inheritedModel={settings?.defaults?.model}
             inheritedReasoningEffort={settings?.defaults?.reasoningEffort}
+            inheritedProviderSelections={settings?.defaults?.providerSelections}
           />
         </fieldset>
       </SettingsCardSection>
@@ -254,6 +255,23 @@ function GlobalSettingsSection({
     setUnboundChannels(settings?.defaults?.unboundChannels ?? DEFAULT_LINEAR_UNBOUND_CHANNELS);
   }, [settings, dirty, saving]);
 
+  const classificationPinProvider = classificationOnlyPinProvider(
+    harness,
+    classificationModel,
+    model
+  );
+  const { context, connectionsLoading } = useAgentConfigContext({
+    enabledModelOptions,
+    providerConnections,
+    keepPinsFor: classificationPinProvider ? [classificationPinProvider] : undefined,
+  });
+  const selection: AgentSelection = {
+    harness,
+    model,
+    reasoningEffort: effort,
+    providerSelections,
+  };
+  const hasAuthProvider = resolveAgentConfig(selection, context).provider !== undefined;
   const isConfigured = settings !== null && settings !== undefined;
   const harnessNeedsModel = getHarnessCapabilities(harness).modelFamilies !== "any";
   const invalidModelSelection =
@@ -435,84 +453,68 @@ function GlobalSettingsSection({
           </Select>
         </div>
 
-        <div className="mb-4">
-          <label
-            htmlFor="linear-harness"
-            className="block text-sm font-medium text-foreground mb-2"
-          >
-            Agent harness
-          </label>
-          <p id="linear-harness-help" className="text-xs text-muted-foreground mb-2">
-            Harness for new Linear sessions; running sessions keep theirs. Claude Agent runs
-            Anthropic models only. Linear refuses to launch a session whose resolved model its
-            harness cannot run, including model labels and user preferences. Claude Agent sessions
-            use the default Claude account when it is the Default connection in Model Providers, and
-            the Anthropic API key otherwise.
-          </p>
-          <HarnessSelect
-            id="linear-harness"
-            describedBy="linear-harness-help"
-            className="w-full sm:w-96"
-            value={harness}
-            onChange={(nextHarness = DEFAULT_HARNESS) => {
-              setHarness(nextHarness);
-              setProviderSelections((current) =>
-                reconcileProviderSelectionsForHarness(nextHarness, current)
-              );
-              if (shouldClearModelForHarness(nextHarness, model)) {
-                setModel("");
-                setEffort("");
-              } else if (
-                model &&
-                effort &&
-                !isValidHarnessReasoningEffort(nextHarness, model, effort)
-              ) {
-                setEffort("");
-              }
-              setClassificationError(null);
-              setDirty(true);
-              setError("");
-            }}
-          />
-        </div>
-
-        <ModelReasoningDefaultsFields
-          model={model}
-          harness={harness}
-          reasoningEffort={effort}
-          enabledModelOptions={enabledModelOptions}
-          modelRequired={harnessNeedsModel}
-          providerConnections={providerConnections}
-          onChange={(nextModel, nextEffort) => {
-            setModel(nextModel);
-            setEffort(nextEffort);
+        <AgentConfigFields
+          variant="global"
+          layout="stack"
+          idPrefix="linear"
+          selection={selection}
+          context={context}
+          connectionsLoading={connectionsLoading}
+          modelsLoading={modelsLoading}
+          disabled={!canManageGlobal || saving}
+          providerHelp="How Linear sessions authenticate with their model provider. Choose a connection to set the agent harness, model and reasoning effort below; System default leaves all of them to the system. The default connection follows the provider's Default connection in Model Providers."
+          harnessHelp="Harness for new Linear sessions, among those that can use the connection; running sessions keep theirs. Claude Agent runs Anthropic models only. Linear refuses to launch a session whose resolved model its harness cannot run, including model labels and user preferences. Claude Agent sessions use the default Claude account when it is the Default connection in Model Providers, and the Anthropic API key otherwise."
+          modelHelp="Model for new Linear sessions, from the provider above."
+          onChange={(next) => {
+            const nextHarness = next.harness ?? DEFAULT_HARNESS;
+            setHarness(nextHarness);
+            setModel(next.model);
+            setEffort(next.reasoningEffort);
+            setProviderSelections(next.providerSelections);
             setClassificationError(null);
             setDirty(true);
             setError("");
           }}
         />
+        {providerConnections && (
+          <NoSelectableModelsNotice
+            harness={harness}
+            enabledModelOptions={enabledModelOptions}
+            providerConnections={providerConnections}
+            className="mb-4 text-xs text-destructive"
+          />
+        )}
+        <UnconnectedModelNotice
+          model={model}
+          harness={harness}
+          providerConnections={providerConnections}
+          consequence={UNCONNECTED_DEFAULT_CONSEQUENCE}
+          className="mb-4 text-xs text-warning"
+        />
         {invalidModelSelection && (
           <p className="text-xs text-destructive mb-4">
             Choose a default model {getHarnessLabel(harness)} can run.
+            {!hasAuthProvider && " Choose an authentication provider first."}
           </p>
         )}
 
-        <div className="mb-4">
-          <p className="block text-sm font-medium text-foreground mb-2">Authentication</p>
-          <IntegrationProviderAuthFields
-            harness={harness}
-            value={providerSelections}
-            classificationModel={classificationModel}
-            disabled={!canManageGlobal || saving}
-            description="How each provider authenticates Linear sessions. Default follows the provider's Default connection in Model Providers. A pin the session's harness cannot use, such as after a model label picks another harness, falls back to Default."
-            onChange={(next) => {
-              setProviderSelections(next);
-              setClassificationError(null);
-              setDirty(true);
-              setError("");
-            }}
-          />
-        </div>
+        {classificationPinProvider && (
+          <div className="mb-4">
+            <ClassificationProviderAuthField
+              harness={harness}
+              value={providerSelections}
+              classificationModel={classificationModel}
+              sessionModel={model}
+              disabled={!canManageGlobal || saving}
+              onChange={(next) => {
+                setProviderSelections(next);
+                setClassificationError(null);
+                setDirty(true);
+                setError("");
+              }}
+            />
+          </div>
+        )}
 
         <div className="grid sm:grid-cols-2 gap-2 mb-4">
           <label className="flex items-center justify-between px-3 py-2 border border-border rounded-sm cursor-pointer hover:bg-muted/50 transition text-sm">
@@ -636,6 +638,7 @@ function RepoOverridesSection({
   inheritedHarness,
   inheritedModel,
   inheritedReasoningEffort,
+  inheritedProviderSelections,
 }: {
   overrides: RepoSettingsEntry[];
   availableRepos: EnrichedRepository[];
@@ -644,8 +647,13 @@ function RepoOverridesSection({
   inheritedHarness: HarnessId;
   inheritedModel: string | undefined;
   inheritedReasoningEffort: string | undefined;
+  inheritedProviderSelections: ModelProviderSelections | undefined;
 }) {
   const [addingRepo, setAddingRepo] = useState("");
+  const { context, connectionsLoading } = useAgentConfigContext({
+    enabledModelOptions,
+    providerConnections,
+  });
 
   const overriddenRepos = new Set(overrides.map((o) => o.repo));
   const availableForOverride = availableRepos.filter(
@@ -688,11 +696,12 @@ function RepoOverridesSection({
             <RepoOverrideRow
               key={entry.repo}
               entry={entry}
-              enabledModelOptions={enabledModelOptions}
-              providerConnections={providerConnections}
+              context={context}
+              connectionsLoading={connectionsLoading}
               inheritedHarness={inheritedHarness}
               inheritedModel={inheritedModel}
               inheritedReasoningEffort={inheritedReasoningEffort}
+              inheritedProviderSelections={inheritedProviderSelections}
             />
           ))}
         </div>
@@ -714,24 +723,25 @@ function RepoOverridesSection({
 
 function RepoOverrideRow({
   entry,
-  enabledModelOptions,
-  providerConnections,
+  context,
+  connectionsLoading,
   inheritedHarness,
   inheritedModel,
   inheritedReasoningEffort,
+  inheritedProviderSelections,
 }: {
   entry: RepoSettingsEntry;
-  enabledModelOptions: ModelCategory[];
-  providerConnections?: readonly ProviderConnection[];
+  context: AgentConfigContext;
+  connectionsLoading: boolean;
   inheritedHarness: HarnessId;
   inheritedModel: string | undefined;
   inheritedReasoningEffort: string | undefined;
+  inheritedProviderSelections: ModelProviderSelections | undefined;
 }) {
+  const { providerConnections } = context;
   const [harness, setHarness] = useState(entry.settings.harness);
   // A repository's selections replace the global ones as a whole.
-  const [authMode, setAuthMode] = useState<"global" | "override">(
-    entry.settings.providerSelections !== undefined ? "override" : "global"
-  );
+  const [authOverride, setAuthOverride] = useState(entry.settings.providerSelections !== undefined);
   const [providerSelections, setProviderSelections] = useState<ModelProviderSelections>(
     entry.settings.providerSelections ?? {}
   );
@@ -752,14 +762,6 @@ function RepoOverrideRow({
   const effectiveHarness = harness ?? inheritedHarness;
   const effectiveModel = model || inheritedModel;
   const effectiveEffort = effort || inheritedReasoningEffort;
-  const reasoningConfig = effectiveModel
-    ? getHarnessReasoningConfig(effectiveHarness, effectiveModel)
-    : undefined;
-  const reasoningEfforts = reasoningConfig?.efforts ?? [];
-  const visibleReasoningEfforts =
-    effort && !reasoningEfforts.some((value) => value === effort)
-      ? [effort, ...reasoningEfforts]
-      : reasoningEfforts;
   // Only explicit settings block saves; effective cross-level mismatches are
   // shown here and refused at launch.
   const harnessNeedsModel =
@@ -779,34 +781,14 @@ function RepoOverrideRow({
       )
     : null;
 
-  const handleHarnessChange = (newHarness: HarnessId | undefined) => {
-    setHarness(newHarness);
-    setProviderSelections((current) =>
-      reconcileProviderSelectionsForHarness(newHarness ?? inheritedHarness, current)
-    );
-    setDirty(true);
-
-    if (shouldClearModelForHarness(newHarness ?? inheritedHarness, model)) {
-      setModel("");
-      setEffort("");
-    } else if (
-      model &&
-      effort &&
-      !isValidHarnessReasoningEffort(newHarness ?? inheritedHarness, model, effort)
-    ) {
-      setEffort("");
-    }
+  const selection: AgentSelection = {
+    harness,
+    model,
+    reasoningEffort: effort,
+    providerSelections,
   };
-
-  const handleModelChange = (newModel: string) => {
-    const value = newModel === INHERIT_MODEL_VALUE ? "" : newModel;
-    setModel(value);
-    setDirty(true);
-
-    if (effort && (!value || !isValidHarnessReasoningEffort(effectiveHarness, value, effort))) {
-      setEffort("");
-    }
-  };
+  const hasAuthProvider =
+    resolveAgentConfig(selection, { ...context, inheritedHarness }).provider !== undefined;
 
   const handleSave = async () => {
     if (invalidModelSelection) return;
@@ -821,7 +803,7 @@ function RepoOverrideRow({
     if (harness) settings.harness = harness;
     if (model) settings.model = model;
     if (effort) settings.reasoningEffort = effort;
-    if (authMode === "override")
+    if (authOverride)
       settings.providerSelections = providerSelectionsForHarness(
         effectiveHarness,
         providerSelections
@@ -880,66 +862,36 @@ function RepoOverrideRow({
     <div className="grid gap-2 px-4 py-3 border border-border rounded-sm">
       <div className="text-sm font-medium text-foreground">{entry.repo}</div>
 
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2">
-        <HarnessSelect
-          density="compact"
-          value={harness}
-          onChange={handleHarnessChange}
-          inheritLabel={`Inherit (${getHarnessLabel(inheritedHarness)})`}
-        />
-
-        <Select
-          value={model || (harnessNeedsModel ? "" : INHERIT_MODEL_VALUE)}
-          onValueChange={handleModelChange}
-        >
-          <SelectTrigger density="compact" aria-label="Model">
-            <SelectValue placeholder="Choose a model" />
-          </SelectTrigger>
-          <SelectContent>
-            {!harnessNeedsModel && (
-              <SelectItem value={INHERIT_MODEL_VALUE}>Use global model</SelectItem>
-            )}
-            <UnconnectedModelSelectItem
-              model={model}
-              harness={effectiveHarness}
-              providerConnections={providerConnections}
-            />
-            {selectableModelOptionsForHarness(
-              effectiveHarness,
-              enabledModelOptions,
-              providerConnections
-            ).map((group) => (
-              <SelectGroup key={group.category}>
-                <SelectLabel>{group.category}</SelectLabel>
-                {group.models.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>
-                    {m.name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select
-          value={effort}
-          onValueChange={(v) => {
-            setEffort(v);
+      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+        <AgentConfigFields
+          variant="override"
+          layout="compact"
+          idPrefix={`linear-repo-${entry.repo.replace(/[^a-z0-9]+/gi, "-")}`}
+          selection={selection}
+          context={context}
+          inheritedHarness={inheritedHarness}
+          authOverride={authOverride}
+          inheritedProviderSelections={inheritedProviderSelections ?? {}}
+          onReset={() => {
+            setHarness(undefined);
+            setModel("");
+            setEffort("");
+            setProviderSelections({});
+            setAuthOverride(false);
             setDirty(true);
           }}
-          disabled={!reasoningConfig}
-        >
-          <SelectTrigger density="compact" aria-label="Reasoning effort">
-            <SelectValue placeholder="Default effort" />
-          </SelectTrigger>
-          <SelectContent>
-            {visibleReasoningEfforts.map((value) => (
-              <SelectItem key={value} value={value}>
-                {value}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          connectionsLoading={connectionsLoading}
+          disabled={saving}
+          onChange={(next, change) => {
+            setHarness(next.harness);
+            setModel(next.model);
+            setEffort(next.reasoningEffort);
+            setProviderSelections(next.providerSelections);
+            if (change === "provider") setAuthOverride(true);
+            if (change === "provider-cleared") setAuthOverride(false);
+            setDirty(true);
+          }}
+        />
 
         <label className="flex items-center justify-between px-2 py-1 text-sm border border-border rounded-sm">
           <span>Tool updates</span>
@@ -976,36 +928,6 @@ function RepoOverrideRow({
         </label>
       </div>
 
-      <div className="grid gap-2">
-        <Select
-          value={authMode}
-          onValueChange={(value: "global" | "override") => {
-            setAuthMode(value);
-            setDirty(true);
-          }}
-        >
-          <SelectTrigger density="compact" className="w-56" aria-label="Authentication">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="global">Use global authentication</SelectItem>
-            <SelectItem value="override">Override authentication</SelectItem>
-          </SelectContent>
-        </Select>
-        {authMode === "override" && (
-          <IntegrationProviderAuthFields
-            harness={effectiveHarness}
-            value={providerSelections}
-            disabled={saving}
-            description="How each provider authenticates Linear sessions for this repository, in place of the global choice. Default follows the provider's Default connection in Model Providers."
-            onChange={(next) => {
-              setProviderSelections(next);
-              setDirty(true);
-            }}
-          />
-        )}
-      </div>
-
       <div className="flex items-center gap-2">
         <Button size="sm" onClick={handleSave} disabled={saving || !dirty || invalidModelSelection}>
           {saving ? "..." : "Save"}
@@ -1019,6 +941,7 @@ function RepoOverrideRow({
       {invalidModelSelection && (
         <p className="text-xs text-destructive">
           Choose a default model {getHarnessLabel(effectiveHarness)} can run for this repository.
+          {!hasAuthProvider && " Choose an authentication provider first."}
           {harnessNeedsModel &&
             " An explicit restricted harness requires a model at the same level."}
         </p>

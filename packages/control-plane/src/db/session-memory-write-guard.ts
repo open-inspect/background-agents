@@ -2,6 +2,7 @@ import { rolePermissionFragment } from "../authorization/permission-sql";
 import { unhandled } from "../memory/errors";
 import type { MemoryPartition } from "../memory/partition";
 import type { MemoryActor } from "../memory/types";
+import { personalMemoriesOff } from "./memory-preferences";
 import { sql, type SqlFragment } from "./sql-fragment";
 
 type AgentActor = Extract<MemoryActor, { kind: "agent" }>;
@@ -17,9 +18,7 @@ function sessionMayWrite(partition: MemoryPartition): SqlFragment {
       return sql`EXISTS (SELECT 1 FROM session_memory_manifests manifest
         WHERE manifest.session_id = s.id AND manifest.personal_owner_user_id = s.user_id
           AND manifest.personal_owner_user_id = ${partition.userId}
-          AND NOT EXISTS (SELECT 1 FROM memory_preferences preference
-            WHERE preference.user_id = manifest.personal_owner_user_id
-              AND preference.include_personal_memories = 0))
+          AND NOT ${personalMemoriesOff(sql`manifest.personal_owner_user_id`)})
         AND EXISTS (SELECT 1 FROM user_role_assignments ura JOIN roles r ON r.id = ura.role_id
           WHERE ura.user_id = s.user_id AND ${rolePermissionFragment("memories.manage_own")})`;
     case "repository":

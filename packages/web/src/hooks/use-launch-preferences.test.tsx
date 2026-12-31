@@ -112,10 +112,15 @@ describe("useLaunchPreferences", () => {
 
     expect(result.current.providerSelections).toEqual({});
     expect(storage.setItem).toHaveBeenCalledWith(PROVIDER_KEY, "{}");
-    act(() => result.current.handleHarnessChange("codex"));
-    act(() => result.current.handleModelChange(OPENAI_MODEL));
+    act(() =>
+      result.current.handleAgentSelectionChange({
+        harness: "codex",
+        model: OPENAI_MODEL,
+        reasoningEffort: "",
+        providerSelections: { openai: { mode: "api_key" } },
+      })
+    );
     act(() => result.current.handleReasoningEffortChange(undefined));
-    act(() => result.current.handleProviderSelectionChange("openai", { mode: "api_key" }));
     expect(result.current).toMatchObject({
       harness: "codex",
       selectedModel: OPENAI_MODEL,
@@ -280,14 +285,26 @@ describe("useLaunchPreferences", () => {
     expect(result.current.providerSelections).toEqual(pin);
   });
 
-  it("persists explicit provider changes and clearing a pin", () => {
+  it("applies a provider-first choice together: harness, model, effort and the pin", () => {
     const storage = memoryStorage({ [PROVIDER_KEY]: JSON.stringify(pin) });
     const { result } = renderHook(() => useLaunchPreferences(input, storage));
 
-    act(() => result.current.handleProviderSelectionChange("xai", { mode: "api_key" }));
-    expect(result.current.providerSelections).toEqual({ ...pin, xai: { mode: "api_key" } });
-    act(() => result.current.handleProviderSelectionChange("openai", undefined));
-    expect(result.current.providerSelections).toEqual({ xai: { mode: "api_key" } });
+    act(() =>
+      result.current.handleAgentSelectionChange({
+        harness: "codex",
+        model: OPENAI_MODEL,
+        reasoningEffort: "",
+        providerSelections: { xai: { mode: "api_key" } },
+      })
+    );
+
+    expect(result.current).toMatchObject({
+      harness: "codex",
+      selectedModel: OPENAI_MODEL,
+      providerSelections: { xai: { mode: "api_key" } },
+    });
+    expect(storage.getItem(HARNESS_KEY)).toBe("codex");
+    expect(storage.getItem(MODEL_KEY)).toBe(OPENAI_MODEL);
     expect(storage.getItem(PROVIDER_KEY)).toBe(JSON.stringify({ xai: { mode: "api_key" } }));
   });
 

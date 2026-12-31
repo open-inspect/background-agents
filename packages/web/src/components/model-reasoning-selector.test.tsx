@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as matchers from "@testing-library/jest-dom/matchers";
 import type { ModelCategory, ValidModel } from "@open-inspect/shared/models";
+import type { AuthConnection } from "@/lib/auth-connections";
 import { ModelReasoningSelector } from "./model-reasoning-selector";
 
 const mocks = vi.hoisted(() => ({ isMobile: false }));
@@ -56,7 +57,90 @@ const items = [
   },
 ] satisfies ModelCategory[];
 
+function connection(overrides: Partial<AuthConnection>): AuthConnection {
+  return {
+    id: "anthropic|key",
+    provider: "anthropic",
+    providerName: "Anthropic",
+    label: "API key",
+    mode: "api_key",
+    selection: undefined,
+    isDefault: false,
+    isDefaultKey: true,
+    harnesses: ["opencode", "claude"],
+    connected: true,
+    ...overrides,
+  };
+}
+
 describe("ModelReasoningSelector", () => {
+  it("puts the authentication provider first, grouped by provider, and shows the one in use", async () => {
+    const onChange = vi.fn();
+    const apiKey = connection({ isDefault: true });
+    const subscription = connection({
+      id: "anthropic|account|1",
+      label: "Claude",
+      mode: "provider_account",
+      harnesses: ["claude"],
+    });
+    const openai = connection({
+      id: "openai|key",
+      provider: "openai",
+      providerName: "OpenAI",
+    });
+    render(
+      <ModelReasoningSelector
+        selectedModel="anthropic/claude-sonnet-4-6"
+        reasoningEffort="high"
+        items={items}
+        onModelChange={vi.fn()}
+        onReasoningEffortChange={vi.fn()}
+        harness="opencode"
+        onHarnessChange={vi.fn()}
+        authProvider={{ connections: [apiKey, subscription, openai], value: apiKey, onChange }}
+      />
+    );
+
+    fireEvent.pointerDown(screen.getByRole("button", { name: /^Agent, model and effort/ }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    const rows = (await screen.findAllByRole("menuitem")).map((row) => row.textContent);
+    expect(rows.slice(0, 2)).toEqual(["ProviderAnthropic · API key", "AgentOpenCode"]);
+
+    const provider = screen.getByRole("menuitem", { name: /^Provider/ });
+    provider.focus();
+    fireEvent.keyDown(provider, { key: "ArrowRight" });
+    expect(await screen.findByText("Anthropic")).toBeVisible();
+    expect(screen.getByRole("menuitemradio", { name: "API key · Default" })).toBeChecked();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Claude" }));
+    expect(onChange).toHaveBeenCalledWith(subscription);
+  });
+
+  it("offers the provider choice as its own step on mobile", async () => {
+    mocks.isMobile = true;
+    const onChange = vi.fn();
+    const apiKey = connection({});
+    render(
+      <ModelReasoningSelector
+        selectedModel="anthropic/claude-sonnet-4-6"
+        reasoningEffort="high"
+        items={items}
+        onModelChange={vi.fn()}
+        onReasoningEffortChange={vi.fn()}
+        authProvider={{ connections: [apiKey], value: apiKey, onChange }}
+      />
+    );
+
+    fireEvent.pointerDown(screen.getByRole("button", { name: /^Model and effort/ }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Provider/ }));
+    expect(await screen.findByRole("menuitem", { name: "Back" })).toBeVisible();
+    expect(screen.getByRole("menuitemradio", { name: "API key" })).toBeChecked();
+  });
+
   it("combines the selected model and effort in one trigger", () => {
     render(
       <ModelReasoningSelector

@@ -13,6 +13,7 @@ import { z } from "zod";
 import { parseJsonStringArray } from "./json-columns";
 import { MAX_D1_QUERY_PARAMETERS } from "./query-limits";
 import type { SqlDatabase, SqlStatement } from "./sql-database";
+import { deleteScopeSettings } from "./settings-store";
 
 export interface EnvironmentRow {
   id: string;
@@ -250,6 +251,7 @@ export class EnvironmentStore {
            WHERE scope_kind = 'environment' AND scope_id = ? AND status IN ('building', 'ready')`
         )
         .bind(id),
+      deleteScopeSettings(this.db, { scope: "environment", id }),
       this.db.prepare("DELETE FROM environments WHERE id = ?").bind(id),
     ]);
     const envDelete = results[results.length - 1];

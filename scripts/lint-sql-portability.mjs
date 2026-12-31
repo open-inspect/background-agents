@@ -446,8 +446,8 @@ function main() {
   }
   if (stale.length > 0) {
     console.error(
-      `\nSQL portability: ${stale.length} stale baseline entr(ies) — lower the ` +
-        `count in scripts/sql-portability-baseline.json.\n`
+      `\nSQL portability: ${stale.length} stale baseline entr(ies) — remove them ` +
+        `from scripts/sql-portability-baseline.json.\n`
     );
     for (const entry of stale) console.error(`  ${entry}`);
   }

@@ -18,6 +18,7 @@ import {
 } from "@open-inspect/shared/types/automations";
 import { buildGitHubCommandCondition } from "@open-inspect/shared/triggers";
 import type { ProviderConnection } from "@open-inspect/shared/model-providers";
+import type { ModelProviderAccount } from "@open-inspect/shared/types/provider-accounts";
 import { DEFAULT_MODEL, TEST_MODELS } from "@open-inspect/shared/models";
 import { DEFAULT_HARNESS } from "@open-inspect/shared/harnesses";
 import { AutomationForm, type AutomationFormValues } from "./automation-form";
@@ -107,6 +108,7 @@ beforeEach(() => {
   enabledModelsValue = [TEST_MODELS.reasoning];
   loadingModelsValue = false;
   providerConnectionsValue = undefined;
+  providerAccountsValue = [];
 
   environmentsValue = [];
   reposValue = [
@@ -142,8 +144,12 @@ vi.mock("@/hooks/use-enabled-models", () => ({
     enabledModels: enabledModelsValue,
     enabledModelOptions: [
       {
-        category: "OpenAI",
-        models: [{ id: TEST_MODELS.reasoning, name: "Noop Reasoning", description: "Test model" }],
+        category: "Enabled",
+        models: enabledModelsValue.map((id) => ({
+          id,
+          name: id === TEST_MODELS.reasoning ? "Noop Reasoning" : id,
+          description: "Test model",
+        })),
       },
     ],
     providerConnections: providerConnectionsValue,
@@ -151,8 +157,15 @@ vi.mock("@/hooks/use-enabled-models", () => ({
   }),
 }));
 
+let providerAccountsValue: ModelProviderAccount[] = [];
 vi.mock("@/hooks/use-provider-accounts", () => ({
-  useProviderAccounts: () => ({ accounts: [], defaults: [], providers: [], loading: false }),
+  useProviderAccounts: () => ({
+    accounts: providerAccountsValue,
+    defaults: [],
+    defaultsKnown: true,
+    providers: [],
+    loading: false,
+  }),
 }));
 
 // The SlackChannelPicker (rendered for slack_channel conditions) lists channels via
@@ -193,6 +206,136 @@ async function chooseTeam(user: ReturnType<typeof userEvent.setup>, name: string
   await user.click(screen.getByRole("combobox", { name: "Team" }));
   await user.click(await screen.findByRole("option", { name }));
 }
+
+describe("automation authentication provider", () => {
+  const CLAUDE_ACCOUNT_ID = "c".repeat(32);
+  const claudeAccount: ModelProviderAccount = {
+    id: CLAUDE_ACCOUNT_ID,
+    provider: "anthropic",
+    displayName: "Work",
+    externalAccountId: null,
+    status: "active",
+    createdBy: null,
+    updatedBy: null,
+    lastVerifiedAt: null,
+    lastUsedAt: null,
+    createdAt: 1,
+    updatedAt: 1,
+    archivedAt: null,
+  };
+  const values = {
+    name: "Nightly",
+    instructions: "Check the build",
+    repositories: singleRepository,
+    triggerType: "schedule" as const,
+    scheduleCron: "0 9 * * *",
+    scheduleTz: "UTC",
+  };
+
+  beforeEach(() => {
+    enabledModelsValue = ["openai/gpt-5.6-sol", DEFAULT_MODEL];
+    providerConnectionsValue = [
+      { id: "openai", apiKey: true, subscription: false },
+      { id: "anthropic", apiKey: true, subscription: true },
+    ];
+    providerAccountsValue = [claudeAccount];
+  });
+
+  function renderEdit(initial: Partial<AutomationFormValues> = {}) {
+    const onSubmit = vi.fn();
+    const { container } = render(
+      <AutomationForm
+        mode="edit"
+        submitting={false}
+        onSubmit={onSubmit}
+        initialValues={{ ...values, model: DEFAULT_MODEL, ...initial }}
+      />
+    );
+    return { onSubmit, submit: () => fireEvent.submit(container.querySelector("form")!) };
+  }
+
+  it("comes before the agent, model and effort, and shows the connection in use", () => {
+    renderEdit();
+
+    const provider = screen.getByRole("combobox", { name: "Authentication provider" });
+    expect(provider).toHaveTextContent("Anthropic · API key");
+    const agent = screen.getByRole("combobox", { name: "Agent harness" });
+    expect(provider.compareDocumentPosition(agent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The per-provider pin pickers are gone: this one control replaces them.
+    expect(screen.queryByText("Provider authentication")).not.toBeInTheDocument();
+  });
+
+  it("moves the harness and model to the chosen provider and submits its pin", async () => {
+    const user = userEvent.setup();
+    const { onSubmit, submit } = renderEdit();
+
+    await user.click(screen.getByRole("combobox", { name: "Authentication provider" }));
+    await user.click(await screen.findByRole("option", { name: "Claude" }));
+    expect(screen.getByRole("combobox", { name: "Agent harness" })).toHaveTextContent(
+      "Claude Agent"
+    );
+    submit();
+
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      harness: "claude",
+      model: DEFAULT_MODEL,
+      providerSelections: {
+        anthropic: { mode: "provider_account", accountId: CLAUDE_ACCOUNT_ID },
+      },
+    });
+  });
+
+  it("switches to another provider's model and agent, and drops the first provider's pin", async () => {
+    const user = userEvent.setup();
+    const { onSubmit, submit } = renderEdit({
+      harness: "claude",
+      providerSelections: { anthropic: { mode: "provider_account", accountId: CLAUDE_ACCOUNT_ID } },
+    });
+    expect(screen.getByRole("combobox", { name: "Authentication provider" })).toHaveTextContent(
+      "Anthropic · Claude"
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Authentication provider" }));
+    // Each provider's key is its default; OpenAI is listed first.
+    await user.click((await screen.findAllByRole("option", { name: "API key · Default" }))[0]);
+    expect(screen.getByRole("combobox", { name: "Authentication provider" })).toHaveTextContent(
+      "OpenAI · API key"
+    );
+    submit();
+
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      harness: "opencode",
+      model: "openai/gpt-5.6-sol",
+      providerSelections: {},
+    });
+    expect(onSubmit.mock.calls[0][0].providerSelections).toEqual({});
+  });
+
+  it("offers only the agents the chosen connection can use", async () => {
+    const user = userEvent.setup();
+    renderEdit({
+      harness: "claude",
+      providerSelections: { anthropic: { mode: "provider_account", accountId: CLAUDE_ACCOUNT_ID } },
+    });
+
+    await user.click(screen.getByRole("combobox", { name: "Agent harness" }));
+    // A Claude subscription can only run on Claude Agent.
+    expect(within(screen.getByRole("listbox")).getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByRole("option", { name: "Claude Agent" })).toBeInTheDocument();
+  });
+
+  it("is locked while the form submits", () => {
+    render(
+      <AutomationForm
+        mode="edit"
+        submitting
+        onSubmit={vi.fn()}
+        initialValues={{ ...values, model: DEFAULT_MODEL }}
+      />
+    );
+    expect(screen.getByRole("combobox", { name: "Authentication provider" })).toBeDisabled();
+  });
+});
 
 describe("automation model provider connection", () => {
   const values = {
@@ -419,11 +562,10 @@ describe("automation cron submission", () => {
       },
     };
     const { rerender } = render(<AutomationForm {...props} submitting={false} />);
-    expect(screen.getByLabelText("OpenAI authentication")).toBeEnabled();
+    expect(screen.getByRole("combobox", { name: "Authentication provider" })).toBeEnabled();
 
     rerender(<AutomationForm {...props} submitting />);
-    expect(screen.getByLabelText("OpenAI authentication")).toBeDisabled();
-    expect(screen.getByLabelText("xAI authentication")).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: "Authentication provider" })).toBeDisabled();
   });
 
   it("retains and submits pins for all providers", () => {
@@ -2450,15 +2592,17 @@ describe("agent harness", () => {
     return { onSubmit, submit: () => fireEvent.submit(container.querySelector("form")!) };
   };
 
-  it("offers Codex alongside the existing harnesses", () => {
+  it("offers the harnesses that can use the chosen connection", () => {
     enabledModelsValue = ["openai/gpt-5.6-sol"];
     renderForm({ harness: "codex", model: "openai/gpt-5.6-sol" }, "edit");
     expect(screen.getByRole("combobox", { name: "Agent harness" })).toHaveTextContent("Codex");
     fireEvent.click(screen.getByRole("combobox", { name: "Agent harness" }));
     const picker = within(screen.getByRole("listbox"));
-    for (const name of ["OpenCode", "Claude Agent", "Codex"]) {
+    for (const name of ["OpenCode", "Codex"]) {
       expect(picker.getByRole("option", { name })).toBeInTheDocument();
     }
+    // Claude Agent cannot run OpenAI models, so the OpenAI connection does not offer it.
+    expect(picker.queryByRole("option", { name: "Claude Agent" })).not.toBeInTheDocument();
   });
 
   it("submits native Codex max with explicit API routing", () => {
@@ -2574,6 +2718,7 @@ describe("agent harness", () => {
       model: DEFAULT_MODEL,
       providerSelections: {},
     });
+    expect(onSubmit.mock.calls[0][0].providerSelections).toEqual({});
   });
 
   it("blocks submission and says so when the harness can run none of the enabled models", () => {
