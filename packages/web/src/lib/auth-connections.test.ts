@@ -187,14 +187,14 @@ describe("listAuthConnections", () => {
       ]);
     });
 
-    it("does not show the subscription as followed when no API key is stored", () => {
+    it("shows a disconnected default when no API key is stored and keeps the subscription selectable", () => {
       const connections = anthropicOf({
         unattended: true,
         providerStatuses: [{ id: "anthropic", subscription: null, apiKey: { configured: false } }],
       });
-      expect(connections.map((c) => [c.mode, c.isDefault])).toEqual([
-        ["default", true],
-        ["provider_account", false],
+      expect(connections.map((c) => [c.mode, c.isDefault, c.connected])).toEqual([
+        ["default", true, false],
+        ["provider_account", false, true],
       ]);
       expect(currentAuthConnection("anthropic", "claude", undefined, connections)?.mode).toBe(
         "default"

@@ -135,12 +135,14 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
     // not what they follow: choosing that subscription has to pin it.
     const followsApiKey = Boolean(sources.unattended && providerDefault?.unattendedUsesApiKey);
     const add = (
-      connection: Omit<AuthConnection, "provider" | "providerName" | "harnesses" | "connected">,
+      connection: Omit<AuthConnection, "provider" | "providerName" | "harnesses" | "connected"> & {
+        connected?: false;
+      },
       candidates: readonly HarnessId[]
     ) => {
       const harnesses = harnessesRunning(provider, candidates, enabledModels);
       if (harnesses.length > 0) {
-        connections.push({ ...connection, provider, providerName, harnesses, connected: true });
+        connections.push({ connected: true, ...connection, provider, providerName, harnesses });
       }
     };
 
@@ -213,11 +215,12 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
       add(
         {
           id: `${provider}|default`,
-          label: "Default connection",
+          label: "Not connected",
           mode: "default",
           selection: undefined,
           isDefault: true,
           isDefaultKey: false,
+          connected: false,
         },
         apiKeyHarnesses
       );
@@ -254,6 +257,7 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
       : [];
     if (
       (!defaultsKnown || unreadableSubscription) &&
+      !own.some((connection) => connection.mode === "default") &&
       (own.length > 0 || unreadableHarnesses.length > 0)
     ) {
       connections.splice(groupStart, 0, {
