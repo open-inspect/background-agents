@@ -39,7 +39,7 @@ async function hasGitHubOrganizationRules(env: Env, ctx: RequestContext): Promis
   const deployment = admissionPolicyConfigFromEnv(env);
   if (deployment.allowedGitHubOrganizations.length > 0) return true;
   try {
-    const managed = (await new AdmissionPolicyStore(ctx.db).get()).rules;
+    const managed = (await new AdmissionPolicyStore(ctx.db).get()).value;
     return mergeAdmissionRules(deployment, managed).allowedGitHubOrganizations.length > 0;
   } catch (e) {
     // An unreadable policy must not discard the settings and automation usage read beside it.

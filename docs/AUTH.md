@@ -818,7 +818,9 @@ new setting is a new key, so it needs no migration.
   `packages/control-plane/src/db/setting-definitions.ts` with its category, key, value schema, and
   default. Reading a setting that has no row returns its default at version 0; rows are only written
   by an edit, so a fresh deployment holds none. A row that fails its schema is an error (callers
-  decide how to fail), never a silent reset to the default.
+  decide how to fail), never a silent reset to the default. Two settings differ: a malformed
+  `models/enabled_models` value reads as the default model catalog rather than raising an error, and
+  `security/api_access_policy` is required, so a missing row throws instead of reading a default.
 - **Versions.** The first write creates the row at version 1 and each later change adds one. A
   definition is `versioned` by default: a writer names the version it read (0 for the default), a
   mismatch changes nothing, and the row cannot be deleted. Writers that must audit the change
@@ -881,11 +883,21 @@ compatibility, and intended login eligibility. Immediately before old-code rollb
 (or repeat the direct read) and confirm the managed rules, any recorded revision, and the deployed
 union are unchanged. Stop if anything drifted.
 
-Only after those checks should old code serve traffic. Retain the `settings` table and audit
-history. Code from before migration `0115` reads the dropped `workspace_admission_policy` table, so
-it fails admission closed against a migrated database until the old table is restored from a backup.
-A frontend-only rollback leaves backend enforcement intact; restore a compatible editor to change
-managed rules.
+Old code also needs a compatible database. Migration `0115` drops `workspace_admission_policy`,
+`workspace_personal_access_token_policy`, `model_preferences`, `integration_settings`,
+`integration_repo_settings`, `integration_environment_settings`, `memory_preferences`, and
+`keyboard_shortcut_preferences`, and no migration reverses it, so code from before `0115` fails
+admission closed (and cannot authenticate tokens or read integration settings) against a migrated
+database. Before old code serves traffic, restore a database backup taken before `0115` was applied,
+or do not roll back and fix forward instead. A restore replaces the whole database, so it discards
+every write made since the backup: settings edits, user and role changes, sessions, and audit
+history. Before restoring, keep a read-only copy of the live database (including the `settings`
+table and audit history), and re-enter any later change you need by hand; nothing reconciles them
+for you. The restored policy table holds the rules as of the backup, which is why the baseline union
+above must still be deployed. Then follow the steps in the
+[control plane README](../packages/control-plane/README.md) for removing settings the old code
+rejects. Only then should old code serve traffic. A frontend-only rollback leaves backend
+enforcement intact; restore a compatible editor to change managed rules.
 
 For a policy mistake, deploy a known valid recovery email in the baseline with unsafe mode false,
 then verify login and active administrative role. A corrupted/unavailable policy needs database

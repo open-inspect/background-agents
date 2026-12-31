@@ -1,6 +1,11 @@
 import type { MemoryPreferences } from "@open-inspect/shared/types/memories";
 import { INCLUDE_PERSONAL_MEMORIES_SETTING } from "./setting-definitions";
-import { savedSettingIs, SettingsStore } from "./settings-store";
+import {
+  ownerExists,
+  savedSettingIs,
+  SettingOwnerNotFoundError,
+  SettingsStore,
+} from "./settings-store";
 import type { SqlDatabase } from "./sql-database";
 import type { SqlFragment } from "./sql-fragment";
 
@@ -31,12 +36,14 @@ export class MemoryPreferenceStore {
   }
 
   async set(userId: string, input: MemoryPreferences): Promise<MemoryPreferences> {
-    await this.settings.set(INCLUDE_PERSONAL_MEMORIES_SETTING, {
+    const saved = await this.settings.set(INCLUDE_PERSONAL_MEMORIES_SETTING, {
       target: { scope: "user", id: userId },
       value: input.includePersonalMemories,
       actorUserId: userId,
       now: Date.now(),
+      guard: ownerExists("users", userId),
     });
+    if (!saved) throw new SettingOwnerNotFoundError("user");
     return input;
   }
 }

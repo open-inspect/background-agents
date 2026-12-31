@@ -307,6 +307,19 @@ export function upsertSetting(
     );
 }
 
+/** A guarded save was skipped because the environment or user it belongs to no longer exists. */
+export class SettingOwnerNotFoundError extends Error {
+  constructor(readonly owner: "environment" | "user") {
+    super(`The ${owner} no longer exists`);
+    this.name = "SettingOwnerNotFoundError";
+  }
+}
+
+/** True while the row of `table` with this `id` exists; a guard that ties a write to its owner. */
+export function ownerExists(table: "environments" | "users", id: string): SqlCondition {
+  return { sql: `EXISTS (SELECT 1 FROM ${table} WHERE id = ?)`, params: [id] };
+}
+
 /**
  * Removes every setting saved for one repository, environment, team, or user. Whatever deletes
  * that thing runs this in the same batch, since `scope_id` has no foreign key.
@@ -376,18 +389,29 @@ export class SettingsStore {
     };
   }
 
-  /** Save whatever is stored now, for a `last_write_wins` setting. */
+  /**
+   * Save whatever is stored now, for a `last_write_wins` setting. With a `guard`, nothing is
+   * saved unless it holds when the row is written; the result says whether a row was written.
+   */
   async set<T>(
     definition: SettingDefinition<T>,
-    input: { target?: SettingTarget; value: T; actorUserId: string | null; now: number }
-  ): Promise<void> {
+    input: {
+      target?: SettingTarget;
+      value: T;
+      actorUserId: string | null;
+      now: number;
+      guard?: SqlCondition;
+    }
+  ): Promise<boolean> {
     const scope = input.target?.scope ?? "workspace";
-    await upsertSetting(this.db, definition, {
+    const result = await upsertSetting(this.db, definition, {
       target: input.target,
       valueJson: JSON.stringify(schemaAt(definition, scope).parse(input.value)),
       actorUserId: input.actorUserId,
       now: input.now,
+      guard: input.guard,
     }).run();
+    return result.meta.changes > 0;
   }
 
   /** Return a `last_write_wins` setting to its default. */

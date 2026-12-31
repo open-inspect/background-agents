@@ -54,7 +54,13 @@ import {
 } from "../model-provider-accounts/provider-selections";
 import { ProviderAccountSelectionPolicyError } from "../model-provider-accounts/selection-policy";
 import { INTEGRATION_SETTINGS } from "./setting-definitions";
-import { SettingsStore, type Setting, type SettingTarget } from "./settings-store";
+import {
+  ownerExists,
+  SettingOwnerNotFoundError,
+  SettingsStore,
+  type Setting,
+  type SettingTarget,
+} from "./settings-store";
 import type { SqlDatabase } from "./sql-database";
 
 type SettingsLevel = "global" | "repo";
@@ -183,12 +189,14 @@ export class IntegrationSettingsStore {
     value: object,
     options: IntegrationSettingsWriteOptions
   ): Promise<void> {
-    await this.settings.set(INTEGRATION_SETTINGS[integrationId], {
+    const saved = await this.settings.set(INTEGRATION_SETTINGS[integrationId], {
       target,
       value,
       actorUserId: options.actorUserId ?? null,
       now: Date.now(),
+      guard: target.scope === "environment" ? ownerExists("environments", target.id) : undefined,
     });
+    if (!saved) throw new SettingOwnerNotFoundError("environment");
   }
 
   async getGlobal<K extends keyof IntegrationSettingsMap>(

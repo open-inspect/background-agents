@@ -37,6 +37,7 @@ import {
 } from "../db/integration-settings";
 import { Hono } from "hono";
 import { EnvironmentStore } from "../db/environments";
+import { SettingOwnerNotFoundError } from "../db/settings-store";
 import type { Env } from "../types";
 import type { SqlDatabase } from "../db/sql-database";
 import { createLogger } from "../logger";
@@ -430,6 +431,7 @@ async function handleSetEnvironmentSettings(
 
     return json({ status: "updated", integrationId, environmentId });
   } catch (e) {
+    if (e instanceof SettingOwnerNotFoundError) return error("Environment not found", 404);
     if (e instanceof IntegrationSettingsValidationError) return validationErrorResponse(e);
     logger.error("Failed to update environment integration settings", {
       error: e instanceof Error ? e.message : String(e),

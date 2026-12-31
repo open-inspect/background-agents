@@ -189,9 +189,22 @@ On AWS, use its normal SSM/deployment workflow and Compose overlay rather than r
 eligibility. Immediately before moving to old code, reload Settings (or repeat the direct read) and
 confirm the managed rules, any recorded revision, and the deployed union still match what you
 reviewed. If anything changed, stop and repeat the review. Only then deploy the approved old
-image/source version with that union intact. Keep `global.db`, the policy row, and audit history; do
-not drop policy data. A frontend-only rollback does not stop the new backend from enforcing managed
-rules.
+image/source version with that union intact. A frontend-only rollback does not stop the new backend
+from enforcing managed rules.
+
+The old image also needs a compatible `global.db`, which the union above does not provide. Migration
+`0115` drops `workspace_admission_policy`, `workspace_personal_access_token_policy`,
+`model_preferences`, `integration_settings`, `integration_repo_settings`,
+`integration_environment_settings`, `memory_preferences`, and `keyboard_shortcut_preferences`, and
+nothing reverses it, so an image from before `0115` cannot serve traffic on the migrated database.
+Before it does, restore a volume snapshot or `global.db` backup taken before `0115` was applied (see
+[Data, backups and restore](#data-backups-and-restore)), or do not roll back and fix forward. A
+restore replaces the whole file, so it discards every write since the backup: settings edits, user
+and role changes, sessions, and audit history. Stop the app and keep a copy of the live `global.db`
+first, and re-enter by hand any later change you need; nothing reconciles them. If the backup holds
+Slack or Linear `defaults.classificationModel`, remove it before starting the old image, as
+described in the
+[control plane README](../packages/control-plane/README.md#target-classification-slack-linear).
 
 ### Recover
 

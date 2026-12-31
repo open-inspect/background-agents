@@ -4,7 +4,7 @@ import {
   type KeyboardShortcutPreferences,
 } from "@open-inspect/shared/types/keyboard-shortcuts";
 import { KEYBOARD_SHORTCUTS_SETTING } from "./setting-definitions";
-import { SettingsStore } from "./settings-store";
+import { ownerExists, SettingOwnerNotFoundError, SettingsStore } from "./settings-store";
 import type { SqlDatabase } from "./sql-database";
 
 export class KeyboardShortcutPreferencesStore {
@@ -24,12 +24,14 @@ export class KeyboardShortcutPreferencesStore {
     shortcuts: KeyboardShortcutPreferences
   ): Promise<KeyboardShortcutPreferences> {
     const validated = keyboardShortcutPreferencesSchema.parse(shortcuts);
-    await this.settings.set(KEYBOARD_SHORTCUTS_SETTING, {
+    const saved = await this.settings.set(KEYBOARD_SHORTCUTS_SETTING, {
       target: { scope: "user", id: userId },
       value: { version: KEYBOARD_SHORTCUT_PREFERENCES_VERSION, shortcuts: validated },
       actorUserId: userId,
       now: Date.now(),
+      guard: ownerExists("users", userId),
     });
+    if (!saved) throw new SettingOwnerNotFoundError("user");
     return validated;
   }
 }
