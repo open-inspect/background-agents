@@ -893,8 +893,12 @@ or do not roll back and fix forward instead. A restore replaces the whole databa
 every write made since the backup: settings edits, user and role changes, sessions, and audit
 history. Before restoring, keep a read-only copy of the live database (including the `settings`
 table and audit history), and re-enter any later change you need by hand; nothing reconciles them
-for you. The restored policy table holds the rules as of the backup, which is why the baseline union
-above must still be deployed. Then follow the steps in the
+for you. The restored policy table holds the rules as of the backup, so a grant removed since then
+returns with it, and old code combines it with the baseline, which cannot remove it. After the
+restore and before old code serves traffic, compare the restored managed rules
+(`SELECT revision, rules_json FROM workspace_admission_policy WHERE id = 1`) with the copy and
+revision recorded above, remove every grant the copy does not contain, and read the rules again to
+verify. The baseline union above must still be deployed. Then follow the steps in the
 [control plane README](../packages/control-plane/README.md) for removing settings the old code
 rejects. Only then should old code serve traffic. A frontend-only rollback leaves backend
 enforcement intact; restore a compatible editor to change managed rules.

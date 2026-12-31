@@ -108,7 +108,8 @@ unsafe allow-all is effective; an attested email is still required in unsafe mod
 attested-email links to existing accounts do not repeat admission and preserve role/suspension.
 GitHub bot profile emails are not verified evidence and cannot link an unknown actor by email;
 GitHub bot actors must already be known unless unsafe allow-all is effective. Bots cannot prove
-GitHub username/org rules. Missing or unreadable managed policy fails new-account admission closed.
+GitHub username/org rules. A missing managed policy row reads as empty rules at revision 0, so only
+the deployment baseline applies; an unreadable or malformed one fails new-account admission closed.
 Removing rules does not revoke ordinary existing browser sessions or existing bot accounts; use
 member suspension instead. General bot invocation restrictions and resource authorization still
 apply. See [authentication](AUTH.md#sign-in-allowlist) for policy, authorization, and audit details.
@@ -186,33 +187,49 @@ docker compose up -d --build app
 
 On AWS, use its normal SSM/deployment workflow and Compose overlay rather than relying on a local
 `.env` edit that a later deployment would replace. Verify the **deployed** union and intended login
-eligibility. Immediately before moving to old code, reload Settings (or repeat the direct read) and
-confirm the managed rules, any recorded revision, and the deployed union still match what you
-reviewed. If anything changed, stop and repeat the review. Only then deploy the approved old
-image/source version with that union intact. A frontend-only rollback does not stop the new backend
-from enforcing managed rules.
+eligibility. Then do the following in order; the old image must not start until the last step.
 
-The old image also needs a compatible `global.db`, which the union above does not provide. Migration
-`0115` drops `workspace_admission_policy`, `workspace_personal_access_token_policy`,
-`model_preferences`, `integration_settings`, `integration_repo_settings`,
-`integration_environment_settings`, `memory_preferences`, and `keyboard_shortcut_preferences`, and
-nothing reverses it, so an image from before `0115` cannot serve traffic on the migrated database.
-Before it does, restore a volume snapshot or `global.db` backup taken before `0115` was applied (see
-[Data, backups and restore](#data-backups-and-restore)), or do not roll back and fix forward. A
-restore replaces the whole file, so it discards every write since the backup: settings edits, user
-and role changes, sessions, and audit history. Stop the app and keep a copy of the live `global.db`
-first, and re-enter by hand any later change you need; nothing reconciles them. If the backup holds
-Slack or Linear `defaults.classificationModel`, remove it before starting the old image, as
-described in the
-[control plane README](../packages/control-plane/README.md#target-classification-slack-linear).
+1. Immediately before the restore, reload Settings (or repeat the direct read) on current code and
+   confirm the managed rules, any recorded revision, and the deployed union still match what you
+   reviewed. If anything changed, stop and repeat the review. This check runs against the live
+   database, which the restore replaces, so it cannot be repeated afterwards through Settings.
+2. Stop the app, so nothing writes while you work, and keep a copy of the live `global.db`.
+3. Restore a volume snapshot or `global.db` backup taken before `0115` was applied (see
+   [Data, backups and restore](#data-backups-and-restore)), or do not roll back and fix forward.
+   Migration `0115` drops `workspace_admission_policy`, `workspace_personal_access_token_policy`,
+   `model_preferences`, `integration_settings`, `integration_repo_settings`,
+   `integration_environment_settings`, `memory_preferences`, and `keyboard_shortcut_preferences`,
+   and nothing reverses it, so an image from before `0115` cannot serve traffic on the migrated
+   database, and the union above does not provide those tables. A restore replaces the whole file,
+   so it discards every write since the backup: settings edits, user and role changes, sessions, and
+   audit history. Re-enter by hand any later change you need; nothing reconciles them.
+4. Compare the restored managed rules with the copy and revision recorded in step 1. The backup
+   holds the rules as of its date, so a grant removed since then is back, and the baseline union
+   cannot remove it. Read the restored rules with the app still stopped:
+
+   ```bash
+   operator_sql -e 'const { DatabaseSync } = require("node:sqlite"); const db = new DatabaseSync("/data/global.db", { readOnly: true }); console.log(JSON.stringify(db.prepare("SELECT revision, rules_json FROM workspace_admission_policy WHERE id = 1").get()))'
+   ```
+
+   Remove every grant the recorded copy does not contain (edit `rules_json`, writing to the file
+   with the app stopped; an empty copy means no managed grants), then repeat the read to verify the
+   result matches the copy.
+
+5. If the backup holds Slack or Linear `defaults.classificationModel`, remove it, as described in
+   the
+   [control plane README](../packages/control-plane/README.md#target-classification-slack-linear).
+6. Only now deploy the approved old image/source version with the union intact.
+
+A frontend-only rollback does not stop the new backend from enforcing managed rules.
 
 ### Recover
 
 For a valid but mistaken policy, add a known valid recovery email to the deployment baseline with
 unsafe mode false, deploy it on current code, and verify login and the account's active role. For
-missing/corrupt policy state, repair or restore the database first: even a baseline match fails
-closed when the managed policy cannot be read. Do not delete the singleton or enable unsafe
-allow-all to work around it.
+unreadable or corrupt policy state, repair or restore the database first: even a baseline match
+fails closed when the managed policy cannot be read. A missing row is not that case: it reads as
+empty rules at revision 0, so the baseline alone applies. Do not delete the singleton or enable
+unsafe allow-all to work around it.
 
 Baseline copies added for rollback remain until a separate reviewed deployment removes them.
 
