@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { gunzipSync, gzipSync, zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
 import plugin, {
   REFRESH_PLACEHOLDER,
@@ -170,6 +171,16 @@ const limitReached = (resetsAt = NOW + 30 * MINUTE) =>
 const foreignReasoning = () =>
   Response.json({ error: { code: "invalid_encrypted_content" } }, { status: 400 });
 
+const ENCODE = { zstd: zstdCompressSync, gzip: gzipSync, none: (text) => text };
+/** What a server makes of a request: its body, read by the encoding its headers name. */
+async function received(request) {
+  const decode = { zstd: zstdDecompressSync, gzip: gunzipSync }[
+    request.headers.get("content-encoding")
+  ];
+  const bytes = new Uint8Array(await request.clone().arrayBuffer());
+  return JSON.parse(new TextDecoder().decode(decode ? decode(bytes) : bytes));
+}
+
 /** One OpenCode model request: the hooks around what the ChatGPT backend answers. */
 const PRICES = [
   { input: 2, output: 10, cache: { read: 0.1, write: 2.5 } },
@@ -182,6 +193,8 @@ function lab({
   openai,
   prices,
   settleFails,
+  // What OpenCode does with every ChatGPT request unless configured otherwise.
+  encoding = "zstd",
 } = {}) {
   let requests = 0;
   let now = NOW;
@@ -205,7 +218,7 @@ function lab({
         if (body.type !== "request_key") return Response.json({ ok: true });
         return Response.json(grant.granted ? { ...grant, requestId: `r${++requests}` } : grant);
       }
-      const body = await input.json();
+      const body = await received(input);
       sent.push({ url: input.url, auth: input.headers.get("authorization"), input: body.input });
       return input.url === OPENAI ? (openai?.(body) ?? new Response("key")) : chatgpt(body);
     },
@@ -218,14 +231,18 @@ function lab({
       const event = {
         request: new Request(CHATGPT, {
           method: "POST",
-          headers: { authorization: "Bearer chatgpt-token", "chatgpt-account-id": "acct-1" },
-          body: JSON.stringify({ model: "gpt", input }),
+          headers: {
+            authorization: "Bearer chatgpt-token",
+            "chatgpt-account-id": "acct-1",
+            ...(encoding === "none" ? {} : { "content-encoding": encoding }),
+          },
+          body: ENCODE[encoding](JSON.stringify({ model: "gpt", input })),
         }),
         response: undefined,
       };
       await hooks.request(event);
       if (!event.response) {
-        const body = await event.request.clone().json();
+        const body = await received(event.request);
         sent.push({ url: event.request.url, input: body.input });
         event.response = chatgpt(body);
       }
@@ -274,6 +291,14 @@ test("carries a refused request on with the key, and goes back after the reset",
   assert.equal(await (await run.ask()).text(), "login");
   await run.ask();
   assert.deepEqual(run.control.slice(2), [{ type: "account_restored" }]);
+});
+
+test("carries requests on however OpenCode encodes them", async () => {
+  for (const encoding of Object.keys(ENCODE)) {
+    const run = lab({ encoding, chatgpt: () => limitReached() });
+    assert.equal(await (await run.ask([{ type: "message", id: encoding }])).text(), "key");
+    assert.deepEqual(run.sent.at(-1).input, [{ type: "message", id: encoding }]);
+  }
 });
 
 test("moves requests that were already on their way when another one hit the limit", async () => {

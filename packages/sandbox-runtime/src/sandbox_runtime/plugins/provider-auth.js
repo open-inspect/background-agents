@@ -255,15 +255,29 @@ function isResponsesRequest(request) {
   return request.method === "POST" && new URL(request.url).pathname.endsWith("/responses");
 }
 
+/** The request's JSON body, which OpenCode compresses with zstd for ChatGPT by default. */
 async function readBody(request) {
-  // OpenCode may compress what it sends to ChatGPT; a compressed body is left
-  // alone, so the login's own answer stands.
-  if (request.headers.get("content-encoding")) return null;
   try {
-    return await request.clone().json();
-  } catch {
+    const encoding = request.headers.get("content-encoding");
+    if (!encoding) return await request.clone().json();
+    const zlib = globalThis.process.getBuiltinModule("node:zlib");
+    const decompress = { zstd: zlib.zstdDecompressSync, gzip: zlib.gunzipSync }[encoding];
+    const bytes = new Uint8Array(await request.clone().arrayBuffer());
+    return JSON.parse(new TextDecoder().decode(decompress(bytes)));
+  } catch (error) {
+    // The login's own answer stands.
+    console.warn(`[openinspect] Unreadable OpenAI request: ${error?.message ?? error}`);
     return null;
   }
+}
+
+/** The same request with another body, sent uncompressed. */
+function withBody(request, body) {
+  const { url, method, signal } = request;
+  const headers = new Headers(request.headers);
+  headers.delete("content-encoding");
+  headers.delete("content-length");
+  return new Request(url, { method, headers, signal, body: JSON.stringify(body) });
 }
 
 function keyRequest(body, apiKey, signal) {
@@ -413,7 +427,7 @@ export function openAIFallback({
         until = 0;
       }
       const stripped = withoutForeignReasoning(body, foreign);
-      if (stripped) event.request = new Request(event.request, { body: JSON.stringify(stripped) });
+      if (stripped) event.request = withBody(event.request, stripped);
     },
 
     async response(event) {
@@ -436,11 +450,8 @@ export function openAIFallback({
       if (event.response.status === 400) {
         const body = await readBody(event.request);
         if (!body) return;
-        const { url, headers, signal } = event.request;
         event.response = await resendWithoutForeign(event.response, body, (payload) =>
-          fetchImpl(
-            new Request(url, { method: "POST", headers, signal, body: JSON.stringify(payload) })
-          )
+          fetchImpl(withBody(event.request, payload))
         );
       }
       if (event.response.ok && !loginReported && now() >= until) {
