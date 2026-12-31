@@ -252,10 +252,11 @@ Administrators manage these workspace-wide Slack settings.
 
 ### Default model and agent harness
 
-| Setting       | What it controls                                                                                                                        |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Default model | The model for new sessions when the requester has not chosen one in App Home. The list shows only models the selected harness can run.  |
-| Agent harness | **OpenCode** (default), **Claude Agent**, or **Codex** for new Slack-started sessions when the requester has not chosen one in App Home |
+| Setting                 | What it controls                                                                                                                                                                                                                                         |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Authentication provider | How Slack-started sessions authenticate: an API key or subscription account, grouped by provider. Leave **System default** to use the default model and each provider's default connection. Choosing one decides the agent harness and model lists below |
+| Agent harness           | **OpenCode** (default), **Claude Agent**, or **Codex** for new Slack-started sessions when the requester has not chosen one in App Home. The list shows only harnesses that can use the chosen connection                                                |
+| Default model           | The model for new sessions when the requester has not chosen one in App Home. The list shows only models of the chosen provider that the selected harness can run                                                                                        |
 
 A new session runs on the requester's App Home **Agent harness**, or on the workspace **Agent harness** when the requester has not chosen one. Model selection for a new session uses this priority, highest first:
 

@@ -70,12 +70,15 @@ Schedule and on demand automations also accept several repositories or environme
 
 </Step>
 <Step>
-### Choose the agent, model, and provider authentication
+### Choose the authentication provider, agent, model, and effort
 
-- **Agent**: the harness that runs each session: OpenCode, Claude Agent, or Codex. It decides which models are listed below. See [Agent harnesses](/models/agent-harnesses).
-- **Model**: the model used on every run. Only models enabled under Settings › Models that the harness can run are listed.
+Start with **Authentication provider**. It lists every way a run can authenticate: each connected API key and each connected subscription account, grouped by provider, with the provider's default connection marked **Default**. Everything below it depends on this one choice.
+
+- **Agent**: the harness that runs each session. Only the harnesses that can use the chosen connection are listed. OpenCode can use an API key for every provider; Claude Agent can also use a connected Claude account; Codex runs OpenAI models with an API key or a ChatGPT account. See [Agent harnesses](/models/agent-harnesses).
+- **Model**: the model used on every run. Only enabled models of the chosen provider that the agent can run are listed.
 - **Reasoning Effort**: for models that support it, pick a level or leave **Use model default**.
-- **Provider authentication**: for each subscription-capable provider, either keep **Use defaults when each run starts** (the provider's default connection is resolved at run time) or pin a specific connected account or API key. Pins survive model changes and apply only to future sessions. Anthropic account pins reach only Claude Agent automations; OpenCode uses the API key. See [Model providers](/models/provider-accounts).
+
+Choosing another connection keeps the agent, model, and effort while they still fit it, and otherwise moves to the first that does. The default connection is followed rather than pinned, so it keeps following the provider's default; any other connection is pinned for future sessions. Pins for other providers are dropped. See [Model providers](/models/provider-accounts).
 
 </Step>
 <Step>

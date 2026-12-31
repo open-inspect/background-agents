@@ -1,30 +1,42 @@
 import type { MemoryPreferences } from "@open-inspect/shared/types/memories";
+import { INCLUDE_PERSONAL_MEMORIES_SETTING } from "./setting-definitions";
+import { savedSettingIs, SettingsStore } from "./settings-store";
 import type { SqlDatabase } from "./sql-database";
+import type { SqlFragment } from "./sql-fragment";
+
+/**
+ * True when the user named by `userIdColumn` has personal memory off, for queries that must see
+ * the live preference in the same statement.
+ */
+export function personalMemoriesOff(userIdColumn: SqlFragment): SqlFragment {
+  return savedSettingIs(INCLUDE_PERSONAL_MEMORIES_SETTING, "user", userIdColumn, false);
+}
 
 /**
  * Per-user memory preferences: the default new sessions resolve with, and, while personal memory
  * is off, a stop on personal reads and writes in existing sessions. Pinned manifests never change.
  */
 export class MemoryPreferenceStore {
-  constructor(private readonly db: SqlDatabase) {}
+  private readonly settings: SettingsStore;
+
+  constructor(db: SqlDatabase) {
+    this.settings = new SettingsStore(db);
+  }
 
   /** Missing preferences opt into personal context. */
   async get(userId: string): Promise<MemoryPreferences> {
-    const row = await this.db
-      .prepare("SELECT include_personal_memories FROM memory_preferences WHERE user_id = ?")
-      .bind(userId)
-      .first<{ include_personal_memories: number }>();
-    return { includePersonalMemories: row ? row.include_personal_memories === 1 : true };
+    const target = { scope: "user", id: userId } as const;
+    const { value } = await this.settings.get(INCLUDE_PERSONAL_MEMORIES_SETTING, target);
+    return { includePersonalMemories: value };
   }
 
   async set(userId: string, input: MemoryPreferences): Promise<MemoryPreferences> {
-    await this.db
-      .prepare(
-        `INSERT INTO memory_preferences (user_id, include_personal_memories, updated_at) VALUES (?, ?, ?)
-      ON CONFLICT(user_id) DO UPDATE SET include_personal_memories = excluded.include_personal_memories, updated_at = excluded.updated_at`
-      )
-      .bind(userId, input.includePersonalMemories ? 1 : 0, Date.now())
-      .run();
+    await this.settings.set(INCLUDE_PERSONAL_MEMORIES_SETTING, {
+      target: { scope: "user", id: userId },
+      value: input.includePersonalMemories,
+      actorUserId: userId,
+      now: Date.now(),
+    });
     return input;
   }
 }

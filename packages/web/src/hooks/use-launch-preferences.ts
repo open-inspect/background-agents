@@ -21,14 +21,12 @@ import {
 import type {
   ModelProviderAccount,
   ModelProviderSelections,
-  ProviderAuthSelection,
-  SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
+import type { AgentSelection } from "@/lib/auth-connections";
 import type { ModelPreference } from "@/lib/model-selection";
 import {
   parseStoredProviderSelections,
   reconcileProviderSelections,
-  setProviderSelection,
 } from "@/lib/provider-selection";
 import { resolveHarnessModelSelection } from "@/lib/session-harness";
 
@@ -235,13 +233,22 @@ export function useLaunchPreferences(
     storage.setItem(LAST_SELECTED_HARNESS_STORAGE_KEY, nextHarness);
   }
 
-  function handleProviderSelectionChange(
-    provider: SubscriptionProviderId,
-    selection: ProviderAuthSelection | undefined
-  ) {
-    const next = setProviderSelection(availableProviderSelections, provider, selection);
-    setProviderSelections(next);
-    storage.setItem(LAST_PROVIDER_SELECTIONS_STORAGE_KEY, JSON.stringify(next));
+  /**
+   * Applies a configuration chosen provider-first (`chooseAuthConnection`, `chooseAgentHarness`):
+   * the harness, model, effort and the connection pinned for its provider change together.
+   */
+  function handleAgentSelectionChange(next: AgentSelection) {
+    const nextHarness = next.harness ?? harness;
+    if (nextHarness !== harness) handleHarnessChange(nextHarness);
+    if (next.model) {
+      saveModelPreferenceDraft({
+        model: next.model,
+        reasoningEffort:
+          next.reasoningEffort || getHarnessReasoningConfig(nextHarness, next.model)?.default,
+      });
+    }
+    setProviderSelections(next.providerSelections);
+    storage.setItem(LAST_PROVIDER_SELECTIONS_STORAGE_KEY, JSON.stringify(next.providerSelections));
   }
 
   return {
@@ -259,6 +266,6 @@ export function useLaunchPreferences(
     handleModelChange,
     handleReasoningEffortChange,
     handleHarnessChange,
-    handleProviderSelectionChange,
+    handleAgentSelectionChange,
   };
 }

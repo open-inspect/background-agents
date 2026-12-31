@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { canonicalUserIdOf } from "../auth/principal";
 import { TeamSettingsStore, teamSettingsSchema } from "../db/team-settings";
 import { admit, dispatch } from "../routing/admit";
 import type { ControlPlaneHonoEnv } from "../routing/hono-env";
@@ -25,7 +26,10 @@ async function patchSettings(request: Request, _env: Env, _params: object, ctx: 
   if (body instanceof Response) return body;
   if (body.requireTeamOnCreate === undefined) return error("requireTeamOnCreate is required", 400);
   const store = new TeamSettingsStore(ctx.db);
-  await store.set({ requireTeamOnCreate: body.requireTeamOnCreate });
+  await store.set(
+    { requireTeamOnCreate: body.requireTeamOnCreate },
+    canonicalUserIdOf(ctx.principal)
+  );
   return json(await store.get());
 }
 

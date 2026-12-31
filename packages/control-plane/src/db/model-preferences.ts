@@ -1,13 +1,13 @@
 import {
-  DEFAULT_ENABLED_MODELS,
   applyModelPreferenceChanges,
   isValidModel,
-  normalizeValidModels,
   normalizeModelId,
   type ModelPreferenceChange,
   type ValidModel,
 } from "@open-inspect/shared/models";
 import type { SqlDatabase } from "./sql-database";
+import { ENABLED_MODELS_SETTING } from "./setting-definitions";
+import { SettingsStore } from "./settings-store";
 
 const MAX_MODEL_PREFERENCE_WRITE_ATTEMPTS = 3;
 
@@ -25,25 +25,21 @@ export class ModelPreferencesConflictError extends Error {
   }
 }
 
-interface ModelPreferencesRow {
-  enabled_models: string;
-  revision: number;
-}
-
 export interface ModelPreferencesSnapshot {
   enabledModels: ValidModel[];
   revision: number;
 }
 
 export class ModelPreferencesStore {
-  constructor(private readonly db: SqlDatabase) {}
+  private readonly settings: SettingsStore;
 
-  /** Resolve persisted preferences through the canonical decoding policy. */
+  constructor(db: SqlDatabase) {
+    this.settings = new SettingsStore(db);
+  }
+
   async getSnapshot(): Promise<ModelPreferencesSnapshot> {
-    const row = await this.db
-      .prepare("SELECT enabled_models, revision FROM model_preferences WHERE id = 'global'")
-      .first<ModelPreferencesRow>();
-    return this.decodeSnapshot(row);
+    const { value, version } = await this.settings.get(ENABLED_MODELS_SETTING);
+    return { enabledModels: value, revision: version };
   }
 
   async getEnabledModels(): Promise<ValidModel[]> {
@@ -51,43 +47,27 @@ export class ModelPreferencesStore {
   }
 
   /** Apply set-membership changes with compare-and-swap retries across concurrent writers. */
-  async applyChanges(changes: readonly ModelPreferenceChange[]): Promise<ModelPreferencesSnapshot> {
+  async applyChanges(
+    changes: readonly ModelPreferenceChange[],
+    actorUserId: string | null
+  ): Promise<ModelPreferencesSnapshot> {
     this.validateChanges(changes);
 
     for (let attempt = 0; attempt < MAX_MODEL_PREFERENCE_WRITE_ATTEMPTS; attempt += 1) {
-      const row = await this.db
-        .prepare("SELECT enabled_models, revision FROM model_preferences WHERE id = 'global'")
-        .first<ModelPreferencesRow>();
-      const current = this.decodeSnapshot(row);
+      const current = await this.getSnapshot();
       const next = applyModelPreferenceChanges(current.enabledModels, changes);
       if (next.length === 0) {
         throw new ModelPreferencesValidationError("At least one model must be enabled");
       }
 
-      const now = Date.now();
-      const result = row
-        ? await this.db
-            .prepare(
-              `UPDATE model_preferences
-               SET enabled_models = ?, updated_at = ?, revision = revision + 1
-               WHERE id = 'global' AND revision = ?`
-            )
-            .bind(JSON.stringify(next), now, row.revision)
-            .run()
-        : await this.db
-            .prepare(
-              `INSERT INTO model_preferences (id, enabled_models, updated_at, revision)
-               VALUES ('global', ?, ?, 1)
-               ON CONFLICT(id) DO NOTHING`
-            )
-            .bind(JSON.stringify(next), now)
-            .run();
-
-      if (result.meta.changes === 1) {
-        return {
-          enabledModels: next,
-          revision: row ? row.revision + 1 : 1,
-        };
+      const { status, setting } = await this.settings.put(ENABLED_MODELS_SETTING, {
+        value: next,
+        expectedVersion: current.revision,
+        actorUserId,
+        now: Date.now(),
+      });
+      if (status === "applied") {
+        return { enabledModels: setting.value, revision: setting.version };
       }
     }
 
@@ -109,32 +89,6 @@ export class ModelPreferencesStore {
       }
       seen.add(change.modelId);
     }
-  }
-
-  private decodeSnapshot(row: ModelPreferencesRow | null): ModelPreferencesSnapshot {
-    if (!row) {
-      return {
-        enabledModels: DEFAULT_ENABLED_MODELS,
-        revision: 0,
-      };
-    }
-
-    let stored: string[] | null = null;
-    try {
-      const parsed: unknown = JSON.parse(row.enabled_models);
-      if (Array.isArray(parsed) && parsed.every((id) => typeof id === "string")) {
-        stored = parsed;
-      }
-    } catch {
-      // Malformed persisted values use the same default snapshot as unusable arrays.
-    }
-
-    const normalized = normalizeValidModels(stored ?? []);
-    const enabledModels = normalized.length > 0 ? normalized : DEFAULT_ENABLED_MODELS;
-    return {
-      enabledModels,
-      revision: row.revision,
-    };
   }
 }
 

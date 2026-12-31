@@ -60,7 +60,7 @@ Categories are Popular, Code Review, Security, Incidents, and Data & Research.
 After clicking **Add**, the create form opens with the template applied. Before saving:
 
 1. Select the **Repository Configuration** and, for a single repository, the **Branch**. Templates never choose these for you.
-2. Check the **Agent**, **Model**, and **Reasoning Effort**, and set provider authentication pins if you need them.
+2. Check the **Authentication provider**, then the **Agent**, **Model**, and **Reasoning Effort** that depend on it.
 3. Edit the **Instructions**. Slack-posting templates name a channel such as `#security`; change it to the channel you use. Review templates assume the GitHub CLI is available in the sandbox.
 4. For schedule templates, adjust the **Schedule** and **Timezone**; the default cadences are conservative to limit recurring cost.
 5. For event templates, confirm the **Event Type** and add or adjust **Conditions**. The Slack template needs at least one **Slack Channel** condition before it can be saved.

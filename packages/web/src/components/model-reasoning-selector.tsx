@@ -15,6 +15,7 @@ import {
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
 import { formatModelNameLower } from "@/lib/format";
+import type { AuthConnection } from "@/lib/auth-connections";
 import { BackIcon, ChevronDownIcon } from "@/components/ui/icons";
 import { HarnessIcon, HarnessName } from "@/components/harness-icon";
 import { useIsMobile } from "@/hooks/use-media-query";
@@ -32,12 +33,22 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+/** The authentication provider choice that comes first; agent, model and effort depend on it. */
+export type AuthProviderChoice = {
+  connections: readonly AuthConnection[];
+  /** The connection in use; undefined while none is. */
+  value: AuthConnection | undefined;
+  onChange: (connection: AuthConnection) => void;
+};
+
 type ModelReasoningSelectorProps = {
   selectedModel: ValidModel;
   reasoningEffort: ReasoningEffort | undefined;
   items: ModelCategory[];
   onModelChange: (model: ValidModel) => void;
   onReasoningEffortChange: (effort: ReasoningEffort | undefined) => void;
+  /** Adds a Provider row above Agent; the agent, model and effort offered depend on it. */
+  authProvider?: AuthProviderChoice;
   /** Agent harness shown as the trigger's prefix. */
   harness?: HarnessId;
   /** Adds an Agent row to the menu; leave unset once the session's harness is fixed. */
@@ -59,19 +70,25 @@ export function ModelReasoningSelector({
   items,
   onModelChange,
   onReasoningEffortChange,
+  authProvider,
   harness,
   onHarnessChange,
   availableHarnesses = HARNESS_IDS,
   disabled = false,
 }: ModelReasoningSelectorProps) {
   const isMobile = useIsMobile();
-  const [mobileView, setMobileView] = useState<"main" | "agent" | "model" | "effort">("main");
+  const [mobileView, setMobileView] = useState<"main" | "provider" | "agent" | "model" | "effort">(
+    "main"
+  );
   const reasoningConfig = getHarnessReasoningConfig(harness ?? DEFAULT_HARNESS, selectedModel);
   const selectedEffort = reasoningEffort ?? reasoningConfig?.default;
   const effortLabel = selectedEffort ? formatEffort(selectedEffort) : "Default";
   const modelLabel = formatModelNameLower(selectedModel);
   const harnessLabel = harness ? getHarnessLabel(harness) : null;
   const canChangeHarness = harness !== undefined && onHarnessChange !== undefined;
+  const providerLabel = authProvider?.value
+    ? `${authProvider.value.providerName} · ${authProvider.value.label}`
+    : "Choose";
   const triggerLabel = [
     harnessLabel ? `Agent, model and effort: ${harnessLabel}` : "Model and effort:",
     modelLabel,
@@ -116,6 +133,19 @@ export function ModelReasoningSelector({
         {isMobile ? (
           mobileView === "main" ? (
             <>
+              {authProvider && (
+                <DropdownMenuItem
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    setMobileView("provider");
+                  }}
+                >
+                  <span>Provider</span>
+                  <span className="ml-auto max-w-36 truncate text-muted-foreground">
+                    {providerLabel}
+                  </span>
+                </DropdownMenuItem>
+              )}
               {canChangeHarness && (
                 <DropdownMenuItem
                   onSelect={(event) => {
@@ -164,7 +194,9 @@ export function ModelReasoningSelector({
                 Back
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              {mobileView === "agent" && harness && onHarnessChange ? (
+              {mobileView === "provider" && authProvider ? (
+                <ProviderOptions {...authProvider} />
+              ) : mobileView === "agent" && harness && onHarnessChange ? (
                 <HarnessOptions
                   value={harness}
                   onChange={onHarnessChange}
@@ -185,6 +217,23 @@ export function ModelReasoningSelector({
           )
         ) : (
           <>
+            {authProvider && (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <span>Provider</span>
+                  <span className="ml-auto max-w-36 truncate text-muted-foreground">
+                    {providerLabel}
+                  </span>
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent
+                  align="end"
+                  collisionPadding={8}
+                  className="max-h-56 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto"
+                >
+                  <ProviderOptions {...authProvider} />
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            )}
             {canChangeHarness && harness && onHarnessChange && (
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger>
@@ -236,6 +285,45 @@ export function ModelReasoningSelector({
         )}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+function ProviderOptions({ connections, value, onChange }: AuthProviderChoice) {
+  const byProvider = new Map<string, AuthConnection[]>();
+  for (const connection of connections) {
+    byProvider.set(connection.provider, [
+      ...(byProvider.get(connection.provider) ?? []),
+      connection,
+    ]);
+  }
+  return (
+    <DropdownMenuRadioGroup
+      value={value?.id ?? ""}
+      onValueChange={(nextValue) => {
+        const connection = connections.find(({ id }) => id === nextValue);
+        if (connection) onChange(connection);
+      }}
+    >
+      {[...byProvider.values()].map((group, groupIndex) => (
+        <Fragment key={group[0].provider}>
+          {groupIndex > 0 && <DropdownMenuSeparator />}
+          <DropdownMenuLabel className="text-xs uppercase tracking-wider text-secondary-foreground">
+            {group[0].providerName}
+          </DropdownMenuLabel>
+          {group.map((connection) => (
+            <DropdownMenuRadioItem
+              key={connection.id}
+              value={connection.id}
+              disabled={!connection.connected}
+            >
+              <span className="truncate">
+                {connection.isDefault ? `${connection.label} · Default` : connection.label}
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </Fragment>
+      ))}
+    </DropdownMenuRadioGroup>
   );
 }
 

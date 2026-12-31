@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SandboxEvent } from "@open-inspect/shared/types/sandbox-events";
-import type { SandboxProvider } from "../sandbox/provider";
+import { SandboxSnapshotNotDeliveredError, type SandboxProvider } from "../sandbox/provider";
 import { SandboxShutdownCoordinator } from "./sandbox-shutdown";
 import {
   SandboxShutdownRepository,
@@ -1334,6 +1334,51 @@ describe("SandboxShutdownCoordinator", () => {
     expect(stopSandbox).toHaveBeenCalledWith(
       expect.objectContaining({ providerObjectId: "provider-object-1", intent: "destroy" })
     );
+  });
+
+  it("fails a shutdown save the provider never received, and retries it", async () => {
+    const takeSnapshot = vi
+      .fn<NonNullable<SandboxProvider["takeSnapshot"]>>()
+      .mockRejectedValueOnce(new SandboxSnapshotNotDeliveredError("request did not reach Modal"))
+      .mockResolvedValue({ success: true, imageId: "snapshot-2", sourceStopped: false });
+    const stopSandbox = vi.fn(async () => ({ success: true as const }));
+    const f = fixture(provider({ takeSnapshot, stopSandbox }));
+    await readyFinite(f);
+
+    await f.shutdown.requestShutdown("heartbeat_timeout", "emergency");
+
+    expect(f.store.value).toMatchObject({
+      phase: "failed",
+      captureFailure: true,
+      continuationPaused: true,
+      error: expect.stringContaining("nothing was captured and the sandbox is unchanged"),
+    });
+    expect(f.store.value?.receipt).toBeUndefined();
+    expect(f.store.value?.error).not.toContain("result is unknown");
+    expect(stopSandbox).not.toHaveBeenCalled();
+    expect(f.deps.messenger.broadcast).toHaveBeenCalledWith({
+      type: "sandbox_warning",
+      message: expect.stringContaining("Sandbox save failed"),
+    });
+    expect(recoveryActions(f.shutdown)).toEqual(["retry", "discard"]);
+    expect(f.deps.alarm.schedule).toHaveBeenLastCalledWith(f.store.value?.captureByMs);
+
+    await f.shutdown.recover("retry");
+
+    expect(takeSnapshot).toHaveBeenCalledTimes(2);
+    expect(f.store.value).toMatchObject({ phase: "saved", receipt: { artifactId: "snapshot-2" } });
+  });
+
+  it("keeps a shutdown save unknown when the provider may have received it", async () => {
+    const takeSnapshot = vi
+      .fn<NonNullable<SandboxProvider["takeSnapshot"]>>()
+      .mockRejectedValue(new Error("Modal API error: 502 "));
+    const f = fixture(provider({ takeSnapshot }));
+    await readyFinite(f);
+
+    await f.shutdown.requestShutdown("heartbeat_timeout", "emergency");
+
+    expect(f.store.value).toMatchObject({ phase: "unknown", captureFailure: true });
   });
 
   describe("alarm capture retries", () => {
@@ -2789,6 +2834,109 @@ describe("unconfirmed routine checkpoint settlement", () => {
       phase: "draining",
       checkpointInFlight: true,
       captureOp: { uncertainAtMs: 100_000 },
+    });
+  });
+
+  describe("a checkpoint request the provider never received", () => {
+    const NOT_DELIVERED = "Snapshot request did not reach Modal (HTTP 530): error code: 1016";
+    const notDelivered = () => new SandboxSnapshotNotDeliveredError(NOT_DELIVERED);
+
+    it("releases a routine checkpoint at once with the real error, not after its settle time", async () => {
+      const f = settlementFixture();
+      await readyWithoutDeadline(f);
+      f.takeSnapshot.mockRejectedValueOnce(notDelivered());
+      f.deps.onLifecycleChange.mockClear();
+
+      const result = await f.shutdown.captureCheckpoint(
+        GENERATION,
+        "execution_complete",
+        "continue"
+      );
+
+      expect(result).toMatchObject({ outcome: "failed", error: expect.stringContaining("1016") });
+      expect(f.store.value).toMatchObject({ phase: "running", checkpointInFlight: false });
+      expect(f.store.value).not.toHaveProperty("captureOp");
+      expect(f.store.value?.error).toBeUndefined();
+      expect(f.sandboxRow.status).toBe("ready");
+      expect(f.shutdown.admissionDecision()).toBe("ready");
+      expect(f.deps.events.createEventIfAbsent).toHaveBeenCalledOnce();
+      const [event] = f.deps.events.createEventIfAbsent.mock.calls[0] as unknown as [
+        { id: string; data: string },
+      ];
+      expect(event.id).toMatch(/^capture:.+:failed$/);
+      expect(JSON.parse(event.data).message).toContain(NOT_DELIVERED);
+      expect(JSON.parse(event.data).message).not.toContain("could not be confirmed");
+      expect(f.deps.messenger.broadcast).toHaveBeenCalledWith({
+        type: "sandbox_status",
+        status: "ready",
+      });
+      expect(warned(f, "release")).toBe(true);
+      // Queued prompts are woken without waiting for a settle alarm.
+      await Promise.all(f.backgroundTasks.map((task) => task()));
+      expect(f.deps.onLifecycleChange).toHaveBeenCalled();
+
+      // Nothing is left to settle, and the next turn's checkpoint is not blocked.
+      f.setNow(SETTLE_AT_MS);
+      await expect(f.shutdown.handleAlarm()).resolves.toBe("continue");
+      expect(f.deps.events.createEventIfAbsent).toHaveBeenCalledOnce();
+      await expect(
+        f.shutdown.captureCheckpoint(GENERATION, "execution_complete", "continue")
+      ).resolves.toMatchObject({ outcome: "saved", imageId: "next-image" });
+    });
+
+    it("keeps a watchdog checkpoint held, as a failed save rather than an unknown one", async () => {
+      const f = settlementFixture();
+      await readyWithoutDeadline(f);
+      f.takeSnapshot.mockRejectedValueOnce(notDelivered());
+
+      await expect(
+        f.shutdown.captureCheckpoint(GENERATION, "heartbeat_timeout", "stop_source")
+      ).resolves.toMatchObject({ outcome: "failed" });
+
+      expect(f.store.value).toMatchObject({
+        phase: "failed",
+        checkpointInFlight: false,
+        error: expect.stringContaining(NOT_DELIVERED),
+      });
+      expect(f.stopSandbox).not.toHaveBeenCalled();
+      expect(f.shutdown.isHolding()).toBe(true);
+      expect(f.deps.messenger.broadcast).toHaveBeenCalledWith({
+        type: "sandbox_warning",
+        message: expect.stringContaining("Sandbox save failed"),
+      });
+    });
+
+    it("clears a checkpoint a shutdown claimed, so the drain no longer waits for it", async () => {
+      const f = settlementFixture();
+      await readyFinite(f);
+      let fail!: (error: Error) => void;
+      f.takeSnapshot.mockImplementationOnce(
+        () => new Promise((_resolve, reject) => (fail = reject))
+      );
+      const checkpoint = f.shutdown.captureCheckpoint(GENERATION, "execution_complete", "continue");
+      await vi.waitFor(() => expect(f.takeSnapshot).toHaveBeenCalledOnce());
+
+      await f.shutdown.requestShutdown("archive");
+      fail(notDelivered());
+      await expect(checkpoint).resolves.toMatchObject({ outcome: "failed" });
+
+      expect(f.store.value).toMatchObject({ phase: "draining", checkpointInFlight: false });
+      expect(f.store.value).not.toHaveProperty("captureOp");
+    });
+
+    it("still holds a lost response, a timeout and other 5xx failures for settlement", async () => {
+      for (const error of [new Error("fetch failed"), new Error("Modal API error: 502 ")]) {
+        const f = settlementFixture();
+        await readyWithoutDeadline(f);
+        f.takeSnapshot.mockRejectedValueOnce(error);
+        await expect(
+          f.shutdown.captureCheckpoint(GENERATION, "execution_complete", "continue")
+        ).resolves.toEqual({ outcome: "unknown" });
+        expect(f.store.value).toMatchObject({
+          checkpointInFlight: true,
+          captureOp: { uncertainAtMs: 100_000 },
+        });
+      }
     });
   });
 

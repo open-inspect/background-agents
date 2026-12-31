@@ -146,6 +146,11 @@ require HMAC authentication via the `Authorization` header.
 
 Endpoint URLs follow the pattern: `https://{workspace}--open-inspect-{endpoint}.modal.run`
 
+Modal shortens a host label (everything before `.modal.run`) of more than 63 characters to its first
+56 characters, a dash, and the first 6 hex characters of its SHA-256 (see
+[Modal's web endpoint URL docs](https://modal.com/docs/guide/webhook-urls#truncation)). The control
+plane and Terraform outputs apply this rule; the unshortened host does not resolve.
+
 ### Endpoints
 
 | Endpoint | Method | Auth | Description |

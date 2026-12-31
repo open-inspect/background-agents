@@ -236,13 +236,13 @@ variable "repository_root" {
 variable "compose_plugin_version" {
   description = "Docker Compose plugin release the instance installs. Amazon Linux 2023 packages no Compose v2 plugin, so this is the only source. Needs to be at least 2.24, where the `!reset` and `!override` tags docker-compose.aws.yml uses were introduced."
   type        = string
-  default     = "2.31.0"
+  default     = "5.8.1"
 }
 
 variable "compose_plugin_sha256" {
   description = "Expected sha256 of the linux/aarch64 Compose plugin for compose_plugin_version. Checked on the instance before the binary is made executable; change both together."
   type        = string
-  default     = "a1f85584584d0c3c489f31f015c97eb543f1f0949fdc5ce3ded88c05a5188729"
+  default     = "e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce"
 }
 
 variable "ec2_sandboxes" {

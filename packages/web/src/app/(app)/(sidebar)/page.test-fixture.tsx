@@ -177,12 +177,18 @@ vi.mock("@/components/sidebar-layout", () => ({
 
 vi.mock("@/components/model-reasoning-selector", () => ({
   ModelReasoningSelector: ({
+    authProvider,
     disabled,
     harness,
     onHarnessChange,
     onModelChange,
     availableHarnesses,
   }: {
+    authProvider?: {
+      connections: readonly { id: string; providerName: string; label: string }[];
+      value: { id: string } | undefined;
+      onChange: (connection: { id: string; providerName: string; label: string }) => void;
+    };
     availableHarnesses?: readonly string[];
     disabled?: boolean;
     harness?: string | null;
@@ -196,9 +202,15 @@ vi.mock("@/components/model-reasoning-selector", () => ({
         aria-label={harness ? `Agent, model and effort: ${harness}` : "Model and effort"}
         data-agent-editable={onHarnessChange ? "true" : "false"}
         data-available-harnesses={availableHarnesses?.join(",")}
+        data-auth-provider={authProvider?.value?.id}
       >
         Model and effort
       </button>
+      {authProvider?.connections.map((connection) => (
+        <button key={connection.id} type="button" onClick={() => authProvider.onChange(connection)}>
+          Authenticate with {connection.providerName} · {connection.label}
+        </button>
+      ))}
       <button type="button" onClick={() => onModelChange("openai/gpt-5.4")}>
         Switch model to GPT-5.4
       </button>
