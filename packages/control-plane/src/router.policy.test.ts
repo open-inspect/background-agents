@@ -63,11 +63,11 @@ describe("route policy table", () => {
   });
 
   it("publishes the complete canonical route catalog", () => {
-    expect(routes).toHaveLength(281);
+    expect(routes).toHaveLength(284);
 
     const paths = routes.map((route) => route.path);
-    expect(new Set(paths).size).toBe(217);
-    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(281);
+    expect(new Set(paths).size).toBe(219);
+    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(284);
     expect(routeFor("POST", "/sessions/session-1/sandbox-bootstrap")).toMatchObject({
       authentication: { kind: "handler-authenticated" },
       supportedScmProviders: "all",
@@ -678,6 +678,8 @@ describe("route policy table", () => {
     ["GET", "/model-provider-account-defaults", "user"],
     ["PUT", "/model-provider-account-defaults/openai", "user"],
     ["PUT", "/model-provider-account-defaults/anthropic/api-key", "user"],
+    ["GET", "/model-provider-account-defaults/openai/api-key-fallback", "user"],
+    ["PUT", "/model-provider-account-defaults/openai/api-key-fallback", "user"],
     ["POST", "/model-providers/anthropic/api-keys", "user"],
     ["POST", "/model-providers/anthropic/api-keys/verify", "user"],
     ["PATCH", `/model-providers/anthropic/api-keys/${"0".repeat(32)}`, "user"],
@@ -716,6 +718,7 @@ describe("route policy table", () => {
     ["POST", "/sessions/parent-1/children/child-1/prompt"],
     ["GET", "/sessions/session-1/sandbox-skills"],
     ["POST", "/sessions/session-1/provider-auth/openai/access-token"],
+    ["POST", "/sessions/session-1/provider-auth/openai/api-key-fallback"],
     ["POST", "/sessions/session-1/provider-auth/anthropic/runtime-credential"],
   ])("requires the bound sandbox for %s %s", (method, path) => {
     const { route, params } = matchRoute(routes, method, path)!;
@@ -773,6 +776,9 @@ describe("route policy table", () => {
     ).toBe("private, no-store");
     expect(
       routeFor("POST", "/sessions/session-1/provider-auth/openai/access-token")?.cacheControl
+    ).toBe("no-store");
+    expect(
+      routeFor("POST", "/sessions/session-1/provider-auth/openai/api-key-fallback")?.cacheControl
     ).toBe("no-store");
     expect(
       routeFor("POST", "/sessions/session-1/provider-auth/anthropic/runtime-credential")

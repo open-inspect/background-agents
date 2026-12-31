@@ -263,6 +263,19 @@ export const modelProviderAccountDefaultSchema = z.strictObject({
 });
 export type ModelProviderAccountDefault = z.infer<typeof modelProviderAccountDefaultSchema>;
 
+/** The most the API key fallback may be allowed to spend in a day, in USD. */
+export const API_KEY_FALLBACK_MAX_DAILY_LIMIT_USD = 10_000;
+
+/** `dailyLimitUsd` null means the fallback is off. Days are UTC. */
+export const apiKeyFallbackUpdateSchema = z.strictObject({
+  dailyLimitUsd: z.number().positive().max(API_KEY_FALLBACK_MAX_DAILY_LIMIT_USD).nullable(),
+});
+export const apiKeyFallbackStatusSchema = z.object({
+  dailyLimitUsd: z.number().positive().nullable(),
+  spentTodayUsd: z.number().nonnegative(),
+});
+export type ApiKeyFallbackStatus = z.infer<typeof apiKeyFallbackStatusSchema>;
+
 export const modelProviderAccountDefaultResponseSchema = z.strictObject({
   default: modelProviderAccountDefaultSchema,
 });

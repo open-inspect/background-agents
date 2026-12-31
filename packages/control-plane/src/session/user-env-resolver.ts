@@ -31,6 +31,7 @@ import {
 import { listConfiguredApiKeyProviders, readProviderApiKey } from "../db/provider-api-keys";
 import { getModelProvider, type ModelProviderId } from "@open-inspect/shared/model-providers";
 import type { Env } from "../types";
+import { ApiKeyFallbackStore } from "../db/api-key-fallback";
 import { ModelProviderAccountStore } from "../db/model-provider-accounts";
 import { ProviderCredentialStore } from "../db/provider-account-credentials";
 import { modelProviderAccountAdapterRegistry } from "../auth/model-provider-account-default-adapters";
@@ -244,6 +245,9 @@ export class UserEnvResolver {
         session.model
       ),
       providerAccountEnv: await this.loadProviderAccountEnv(providerAuthModes, providerAccountIds),
+      openaiApiKeyFallback:
+        providerAuthModes.openai === "provider_account" &&
+        (await new ApiKeyFallbackStore(db).getDailyLimit("openai")) !== null,
     });
     return { sandboxEnv, providerAuthModes, providerAccountIds, apiKeyIds };
   }

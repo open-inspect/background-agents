@@ -130,6 +130,10 @@ vi.mock("@/hooks/use-provider-accounts", () => ({
   cancelProviderAuthorizationCode: (...args: unknown[]) => cancelAuthorizationCode(...args),
 }));
 
+vi.mock("@/components/settings/api-key-fallback-setting", () => ({
+  ApiKeyFallbackSetting: () => <div data-testid="api-key-fallback" />,
+}));
+
 let modelProvidersResult: ModelProviderConnectionStatus[];
 const refreshStatuses = vi.fn();
 const removeApiKey = vi.fn();

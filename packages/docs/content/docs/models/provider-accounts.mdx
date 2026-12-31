@@ -189,12 +189,22 @@ The automation editor has a **Provider authentication** section with the same co
 
 Pins are retained when the configured model changes and apply only to future sessions. Switching the automation's harness drops any pin the new harness cannot honor. See [Your first automation](/automations/first-automation).
 
+## Carry on with an API key at the ChatGPT usage limit
+
+A session on a ChatGPT account normally stops when the account reaches its usage limit. Set a **Daily limit in USD** under **API key fallback** in the OpenAI card, and OpenCode sessions carry on with the default OpenAI API key instead, then go back to the account after the reset. OpenAI bills that use at API prices.
+
+- The fallback is off until a limit is set. All sessions share the limit, per UTC day. Requests that are already running still finish, so the total can end slightly above it.
+- The session timeline says when a run moves to the API key and when it is back on the account.
+- Codex sessions still stop at the limit. A running sandbox picks the setting up when its session next starts one.
+- Work never moves to another person's ChatGPT account.
+
 ## What account mode does to the sandbox
 
 - The provider's API keys are not injected. A non-secret managed marker is injected.
 - The sandbox requests credentials from the control plane using its own sandbox credential. For OpenAI and xAI the control plane refreshes the stored credential and returns only a short-lived access token; for Claude it returns the setup token, which is static and valid for about a year, and the harness keeps it in process memory.
 - Refresh tokens never enter the sandbox and are never returned to the browser. Broker responses are marked `no-store`.
 - API-key mode injects only the chosen key as the provider's usual environment variable. There is no deployment-level fallback key.
+- With the [API key fallback](#carry-on-with-an-api-key-at-the-chatgpt-usage-limit) on, the runtime asks for the default API key when ChatGPT refuses a request at the usage limit. The control plane does not check that refusal itself, so while the fallback is on, treat the key as available to any running session on a connected ChatGPT account. The daily limit governs those grants and the cost the runtime reports; a key already granted keeps working at OpenAI until you revoke it there.
 
 In account mode the credential exchange looks like this:
 

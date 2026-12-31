@@ -774,6 +774,8 @@ that key. Resolution order: explicit selection, the default connection when the 
 `POST .../api-keys/verify` and `.../api-keys/:keyId/verify`,
 `PUT /model-provider-account-defaults/:provider` (default connection) and
 `PUT /model-provider-account-defaults/:provider/api-key` (default API key).
+`GET`/`PUT /model-provider-account-defaults/openai/api-key-fallback` reads and sets the daily limit
+of the [API key fallback](OPENAI_MODELS.md#api-key-fallback).
 
 The web groups OpenAI and xAI accounts from shared static provider IDs and display metadata; there
 is no provider-catalog endpoint. The control-plane adapter registry remains authoritative when an
