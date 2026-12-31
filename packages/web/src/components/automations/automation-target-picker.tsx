@@ -307,7 +307,7 @@ export function AutomationTargetPicker({
           <FieldDescription>
             Default branch checked out when a session run starts. Selecting a repository resets this
             to that repo&apos;s default branch. To filter pull requests by merge target, add a
-            Target branch condition below; Head branch matches the PR source branch.
+            Target branch condition above; Head branch matches the PR source branch.
           </FieldDescription>
         </div>
       )}

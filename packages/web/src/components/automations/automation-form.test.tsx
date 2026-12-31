@@ -28,7 +28,7 @@ expect.extend(matchers);
 
 afterEach(cleanup);
 
-const FOLDED_FORM_SECTIONS = ["Agent, model & repositories", "Collaboration & sharing"];
+const FOLDED_FORM_SECTIONS = ["Agent & model", "Collaboration & sharing"];
 
 /** Open the form's folded sections so their fields can be found and used. */
 function openFormSections() {
@@ -353,7 +353,7 @@ describe("automation model provider connection", () => {
       <AutomationForm mode="edit" submitting={false} onSubmit={onSubmit} initialValues={values} />
     );
 
-    expect(screen.getByRole("button", { name: "Agent, model & repositories" })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: "Agent & model" })).toHaveAttribute(
       "aria-expanded",
       "true"
     );
@@ -706,7 +706,7 @@ describe("automation cron submission", () => {
   it("folds agent and sharing settings away until opened", () => {
     renderElement(<AutomationForm mode="create" submitting={false} onSubmit={vi.fn()} />);
 
-    const agentToggle = screen.getByRole("button", { name: "Agent, model & repositories" });
+    const agentToggle = screen.getByRole("button", { name: "Agent & model" });
     expect(agentToggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("combobox", { name: "Agent harness" })).toBeNull();
 
@@ -715,15 +715,12 @@ describe("automation cron submission", () => {
     expect(screen.getByRole("combobox", { name: "Agent harness" })).toBeInTheDocument();
   });
 
-  it("opens the agent section by itself when the trigger needs a repository", () => {
+  it("shows the repository picker above the prompt, outside the folded sections", () => {
     renderElement(<AutomationForm mode="create" submitting={false} onSubmit={vi.fn()} />);
 
-    chooseTrigger(/^GitHub(?! Command)/);
-
-    expect(screen.getByRole("button", { name: "Agent, model & repositories" })).toHaveAttribute(
-      "aria-expanded",
-      "true"
-    );
+    const picker = screen.getByRole("button", { name: "Repository Configuration" });
+    const prompt = screen.getByRole("textbox", { name: "Prompt" });
+    expect(picker.compareDocumentPosition(prompt)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("names the repository picker with its visible label", () => {
@@ -1874,7 +1871,7 @@ describe("repository selection", () => {
 });
 
 describe("GitHub event repository limit", () => {
-  it("opens the repositories section when a trigger change leaves too many selected", () => {
+  it("flags the repository picker when a trigger change leaves too many selected", () => {
     const count = MAX_AUTOMATION_REPOSITORIES + 1;
     reposValue = Array.from({ length: count }, (_, index) =>
       mockRepo(index + 1, "acme", `repo-${index + 1}`)
@@ -1894,12 +1891,8 @@ describe("GitHub event repository limit", () => {
         }}
       />
     );
-    const section = screen.getByRole("button", { name: "Agent, model & repositories" });
-    expect(section).toHaveAttribute("aria-expanded", "false");
-
     fireEvent.click(screen.getByRole("button", { name: "Remove GitHub Event trigger" }));
 
-    expect(section).toHaveAttribute("aria-expanded", "true");
     const picker = screen.getByRole("button", { name: "Repository Configuration" });
     expect(picker).toHaveAttribute("aria-invalid", "true");
     expect(picker).toHaveAccessibleDescription(
