@@ -68,8 +68,9 @@ different paid account.
 Choose an OpenAI model when creating a session and use the **OpenAI authentication** selector to
 choose provider policy, a specific connected account, or **Use API key**. Account mode overrides
 `OPENAI_API_KEY` for that session: the sandbox does not receive that variable, and the stored key is
-not exposed under any other name. An application that your repository starts in the sandbox and that
-needs an OpenAI key must be given one another way, or the session must use **Use API key**.
+not exposed under any other name. The one exception is the API key fallback, which hands the key to
+the runtime plugin at the usage limit. An application that your repository starts in the sandbox and
+that needs an OpenAI key must be given one another way, or the session must use **Use API key**.
 
 Automation editors expose the same choices for every subscription provider. **Use defaults when each
 run starts** resolves current policy for every run; selecting an account or API-key mode pins that
@@ -118,8 +119,9 @@ the runtime plugin asks `POST /sessions/:id/provider-auth/openai/api-key-fallbac
 request it sends with the key. The control plane checks the daily limit and reserves the request's
 estimated cost in one step, records the switch on the session, and only then returns the default API
 key. The control plane takes the plugin's word that the limit was reached: while the fallback is on,
-any running session on a connected account could ask for the key, within the daily limit. The plugin
-reports what a request cost before it asks for the next one.
+any running session on a connected account could ask for the key. The daily limit governs those
+grants and the cost the plugin reports; a key already granted keeps working at OpenAI until it is
+revoked there. The plugin reports what a request cost before it asks for the next one.
 
 Children inherit their parent's pinned provider authentication. Disabling or archiving an account
 blocks future broker calls, but an access token already issued to a running sandbox remains usable

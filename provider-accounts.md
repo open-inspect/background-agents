@@ -319,12 +319,8 @@ CREATE INDEX idx_model_provider_accounts_provider_status
   ON model_provider_accounts(provider, status, display_name);
 
 CREATE UNIQUE INDEX idx_model_provider_accounts_external_identity
-  ON model_provider_accounts(provider, external_account_id)
-  WHERE external_account_id IS NOT NULL AND external_user_id IS NULL AND archived_at IS NULL;
-
-CREATE UNIQUE INDEX idx_model_provider_accounts_external_person
-  ON model_provider_accounts(provider, external_account_id, external_user_id)
-  WHERE external_account_id IS NOT NULL AND external_user_id IS NOT NULL AND archived_at IS NULL;
+  ON model_provider_accounts(provider, external_account_id, COALESCE(external_user_id, ''))
+  WHERE external_account_id IS NOT NULL AND archived_at IS NULL;
 ```
 
 The uniqueness rule prevents duplicate usable connections to the same provider identity. Providers

@@ -204,7 +204,7 @@ A session on a ChatGPT account normally stops when the account reaches its usage
 - The sandbox requests credentials from the control plane using its own sandbox credential. For OpenAI and xAI the control plane refreshes the stored credential and returns only a short-lived access token; for Claude it returns the setup token, which is static and valid for about a year, and the harness keeps it in process memory.
 - Refresh tokens never enter the sandbox and are never returned to the browser. Broker responses are marked `no-store`.
 - API-key mode injects only the chosen key as the provider's usual environment variable. There is no deployment-level fallback key.
-- With the [API key fallback](#carry-on-with-an-api-key-at-the-chatgpt-usage-limit) on, the runtime asks for the default API key when ChatGPT refuses a request at the usage limit. The control plane does not check that refusal itself, so while the fallback is on, treat the key as available to any running session on a connected ChatGPT account, within the daily limit.
+- With the [API key fallback](#carry-on-with-an-api-key-at-the-chatgpt-usage-limit) on, the runtime asks for the default API key when ChatGPT refuses a request at the usage limit. The control plane does not check that refusal itself, so while the fallback is on, treat the key as available to any running session on a connected ChatGPT account. The daily limit governs those grants and the cost the runtime reports; a key already granted keeps working at OpenAI until you revoke it there.
 
 In account mode the credential exchange looks like this:
 
