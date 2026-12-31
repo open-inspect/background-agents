@@ -164,12 +164,7 @@ export function AgentConfigFields({
     selection.model !== "" ||
     selection.reasoningEffort !== "" ||
     authOverride === true;
-  // Without a provider chosen here, the effort applies to the model of the level above.
-  const effortModel = view.provider
-    ? selection.model
-    : variant === "override"
-      ? inheritedModel
-      : undefined;
+  const effortModel = selection.model || (variant === "override" ? inheritedModel : undefined);
   const reasoningConfig = effortModel
     ? getHarnessReasoningConfig(view.harness, effortModel)
     : undefined;
@@ -319,7 +314,6 @@ export function AgentConfigFields({
         </>
       )}
 
-      {/* A model inherited from the level above can still have its own effort here. */}
       {showEffort && (view.provider || effortModel) && (
         <Field label={labels.effort} layout={layout}>
           <Select
