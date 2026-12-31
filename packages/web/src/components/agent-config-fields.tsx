@@ -51,6 +51,8 @@ interface AgentConfigFieldsProps {
   variant: "global" | "override";
   /** The harness an override inherits; offered as the "inherit" harness when it fits. */
   inheritedHarness?: HarnessId;
+  /** Override only: the model a level without its own runs, whose effort it can still override. */
+  inheritedModel?: string;
   /**
    * Override only: whether the level replaces the pins of the level above. While it does not, the
    * model's connection is shown from `inheritedProviderSelections`, which are never edited here.
@@ -112,7 +114,7 @@ function Field({
  * authentication provider decides which agent harnesses can run on it, which of its models they
  * offer, and so which reasoning efforts apply; changing one keeps the rest consistent. Until a
  * provider is chosen, the level uses the system default (global) or inherits (override), and only
- * the provider choice is shown.
+ * the provider choice is shown, plus the effort of an inherited model.
  */
 export function AgentConfigFields({
   idPrefix,
@@ -121,6 +123,7 @@ export function AgentConfigFields({
   onChange,
   variant,
   inheritedHarness,
+  inheritedModel,
   authOverride,
   inheritedProviderSelections,
   onReset,
@@ -150,14 +153,25 @@ export function AgentConfigFields({
           ),
         }
       : selection;
+  // Pins chosen here replace the inherited ones as a whole, so they start from those in force.
+  const pinnedSelection: AgentSelection =
+    variant === "override" && authOverride === false && inheritedProviderSelections
+      ? { ...selection, providerSelections: inheritedProviderSelections }
+      : selection;
   const view = resolveAgentConfig(shownSelection, contextWithInherited);
   const hasOverride =
     selection.harness !== undefined ||
     selection.model !== "" ||
     selection.reasoningEffort !== "" ||
     authOverride === true;
-  const reasoningConfig = selection.model
-    ? getHarnessReasoningConfig(view.harness, selection.model)
+  // Without a provider chosen here, the effort applies to the model of the level above.
+  const effortModel = view.provider
+    ? selection.model
+    : variant === "override"
+      ? inheritedModel
+      : undefined;
+  const reasoningConfig = effortModel
+    ? getHarnessReasoningConfig(view.harness, effortModel)
     : undefined;
   const efforts = reasoningConfig?.efforts ?? [];
   const modelListed = view.modelOptions.some((group) =>
@@ -193,7 +207,7 @@ export function AgentConfigFields({
           onChange={(connection) =>
             connection
               ? onChange(
-                  chooseAuthConnection(shownSelection, connection, contextWithInherited),
+                  chooseAuthConnection(pinnedSelection, connection, contextWithInherited),
                   "provider"
                 )
               : onChange(
@@ -302,50 +316,51 @@ export function AgentConfigFields({
               </SelectContent>
             </Select>
           </Field>
-
-          {showEffort && (
-            <Field label={labels.effort} layout={layout}>
-              <Select
-                disabled={disabled || !reasoningConfig}
-                value={selection.reasoningEffort || MODEL_DEFAULT_VALUE}
-                onValueChange={(effort) =>
-                  onChange(
-                    {
-                      ...selection,
-                      reasoningEffort: effort === MODEL_DEFAULT_VALUE ? "" : effort,
-                    },
-                    "effort"
-                  )
-                }
-              >
-                <SelectTrigger
-                  id={`${idPrefix}-effort`}
-                  density={density}
-                  className={compact ? undefined : "w-full sm:w-96"}
-                  aria-label={labels.effort}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={MODEL_DEFAULT_VALUE}>
-                    {variant === "override" ? "Use global effort" : "Use model default"}
-                  </SelectItem>
-                  {selection.reasoningEffort &&
-                    !efforts.some((e) => e === selection.reasoningEffort) && (
-                      <SelectItem value={selection.reasoningEffort} disabled>
-                        {selection.reasoningEffort}
-                      </SelectItem>
-                    )}
-                  {efforts.map((effort) => (
-                    <SelectItem key={effort} value={effort}>
-                      {effort}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          )}
         </>
+      )}
+
+      {/* A model inherited from the level above can still have its own effort here. */}
+      {showEffort && (view.provider || effortModel) && (
+        <Field label={labels.effort} layout={layout}>
+          <Select
+            disabled={disabled || !reasoningConfig}
+            value={selection.reasoningEffort || MODEL_DEFAULT_VALUE}
+            onValueChange={(effort) =>
+              onChange(
+                {
+                  ...selection,
+                  reasoningEffort: effort === MODEL_DEFAULT_VALUE ? "" : effort,
+                },
+                "effort"
+              )
+            }
+          >
+            <SelectTrigger
+              id={`${idPrefix}-effort`}
+              density={density}
+              className={compact ? undefined : "w-full sm:w-96"}
+              aria-label={labels.effort}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={MODEL_DEFAULT_VALUE}>
+                {variant === "override" ? "Use global effort" : "Use model default"}
+              </SelectItem>
+              {selection.reasoningEffort &&
+                !efforts.some((e) => e === selection.reasoningEffort) && (
+                  <SelectItem value={selection.reasoningEffort} disabled>
+                    {selection.reasoningEffort}
+                  </SelectItem>
+                )}
+              {efforts.map((effort) => (
+                <SelectItem key={effort} value={effort}>
+                  {effort}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
       )}
     </>
   );

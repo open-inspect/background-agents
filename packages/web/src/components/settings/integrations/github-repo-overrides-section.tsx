@@ -377,6 +377,7 @@ function RepoOverrideRow({
             selection={selection}
             context={context}
             inheritedHarness={defaultHarness ?? DEFAULT_HARNESS}
+            inheritedModel={getValidModelOrDefault(defaultModel)}
             authOverride={authOverride}
             inheritedProviderSelections={defaultProviderSelections ?? {}}
             onReset={handleAgentReset}

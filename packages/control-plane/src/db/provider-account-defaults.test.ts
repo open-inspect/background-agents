@@ -110,6 +110,8 @@ describe("ProviderDefaultStore", () => {
     ).resolves.toMatchObject({ legacyApiKeyOnly: false });
     await expect(
       new ProviderDefaultStore(database({ all: [legacy] })).list()
-    ).resolves.toHaveLength(1);
+    ).resolves.toMatchObject([{ providerAccountId: "first-account", unattendedUsesApiKey: true }]);
+    const [converted] = await new ProviderDefaultStore(database({ all: [validRow] })).list();
+    expect(converted).not.toHaveProperty("unattendedUsesApiKey");
   });
 });

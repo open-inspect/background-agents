@@ -321,7 +321,12 @@ export class ProviderDefaultStore {
     const rows = await this.db
       .prepare("SELECT * FROM model_provider_account_defaults ORDER BY provider")
       .all<unknown>();
-    return rows.results.map((row) => effectiveDefault(parseDefaultRow(row)).default);
+    return rows.results.map((row) => {
+      const { default: providerDefault, legacyApiKeyOnly } = effectiveDefault(parseDefaultRow(row));
+      return legacyApiKeyOnly
+        ? { ...providerDefault, unattendedUsesApiKey: true }
+        : providerDefault;
+    });
   }
 
   /**

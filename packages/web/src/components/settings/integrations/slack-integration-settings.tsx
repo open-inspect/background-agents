@@ -280,6 +280,7 @@ function GlobalSettingsSection({
     enabledModelOptions,
     providerConnections,
     keepPinsFor: classificationPinProvider ? [classificationPinProvider] : undefined,
+    keepOtherPins: true,
   });
 
   useEffect(() => {

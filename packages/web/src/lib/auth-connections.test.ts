@@ -149,6 +149,59 @@ describe("listAuthConnections", () => {
     ]);
   });
 
+  describe("a legacy default that runs unattended sessions on the API key", () => {
+    const legacy: ModelProviderAccountDefault = {
+      provider: "anthropic",
+      providerAccountId: ACCOUNT_ID,
+      defaultApiKeyAccountId: null,
+      unattendedUsesApiKey: true,
+      createdBy: null,
+      updatedBy: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const anthropicOf = (overrides: Partial<AuthConnectionSources>) =>
+      listAuthConnections(
+        sources({ accounts: [account("anthropic")], defaults: [legacy], ...overrides })
+      ).filter((c) => c.provider === "anthropic");
+
+    it("is the API key where sessions are unattended, so choosing the subscription pins it", () => {
+      const connections = anthropicOf({ unattended: true });
+      expect(connections.map((c) => [c.mode, c.isDefault])).toEqual([
+        ["api_key", true],
+        ["provider_account", false],
+      ]);
+      const next = chooseAuthConnection(selection({ harness: "claude" }), connections[1], {
+        connections,
+        enabledModelOptions: OPTIONS,
+      });
+      expect(next.providerSelections).toEqual({
+        anthropic: { mode: "provider_account", accountId: ACCOUNT_ID },
+      });
+    });
+
+    it("stays the subscription where a person starts the session", () => {
+      expect(anthropicOf({}).map((c) => [c.mode, c.isDefault])).toEqual([
+        ["api_key", false],
+        ["provider_account", true],
+      ]);
+    });
+
+    it("does not show the subscription as followed when no API key is stored", () => {
+      const connections = anthropicOf({
+        unattended: true,
+        providerStatuses: [{ id: "anthropic", subscription: null, apiKey: { configured: false } }],
+      });
+      expect(connections.map((c) => [c.mode, c.isDefault])).toEqual([
+        ["default", true],
+        ["provider_account", false],
+      ]);
+      expect(currentAuthConnection("anthropic", "claude", undefined, connections)?.mode).toBe(
+        "default"
+      );
+    });
+  });
+
   it("offers a follow-the-default connection when the provider default cannot be read", () => {
     const connections = listAuthConnections(
       sources({ accounts: [account("anthropic")], defaultsKnown: false })
@@ -429,6 +482,18 @@ describe("chooseAuthConnection", () => {
       context
     );
     expect(next.providerSelections).toEqual({});
+  });
+
+  it("keeps other providers' pins with keepOtherPins, replacing only the chosen provider's", () => {
+    const openai = { mode: "api_key" as const, accountId: OTHER_KEY_ID };
+    const next = chooseAuthConnection(
+      selection({
+        providerSelections: { openai, anthropic: { mode: "api_key", accountId: OTHER_KEY_ID } },
+      }),
+      byId(`anthropic|key|${KEY_ID}`),
+      { ...context, keepOtherPins: true }
+    );
+    expect(next.providerSelections).toEqual({ openai });
   });
 
   it("keeps the pins named in keepPinsFor while the harness does not run their provider", () => {
