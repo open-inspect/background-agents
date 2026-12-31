@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createModalClient, type ModalClient } from "../client";
-import { SandboxLaunchRejectedError } from "../provider";
+import { ModalApiError, createModalClient, type ModalClient } from "../client";
+import { SandboxLaunchRejectedError, SandboxSnapshotNotDeliveredError } from "../provider";
 import { ModalSandboxProvider } from "./modal-provider";
 import { scmCloneIdentity } from "../sandbox-env";
 import { resolveSandboxDashboardUrl } from "../../session/sandbox-access";
@@ -384,6 +384,66 @@ describe("distinct Modal backend identities", () => {
     });
     expect(fetchMock.mock.calls[0][0]).toContain("api-snapshot-vm-sandbox");
     expect(fetchMock.mock.calls[1][0]).toContain("api-snapshot-sandbox");
+  });
+
+  describe("a snapshot request that never reached Modal", () => {
+    const snapshot = {
+      providerObjectId: "sb-1",
+      sessionId: "session-1",
+      reason: "checkpoint",
+      deadlineAtMs: Date.now() + 60_000,
+    };
+    const edgeRefusal = () =>
+      new ModalApiError(
+        "Modal API error: 530 error code: 1016",
+        530,
+        undefined,
+        "error code: 1016"
+      );
+
+    it.each(["modal", "modal-vm"] as const)(
+      "reports a Cloudflare edge refusal on %s as undelivered, without retrying",
+      async (backend) => {
+        const { client } = fixture(backend);
+        const provider = new ModalSandboxProvider(
+          client as unknown as ModalClient,
+          backend,
+          "github"
+        );
+        client.snapshotSandbox.mockRejectedValue(edgeRefusal());
+
+        await expect(provider.takeSnapshot(snapshot)).rejects.toBeInstanceOf(
+          SandboxSnapshotNotDeliveredError
+        );
+        expect(client.snapshotSandbox).toHaveBeenCalledOnce();
+      }
+    );
+
+    it.each([
+      ["an unmarked 530", new ModalApiError("Modal API error: 530 ", 530, undefined, "")],
+      [
+        "a 502",
+        new ModalApiError(
+          "Modal API error: 502 error code: 1016",
+          502,
+          undefined,
+          "error code: 1016"
+        ),
+      ],
+      ["a 504", new ModalApiError("Modal API error: 504 ", 504, undefined, "")],
+      ["a 500", new ModalApiError("Modal API error: 500 ", 500, undefined, "")],
+      ["a lost response", new Error("response lost")],
+    ])("does not report %s as undelivered", async (_name, error) => {
+      const { client, provider } = fixture("modal");
+      client.snapshotSandbox.mockRejectedValue(error);
+
+      const failure = await provider.takeSnapshot(snapshot).then(
+        () => undefined,
+        (e: unknown) => e
+      );
+      expect(failure).toBeDefined();
+      expect(failure).not.toBeInstanceOf(SandboxSnapshotNotDeliveredError);
+    });
   });
 
   it("holds a VM capture without an immutable source ID", async () => {

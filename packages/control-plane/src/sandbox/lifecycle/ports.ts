@@ -8,6 +8,8 @@ export interface SandboxGeneration {
 export type SandboxCheckpointOutcome =
   | { outcome: "saved"; imageId: string; sourceStopped: boolean }
   | { outcome: "held" }
+  /** The provider provably never received the request: no capture is running. */
+  | { outcome: "failed"; error: string }
   | { outcome: "unknown" };
 
 /**

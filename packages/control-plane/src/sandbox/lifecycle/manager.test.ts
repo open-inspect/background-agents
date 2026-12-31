@@ -687,6 +687,55 @@ describe("checkpoint intent", () => {
   });
 });
 
+describe("checkpoint outcome logging", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  async function loggedEvents(
+    outcome: Awaited<ReturnType<SandboxShutdownLifecycle["captureCheckpoint"]>>
+  ) {
+    const output = vi.spyOn(console, "error").mockImplementation(() => {});
+    const sandbox = createMockSandbox({ status: "ready" });
+    const storage = createMockStorage(createMockSession(), sandbox);
+    const shutdown = createUnmanagedShutdown();
+    shutdown.captureCheckpoint.mockResolvedValue(outcome);
+    const manager = createTestLifecycleManager(
+      createMockProvider({ takeSnapshot: vi.fn() }),
+      storage,
+      storage,
+      createMockBroadcaster(),
+      createMockWebSocketManager(),
+      createMockAlarmScheduler(),
+      createMockIdGenerator(),
+      shutdown,
+      createTestConfig()
+    );
+    await manager.triggerSnapshot("execution_complete");
+    return output.mock.calls.map(([line]) => JSON.parse(String(line)));
+  }
+
+  it("reports a request the provider never received as a failure, not an unknown result", async () => {
+    const events = await loggedEvents({ outcome: "failed", error: "request did not reach Modal" });
+
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "sandbox.snapshot_not_delivered",
+        error: "request did not reach Modal",
+      })
+    );
+    expect(events).not.toContainEqual(
+      expect.objectContaining({ event: "sandbox.snapshot_deadline_exceeded" })
+    );
+  });
+
+  it("keeps reporting an unconfirmed outcome as unknown", async () => {
+    const events = await loggedEvents({ outcome: "unknown" });
+
+    expect(events).toContainEqual(
+      expect.objectContaining({ event: "sandbox.snapshot_deadline_exceeded" })
+    );
+  });
+});
+
 describe("fatal runtime report termination", () => {
   const exhaustingFailureCount = DEFAULT_LIFECYCLE_CONFIG.circuitBreaker.threshold - 1;
   const stopSucceeds = { success: true };

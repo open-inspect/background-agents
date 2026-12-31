@@ -7,6 +7,8 @@ import {
   buildModalSandboxDashboardUrl,
   buildModalWorkspaceSlug,
   createModalClient,
+  isModalRequestUndelivered,
+  shortenModalEndpointLabel,
 } from "./client";
 import { RequestDeadlineError } from "./request-deadline";
 import { scmCloneIdentity } from "./sandbox-env";
@@ -43,6 +45,27 @@ describe("buildModalWorkspaceSlug", () => {
 
   it("appends the Modal environment web suffix for endpoint URLs", () => {
     expect(buildModalWorkspaceSlug("acme", "prod-web")).toBe("acme-prod-web");
+  });
+});
+
+// Expected values were computed outside this code base with Python's hashlib:
+//   label[:56] + "-" + hashlib.sha256(label.encode()).hexdigest()[:6]
+describe("shortenModalEndpointLabel", () => {
+  it("leaves a label of at most 63 characters unchanged", async () => {
+    const sixtyThree = `tidewater-robotics-lab-prod-e--open-inspect-api-restore-sandbox`;
+    expect(sixtyThree).toHaveLength(63);
+    expect(await shortenModalEndpointLabel(sixtyThree)).toBe(sixtyThree);
+    expect(await shortenModalEndpointLabel("acme--open-inspect-api-health")).toBe(
+      "acme--open-inspect-api-health"
+    );
+  });
+
+  it("truncates a label of 64 characters to 56, a dash and 6 hash characters", async () => {
+    const sixtyFour = "tidewater-robotics-lab-prod-e--open-inspect-api-snapshot-sandbox";
+    expect(sixtyFour).toHaveLength(64);
+    const shortened = await shortenModalEndpointLabel(sixtyFour);
+    expect(shortened).toBe("tidewater-robotics-lab-prod-e--open-inspect-api-snapshot-d96831");
+    expect(shortened).toHaveLength(63);
   });
 });
 
@@ -113,20 +136,128 @@ describe("ModalClient", () => {
   });
 
   describe("endpoint URLs", () => {
-    async function urlCalledBy(client: ReturnType<typeof createModalClient>): Promise<string> {
+    function endpointCalls(client: ReturnType<typeof createModalClient>) {
+      const build = { buildId: "build-1", providerSessionId: "provider-1" };
+      return {
+        createSandbox: () =>
+          client.createSandbox({
+            scmIdentity: GITHUB_IDENTITY,
+            sessionId: "session-1",
+            repoOwner: "acme",
+            repoName: "app",
+            controlPlaneUrl: "https://control.example",
+            sandboxAuthToken: "token",
+            harness: "opencode",
+          }),
+        snapshotSandbox: () =>
+          client.snapshotSandbox({ providerObjectId: "mo-1", sessionId: "session-1" }),
+        snapshotVmSandbox: () =>
+          client.snapshotSandbox({
+            providerObjectId: "mo-1",
+            sessionId: "session-1",
+            sandboxBackend: "modal-vm",
+          }),
+        snapshotBuildSandbox: () => client.snapshotBuildSandbox(build),
+        restoreSandbox: () =>
+          client.restoreSandbox({
+            scmIdentity: GITHUB_IDENTITY,
+            snapshotImageId: "im-1",
+            sessionId: "session-1",
+            sandboxId: "sandbox-1",
+            sandboxAuthToken: "token",
+            controlPlaneUrl: "https://control.example",
+            repoOwner: "acme",
+            repoName: "app",
+            harness: "opencode",
+            provider: "anthropic",
+            model: "model",
+          }),
+        resolveVmSandbox: () =>
+          client.resolveVmSandbox({ sessionId: "session-1", sandboxId: "sandbox-1" }),
+        stopSandbox: () => client.stopSandbox({ providerObjectId: "mo-1", sessionId: "session-1" }),
+        createImageBuildSandbox: () =>
+          client.createImageBuildSandbox({
+            scopeKind: "repo",
+            scopeId: "acme/app",
+            buildId: "build-1",
+            repositories: [],
+            scmIdentity: GITHUB_IDENTITY,
+            callbackUrl: "https://control.example/ok",
+            failureCallbackUrl: "https://control.example/failed",
+            buildExecutionTimeoutSeconds: 60,
+            providerSessionTimeoutSeconds: 120,
+          }),
+        startImageBuildSandbox: () =>
+          client.startImageBuildSandbox({ ...build, callbackToken: "token" }),
+        terminateImageBuildSandbox: () =>
+          client.terminateImageBuildSandbox({ ...build, reason: "test" }),
+      };
+    }
+
+    async function urlCalledBy(
+      client: ReturnType<typeof createModalClient>,
+      endpoint: keyof ReturnType<typeof endpointCalls> = "snapshotSandbox"
+    ): Promise<string> {
       const fetchMock = vi
         .spyOn(globalThis, "fetch")
         .mockRejectedValue(new Error("not reached in this test"));
-      await expect(
-        client.snapshotSandbox({ providerObjectId: "mo-1", sessionId: "session-1" })
-      ).rejects.toThrow();
-      return String(fetchMock.mock.calls[0][0]);
+      await expect(endpointCalls(client)[endpoint]()).rejects.toThrow();
+      const url = String(fetchMock.mock.calls[0][0]);
+      fetchMock.mockRestore();
+      return url;
     }
 
     it("derives one Modal host per function from the workspace slug", async () => {
       expect(await urlCalledBy(createModalClient("secret", "acme", "prod-web"))).toBe(
         "https://acme-prod-web--open-inspect-api-snapshot-sandbox.modal.run"
       );
+    });
+
+    it("keeps a host label of exactly 63 characters as is", async () => {
+      expect(
+        await urlCalledBy(
+          createModalClient("secret", "tidewater-robotics", "lab-prod-e"),
+          "restoreSandbox"
+        )
+      ).toBe("https://tidewater-robotics-lab-prod-e--open-inspect-api-restore-sandbox.modal.run");
+    });
+
+    it("shortens a host label of 64 characters the way Modal serves it", async () => {
+      expect(
+        await urlCalledBy(createModalClient("secret", "tidewater-robotics", "lab-prod-e"))
+      ).toBe("https://tidewater-robotics-lab-prod-e--open-inspect-api-snapshot-d96831.modal.run");
+    });
+
+    it("shortens every over-long function host and leaves short ones alone", async () => {
+      const client = createModalClient("secret", "tidewater-robotics", "lab-prod-eu1");
+      const urls: Record<string, string> = {};
+      for (const name of Object.keys(endpointCalls(client)) as Array<
+        keyof ReturnType<typeof endpointCalls>
+      >) {
+        urls[name] = await urlCalledBy(client, name);
+      }
+      expect(urls).toEqual({
+        createSandbox:
+          "https://tidewater-robotics-lab-prod-eu1--open-inspect-api-create-b69192.modal.run",
+        snapshotSandbox:
+          "https://tidewater-robotics-lab-prod-eu1--open-inspect-api-snapsh-bd6c4b.modal.run",
+        snapshotVmSandbox:
+          "https://tidewater-robotics-lab-prod-eu1--open-inspect-api-snapsh-7b8df2.modal.run",
+        snapshotBuildSandbox:
+          "https://tidewater-robotics-lab-prod-eu1--open-inspect-api-snapsh-c18534.modal.run",
+        restoreSandbox:
+          "https://tidewater-robotics-lab-prod-eu1--open-inspect-api-restor-59942d.modal.run",
+        resolveVmSandbox:
+          "https://tidewater-robotics-lab-prod-eu1--open-inspect-api-resolv-f8f98e.modal.run",
+        stopSandbox:
+          "https://tidewater-robotics-lab-prod-eu1--open-inspect-api-stop-sandbox.modal.run",
+        createImageBuildSandbox:
+          "https://tidewater-robotics-lab-prod-eu1--open-inspect-api-create-06086e.modal.run",
+        startImageBuildSandbox:
+          "https://tidewater-robotics-lab-prod-eu1--open-inspect-api-start--52e6a2.modal.run",
+        terminateImageBuildSandbox:
+          "https://tidewater-robotics-lab-prod-eu1--open-inspect-api-termin-faddca.modal.run",
+      });
     });
 
     it("serves the same function names by path when an API URL is configured", async () => {
@@ -139,6 +270,60 @@ describe("ModalClient", () => {
       expect(
         await urlCalledBy(createModalClient("secret", "acme", undefined, "http://stub:9900/"))
       ).toBe("http://stub:9900/api-snapshot-sandbox");
+    });
+  });
+
+  describe("undelivered requests", () => {
+    async function failureOf(response: Response | Error): Promise<unknown> {
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        if (response instanceof Error) throw response;
+        return response;
+      });
+      return createModalClient("secret", "acme")
+        .snapshotSandbox({ providerObjectId: "mo-1", sessionId: "session-1" })
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+    }
+
+    it.each([
+      ["Cloudflare's plain-text refusal", "error code: 1016"],
+      ["its HTML form", "<title>Error 1016</title>"],
+    ])("recognizes HTTP 530 with %s", async (_name, body) => {
+      const error = await failureOf(new Response(body, { status: 530 }));
+      expect(error).toBeInstanceOf(ModalApiError);
+      expect(isModalRequestUndelivered(error)).toBe(true);
+    });
+
+    it.each([
+      ["a 530 that carries no Cloudflare error code", new Response("", { status: 530 })],
+      [
+        "a 530 answered by the function itself",
+        Response.json({ detail: "snapshot_failed" }, { status: 530 }),
+      ],
+      ["a gateway timeout", new Response("error code: 1016", { status: 504 })],
+      ["a bad gateway", new Response("error code: 1016", { status: 502 })],
+      ["an internal error", new Response("boom", { status: 500 })],
+      ["a rejection by the function", Response.json({ detail: "nope" }, { status: 404 })],
+      ["a lost response", new TypeError("fetch failed")],
+    ])("does not treat %s as undelivered", async (_name, response) => {
+      expect(isModalRequestUndelivered(await failureOf(response))).toBe(false);
+    });
+
+    it("does not treat a request deadline as undelivered", async () => {
+      vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) =>
+        rejectWhenAborted(init!.signal!)
+      );
+      const abort = AbortSignal.timeout(5);
+      const error = await createModalClient("secret", "acme")
+        .snapshotSandbox({ providerObjectId: "mo-1", sessionId: "session-1", signal: abort })
+        .then(
+          () => undefined,
+          (e: unknown) => e
+        );
+      expect(error).toBeDefined();
+      expect(isModalRequestUndelivered(error)).toBe(false);
     });
   });
 

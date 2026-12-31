@@ -6,6 +6,18 @@ locals {
   # Combine all secrets for the create-secrets script
   secrets_json         = jsonencode(var.secrets)
   modal_workspace_slug = var.modal_environment_web_suffix == "" ? var.workspace : "${var.workspace}-${var.modal_environment_web_suffix}"
+
+  # Modal serves a web endpoint whose host label is longer than 63 characters at
+  # label[:56] + "-" + sha256(label)[:6]; the unshortened host does not resolve.
+  # https://modal.com/docs/guide/webhook-urls#truncation
+  endpoint_labels = {
+    for function_name in ["api-health", "api-create-sandbox"] :
+    function_name => "${local.modal_workspace_slug}--${var.app_name}-${function_name}"
+  }
+  endpoint_urls = {
+    for function_name, label in local.endpoint_labels :
+    function_name => "https://${length(label) <= 63 ? label : "${substr(label, 0, 56)}-${substr(sha256(label), 0, 6)}"}.modal.run"
+  }
 }
 
 # Create Modal secrets

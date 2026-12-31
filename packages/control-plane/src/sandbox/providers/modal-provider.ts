@@ -5,7 +5,12 @@
  * enabling unit testing and future provider abstraction.
  */
 
-import { ModalApiError, ModalVmStartupError, isAmbiguousModalVmLaunchError } from "../client";
+import {
+  ModalApiError,
+  ModalVmStartupError,
+  isAmbiguousModalVmLaunchError,
+  isModalRequestUndelivered,
+} from "../client";
 import { formatPendingVmReference, parsePendingVmReference } from "./pending-vm-reference";
 import {
   PENDING_VM_REFERENCE_LAUNCH_WINDOW_MS,
@@ -25,6 +30,7 @@ import {
   PrebuiltImageUnavailableError,
   SandboxProviderError,
   SandboxLaunchRejectedError,
+  SandboxSnapshotNotDeliveredError,
   createVncAccess,
   signalUntilDeadline,
   type ImageBuildProviderTriggerConfig,
@@ -347,7 +353,8 @@ export class ModalSandboxProvider implements SandboxProvider, ModalImageBuildPro
         if (
           this.name !== "modal-vm" ||
           request.signal?.aborted ||
-          (error instanceof ModalApiError && error.status < 500)
+          (error instanceof ModalApiError && error.status < 500) ||
+          isModalRequestUndelivered(error)
         )
           throw error;
         result = await this.client.snapshotSandbox(request, config.correlation);
@@ -372,6 +379,12 @@ export class ModalSandboxProvider implements SandboxProvider, ModalImageBuildPro
         sourceObjectId: result.sourceObjectId,
       };
     } catch (error) {
+      if (isModalRequestUndelivered(error)) {
+        throw new SandboxSnapshotNotDeliveredError(
+          `Snapshot request did not reach Modal (HTTP ${error.status}): ${error.message}`,
+          error
+        );
+      }
       if (error instanceof ModalApiError) {
         throw this.classifyErrorWithStatus(
           `Snapshot failed with HTTP ${error.status}: ${error.message}`,
