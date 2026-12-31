@@ -1253,6 +1253,45 @@ describe("GitHubIntegrationSettings", () => {
     }
   });
 
+  it.each([
+    { name: "inherited credentials", auth: {} },
+    {
+      name: "a separately pinned credential",
+      auth: {
+        providerSelections: {
+          openai: { mode: "provider_account" as const, accountId: CHATGPT_ACCOUNT_ID },
+        },
+      },
+    },
+  ])("edits and clears effort on an inherited model with $name", async ({ auth }) => {
+    const user = userEvent.setup();
+    modelState.accounts = [providerAccount("openai", CHATGPT_ACCOUNT_ID, "Team ChatGPT")];
+    setupSWR({
+      global: { defaults: { model: "openai/gpt-5.6-sol" } },
+      repos: [{ repo: "acme/web", settings: { reasoningEffort: "high", ...auth } }],
+      availableRepos: [repo("acme/web")],
+    });
+    fetchMock.mockImplementation(async () => okJson({}));
+    render(<GitHubIntegrationSettings />);
+    const row = repoOverrideRow("acme/web");
+    const effort = within(row).getByRole("combobox", { name: "Reasoning effort" });
+    expect(effort).toHaveTextContent("high");
+
+    await user.click(effort);
+    await user.click(await screen.findByRole("option", { name: "low" }));
+    await user.click(within(row).getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const sent = (call: number) =>
+      JSON.parse(fetchMock.mock.calls[call][1].body as string).settings;
+    expect(sent(0)).toEqual({ reasoningEffort: "low", ...auth });
+
+    await user.click(effort);
+    await user.click(await screen.findByRole("option", { name: "Use global effort" }));
+    await user.click(within(row).getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(sent(1)).toEqual(auth);
+  });
+
   it("labels the repo effort reset as inheriting the global effort", async () => {
     const user = userEvent.setup();
     setupSWR({

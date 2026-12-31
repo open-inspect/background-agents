@@ -859,6 +859,40 @@ describe("LinearIntegrationSettings global pins", () => {
     expect(sentBody(1).settings.defaults).not.toHaveProperty("providerSelections");
   });
 
+  it("keeps other providers' pins when the connection changes, for model labels and classification", async () => {
+    const user = userEvent.setup();
+    const openaiPin = { mode: "api_key" as const, accountId: "k".repeat(32) };
+    const anthropicPin = { mode: "api_key" as const, accountId: "l".repeat(32) };
+    connectionState.accounts = [subscriptionAccount("anthropic", ANTHROPIC_SUBSCRIPTION_ID)];
+    setupSWR({
+      settings: {
+        defaults: {
+          model: "anthropic/claude-sonnet-4-6",
+          providerSelections: { openai: openaiPin, anthropic: anthropicPin },
+        },
+      },
+      overrides: [{ repo: "acme/web", settings: {} }],
+    });
+    vi.mocked(browserApiFetch).mockImplementation(async () => Response.json({ ok: true }));
+    render(<LinearIntegrationSettings />);
+
+    // The repository starts from the global pins, which its own replace as a whole.
+    const row = repoRow("acme/web");
+    await chooseConnection(
+      user,
+      within(row).getByRole("combobox", { name: "Authentication provider" }),
+      "OpenAI"
+    );
+    await user.click(within(row).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(browserApiFetch).toHaveBeenCalledTimes(1));
+    expect(sentBody(0).settings.providerSelections).toEqual({ anthropic: anthropicPin });
+
+    await chooseConnection(user, globalAuthSelect(), "OpenAI");
+    await user.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(browserApiFetch).toHaveBeenCalledTimes(2));
+    expect(sentBody(1).settings.defaults.providerSelections).toEqual({ anthropic: anthropicPin });
+  });
+
   it("drops a subscription pin for the classifier's provider on Codex", async () => {
     const user = userEvent.setup();
     setupSWR({

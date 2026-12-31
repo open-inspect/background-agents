@@ -80,6 +80,7 @@ export function AutomationForm({
   const { connections, loading: loadingConnections } = useAuthConnections({
     enabledModels,
     providerConnections,
+    unattended: true,
   });
   const initialDraft = useMemo(() => createAutomationFormDraft(initialValues), [initialValues]);
   const initialRepositories = useMemo(

@@ -264,6 +264,7 @@ function GlobalSettingsSection({
     enabledModelOptions,
     providerConnections,
     keepPinsFor: classificationPinProvider ? [classificationPinProvider] : undefined,
+    keepOtherPins: true,
   });
   const selection: AgentSelection = {
     harness,
@@ -653,6 +654,7 @@ function RepoOverridesSection({
   const { context, connectionsLoading } = useAgentConfigContext({
     enabledModelOptions,
     providerConnections,
+    keepOtherPins: true,
   });
 
   const overriddenRepos = new Set(overrides.map((o) => o.repo));
@@ -870,6 +872,7 @@ function RepoOverrideRow({
           selection={selection}
           context={context}
           inheritedHarness={inheritedHarness}
+          inheritedModel={getValidModelOrDefault(inheritedModel)}
           authOverride={authOverride}
           inheritedProviderSelections={inheritedProviderSelections ?? {}}
           onReset={() => {

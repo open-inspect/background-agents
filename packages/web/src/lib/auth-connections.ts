@@ -68,6 +68,8 @@ export interface AuthConnectionSources {
   accountsKnown?: boolean;
   /** How each provider is connected, for everyone; undefined while unknown. */
   providerConnections: readonly ProviderConnection[] | undefined;
+  /** Whether the configuration is for unattended sessions (automations and integrations). */
+  unattended?: boolean;
 }
 
 /** How one stored API key is named: its display name plus its fingerprint, when it has one. */
@@ -129,13 +131,18 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
     const status = providerStatuses.find((entry) => entry.id === provider);
     const coarse = providerConnections?.find((entry) => entry.id === provider);
     const providerDefault = defaults.find((entry) => entry.provider === provider);
+    // A legacy default runs unattended sessions on the API key, so the subscription it names is
+    // not what they follow: choosing that subscription has to pin it.
+    const followsApiKey = Boolean(sources.unattended && providerDefault?.unattendedUsesApiKey);
     const add = (
-      connection: Omit<AuthConnection, "provider" | "providerName" | "harnesses" | "connected">,
+      connection: Omit<AuthConnection, "provider" | "providerName" | "harnesses" | "connected"> & {
+        connected?: false;
+      },
       candidates: readonly HarnessId[]
     ) => {
       const harnesses = harnessesRunning(provider, candidates, enabledModels);
       if (harnesses.length > 0) {
-        connections.push({ ...connection, provider, providerName, harnesses, connected: true });
+        connections.push({ connected: true, ...connection, provider, providerName, harnesses });
       }
     };
 
@@ -181,9 +188,10 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
             label: listedKeys.length > 1 ? apiKeyLabel(provider, key) : credentialLabel(provider),
             mode: "api_key",
             selection: pinnable ? { mode: "api_key", accountId: key.id } : undefined,
-            isDefault: providerDefault
-              ? providerDefault.providerAccountId === key.id
-              : isDefaultKey,
+            isDefault:
+              providerDefault && !followsApiKey
+                ? providerDefault.providerAccountId === key.id
+                : isDefaultKey,
             isDefaultKey,
           },
           apiKeyHarnesses
@@ -196,8 +204,23 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
           label: credentialLabel(provider),
           mode: "api_key",
           selection: pinnable ? { mode: "api_key" } : undefined,
-          isDefault: !providerDefault,
+          isDefault: !providerDefault || followsApiKey,
           isDefaultKey: true,
+        },
+        apiKeyHarnesses
+      );
+    } else if (followsApiKey) {
+      // Following the default means an API key nobody has stored; say so rather than show the
+      // subscription, which only a pin selects.
+      add(
+        {
+          id: `${provider}|default`,
+          label: "Not connected",
+          mode: "default",
+          selection: undefined,
+          isDefault: true,
+          isDefaultKey: false,
+          connected: false,
         },
         apiKeyHarnesses
       );
@@ -215,7 +238,7 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
               : subscriptionLabel(provider),
           mode: "provider_account",
           selection: { mode: "provider_account", accountId: account.id },
-          isDefault: providerDefault?.providerAccountId === account.id,
+          isDefault: !followsApiKey && providerDefault?.providerAccountId === account.id,
           isDefaultKey: false,
         },
         accountHarnesses
@@ -234,6 +257,7 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
       : [];
     if (
       (!defaultsKnown || unreadableSubscription) &&
+      !own.some((connection) => connection.mode === "default") &&
       (own.length > 0 || unreadableHarnesses.length > 0)
     ) {
       connections.splice(groupStart, 0, {
@@ -344,6 +368,11 @@ export interface AgentConfigContext {
   inheritedHarness?: HarnessId;
   /** Providers whose pins belong to something else (classification) and survive a change. */
   keepPinsFor?: readonly ModelProviderId[];
+  /**
+   * Sessions may run a model of another provider than the one configured (a model label or a
+   * person's preference) or classify with one, so its pin survives choosing a connection.
+   */
+  keepOtherPins?: boolean;
 }
 
 export interface AgentConfigView {
@@ -461,7 +490,8 @@ export function resolveAgentConfig(
 /**
  * Authenticate with another connection. The harness, model and effort are kept while they still
  * fit it and otherwise move to the first that does. Pins for other providers are dropped, since
- * the configuration no longer shows them, except those in `keepPinsFor`.
+ * the configuration no longer shows them, except those in `keepPinsFor`, or all of them with
+ * `keepOtherPins`.
  */
 export function chooseAuthConnection(
   selection: AgentSelection,
@@ -477,12 +507,15 @@ export function chooseAuthConnection(
   const model = ids.includes(selection.model)
     ? selection.model
     : (ids.find((id) => id === DEFAULT_MODEL) ?? ids[0] ?? "");
-  const providerSelections = keptPins(
-    selection.providerSelections,
-    context.keepPinsFor,
-    effectiveHarness,
-    connection.provider
-  );
+  const providerSelections = context.keepOtherPins
+    ? { ...reconcileProviderSelectionsForHarness(effectiveHarness, selection.providerSelections) }
+    : keptPins(
+        selection.providerSelections,
+        context.keepPinsFor,
+        effectiveHarness,
+        connection.provider
+      );
+  if (isSubscriptionProviderId(connection.provider)) delete providerSelections[connection.provider];
   // The provider's default connection is followed, not pinned, so it keeps following the default.
   if (
     connection.selection &&

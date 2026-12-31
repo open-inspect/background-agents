@@ -18,9 +18,12 @@ import {
 export function useAuthConnections({
   enabledModels,
   providerConnections,
+  unattended = false,
 }: {
   enabledModels: readonly string[];
   providerConnections: readonly ProviderConnection[] | undefined;
+  /** Whether the connections configure unattended sessions (automations and integrations). */
+  unattended?: boolean;
 }): { connections: AuthConnection[]; loading: boolean } {
   const providerAccounts = useProviderAccounts();
   const { providers, loading: loadingProviders } = useModelProviders();
@@ -35,6 +38,7 @@ export function useAuthConnections({
         defaultsKnown,
         accountsKnown,
         providerConnections,
+        unattended,
       }),
     [
       enabledModels,
@@ -44,30 +48,38 @@ export function useAuthConnections({
       defaultsKnown,
       accountsKnown,
       providerConnections,
+      unattended,
     ]
   );
   return { connections, loading: providerAccounts.loading || loadingProviders };
 }
 
 /**
- * Everything the provider-first agent configuration (`AgentConfigFields`) needs from the app:
- * the connections to authenticate with and the enabled models to choose from.
+ * Everything the provider-first agent configuration (`AgentConfigFields`) of an integration needs
+ * from the app: the connections to authenticate with and the enabled models to choose from.
  */
 export function useAgentConfigContext({
   enabledModelOptions,
   providerConnections,
   keepPinsFor,
+  keepOtherPins,
 }: {
   enabledModelOptions: ModelCategory[];
   providerConnections: readonly ProviderConnection[] | undefined;
   /** Providers whose pins belong to something else (classification) and survive a change. */
   keepPinsFor?: readonly ModelProviderId[];
+  /** Keep every other provider's pin when a connection is chosen; see `AgentConfigContext`. */
+  keepOtherPins?: boolean;
 }): { context: AgentConfigContext; connectionsLoading: boolean } {
   const enabledModels = useMemo(
     () => enabledModelOptions.flatMap((group) => group.models.map((model) => model.id)),
     [enabledModelOptions]
   );
-  const { connections, loading } = useAuthConnections({ enabledModels, providerConnections });
+  const { connections, loading } = useAuthConnections({
+    enabledModels,
+    providerConnections,
+    unattended: true,
+  });
   const keptKey = keepPinsFor?.join(",") ?? "";
   const context = useMemo<AgentConfigContext>(
     () => ({
@@ -75,8 +87,9 @@ export function useAgentConfigContext({
       enabledModelOptions,
       providerConnections,
       keepPinsFor: keptKey ? (keptKey.split(",") as ModelProviderId[]) : undefined,
+      keepOtherPins,
     }),
-    [connections, enabledModelOptions, providerConnections, keptKey]
+    [connections, enabledModelOptions, providerConnections, keptKey, keepOtherPins]
   );
   return { context, connectionsLoading: loading };
 }
