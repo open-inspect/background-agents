@@ -19,6 +19,7 @@ const IDLE: GitHubAppUsage = {
   autofixPrComments: false,
   automationEvents: [],
   commitStatusAutomations: false,
+  githubOrganizationAdmission: false,
 };
 
 const FULL_GRANT: GitHubAppGrant = {
@@ -87,6 +88,23 @@ describe("requirement catalogue", () => {
 });
 
 describe("githubAppFeatureSeverity", () => {
+  it("recommends the organization event only while an organization rule admits sign-ins", () => {
+    expect(githubAppFeatureSeverity("member_access_revocation", IDLE)).toBeNull();
+    expect(
+      githubAppFeatureSeverity("member_access_revocation", {
+        ...IDLE,
+        githubOrganizationAdmission: true,
+      })
+    ).toBe("recommended");
+    expect(
+      githubAppFeatureSeverity("member_access_revocation", {
+        ...IDLE,
+        githubOrganizationAdmission: true,
+        webhookConfigured: false,
+      })
+    ).toBeNull();
+  });
+
   it("always requires repository access", () => {
     expect(
       githubAppFeatureSeverity("repository_access", { ...IDLE, webhookConfigured: false })
@@ -181,6 +199,24 @@ describe("evaluateGitHubAppRequirements", () => {
     expect(event(results, "pull_request_review")).toMatchObject({
       severity: "recommended",
       state: "missing",
+    });
+  });
+
+  it("reports a missing organization subscription once an organization rule is in force", () => {
+    const installation = without(FULL_GRANT, "organization");
+    const grants = { app: installation, installation };
+
+    expect(event(evaluateGitHubAppRequirements(IDLE, grants), "organization")).toBeUndefined();
+    expect(
+      event(
+        evaluateGitHubAppRequirements({ ...IDLE, githubOrganizationAdmission: true }, grants),
+        "organization"
+      )
+    ).toMatchObject({
+      label: "Organization",
+      severity: "recommended",
+      state: "missing",
+      uses: [{ feature: "member_access_revocation", effect: expect.stringContaining("suspends") }],
     });
   });
 

@@ -17,6 +17,7 @@ const ALL_EVENTS = [
   "check_suite",
   "workflow_run",
   "issues",
+  "organization",
 ];
 const ALL_PERMISSIONS = {
   contents: "write",
@@ -63,6 +64,7 @@ function sources(overrides: Partial<GitHubAppUsageSources> = {}): GitHubAppUsage
     repoOverrides: [],
     automationEventTypes: [],
     commitStatusAutomations: false,
+    githubOrganizationRules: false,
     ...overrides,
   };
 }
@@ -94,6 +96,13 @@ describe("deriveGitHubAppUsage", () => {
       autofixPrComments: false,
       automationEvents: [],
       commitStatusAutomations: false,
+      githubOrganizationAdmission: false,
+    });
+  });
+
+  it("uses the organization event once an organization rule admits sign-ins", () => {
+    expect(deriveGitHubAppUsage(sources({ githubOrganizationRules: true }), true)).toMatchObject({
+      githubOrganizationAdmission: true,
     });
   });
 

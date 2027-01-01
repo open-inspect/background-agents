@@ -136,7 +136,7 @@ jobs:
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v4.0.1
         with:
-          terraform_version: "~1.17.2"
+          terraform_version: "~1.17.3"
 
       - name: Terraform Init
         env:

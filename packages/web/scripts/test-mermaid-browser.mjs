@@ -29,7 +29,14 @@ const { outputFiles } = await build({
         const themeStyle = image => {
           if (!image) return '';
           const svg = decodeURIComponent(image.src.slice(image.src.indexOf(',') + 1));
-          return new DOMParser().parseFromString(svg, 'image/svg+xml').querySelector('style')?.textContent.replace(/timeline-mermaid-\\d+/g, 'diagram');
+          const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+          return (doc.querySelector('style')?.textContent ?? doc.documentElement.getAttribute('style') ?? '').replace(/timeline-mermaid-\\d+/g, 'diagram');
+        };
+        const isInertSvg = image => {
+          if (!image) return false;
+          const svg = decodeURIComponent(image.src.slice(image.src.indexOf(',') + 1));
+          const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+          return doc.documentElement.localName === 'svg' && !doc.querySelector('foreignObject, image, img, script, a');
         };
         let opaque = false;
         try { document.querySelector('iframe').contentWindow.document.body; } catch { opaque = true; }
@@ -39,7 +46,7 @@ const { outputFiles } = await build({
           body: JSON.stringify({
             light: !!light, dark: !!dark, distinctThemes: !!themeStyle(light) && themeStyle(light) !== themeStyle(dark),
             sameLightTheme: themeStyle(light) === themeStyle(followup),
-            architecture, math, image, followup: !!followup, opaque,
+            architecture: isInertSvg(architecture), math: isInertSvg(math), image, followup: !!followup, opaque,
             parentImages: document.querySelectorAll('img').length,
             frames: document.querySelectorAll('iframe').length,
           }),
@@ -124,8 +131,8 @@ try {
     dark: true,
     distinctThemes: true,
     sameLightTheme: true,
-    architecture: null,
-    math: null,
+    architecture: true,
+    math: true,
     image: null,
     followup: true,
     opaque: true,

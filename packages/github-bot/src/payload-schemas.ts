@@ -86,6 +86,14 @@ export const reviewCommentPayloadSchema = z.object({
   sender: githubSenderSchema,
 });
 
+export const organizationMemberRemovedPayloadSchema = z.object({
+  action: z.literal("member_removed"),
+  organization: githubUserSchema,
+  membership: z.object({
+    user: githubUserSchema.extend({ id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }),
+  }),
+});
+
 export const webhookSummaryPayloadSchema = z
   .object({
     action: z.unknown().optional(),
@@ -111,6 +119,9 @@ export const webhookActionPayloadSchema = z
 export type PullRequestOpenedPayload = z.infer<typeof pullRequestOpenedPayloadSchema>;
 export type ReviewRequestedPayload = z.infer<typeof reviewRequestedPayloadSchema>;
 export type IssueCommentPayload = z.infer<typeof issueCommentPayloadSchema>;
+export type OrganizationMemberRemovedPayload = z.infer<
+  typeof organizationMemberRemovedPayloadSchema
+>;
 export type ReviewCommentPayload = z.infer<typeof reviewCommentPayloadSchema>;
 export type WebhookSummaryPayload = z.infer<typeof webhookSummaryPayloadSchema>;
 export type PullRequestResponse = z.infer<typeof pullRequestResponseSchema>;

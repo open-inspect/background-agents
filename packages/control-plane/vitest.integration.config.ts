@@ -108,7 +108,7 @@ export default defineConfig({
               }
               return Response.json({
                 id_token:
-                  "eyJhbGciOiJub25lIn0.eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LWludGVncmF0aW9uIn0.",
+                  "eyJhbGciOiJub25lIn0.eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJhY2N0LWludGVncmF0aW9uIiwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfdXNlcl9pZCI6InVzZXItaW50ZWdyYXRpb24ifX0.",
                 access_token: "integration-openai-access-token",
                 refresh_token: "integration-openai-rotated-refresh",
                 expires_in: 3600,
@@ -259,6 +259,15 @@ export default defineConfig({
         ((error.statusCode >= 300 && error.statusCode < 400) ||
           (error.statusCode === 401 && betterAuthErrorCode === "INVALID_TOKEN") ||
           (error.statusCode === 404 && betterAuthErrorCode === "ID_TOKEN_NOT_SUPPORTED")) &&
+        betterAuthStack?.includes("/better-auth/dist/api/routes/")
+      ) {
+        return false;
+      }
+      // Likewise a refusal thrown by the sign-in resolver while an account endpoint such as
+      // `accountInfo` rechecks admission: the caller awaits and handles it, and the pool still
+      // reports the intermediate rejection.
+      if (
+        (error.name === "AdmissionDeniedError" || error.name === "AdmissionUnavailableError") &&
         betterAuthStack?.includes("/better-auth/dist/api/routes/")
       ) {
         return false;

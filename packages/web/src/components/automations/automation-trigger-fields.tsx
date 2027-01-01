@@ -26,12 +26,24 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ChevronDownIcon } from "@/components/ui/icons";
+import { ChevronDownIcon, PlusIcon, TrashIcon } from "@/components/ui/icons";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ConditionBuilder } from "./condition-builder";
 import { conditionLabel } from "./condition-labels";
 import { CronPicker } from "./cron-picker";
-import { FieldDescription } from "./automation-form-field";
-import { TriggerTypeSelector } from "./trigger-type-selector";
+import { FieldDescription, FieldRow } from "@/components/ui/field";
+import {
+  AUTOMATIC_TRIGGER_OPTIONS,
+  ON_DEMAND_TRIGGER,
+  TriggerTypeIcon,
+  triggerLabel,
+} from "./trigger-catalog";
 import type {
   AutomationFormMode,
   AutomationTriggerChoice,
@@ -60,15 +72,6 @@ const CONCURRENT_RUN_OPTIONS = Array.from(
   (_, index) => index + 1
 );
 const ALL_TIMEZONES = Intl.supportedValuesOf("timeZone");
-const TRIGGER_LABELS: Record<AutomationTriggerChoice, string> = {
-  schedule: "Schedule",
-  sentry: "Sentry Alert",
-  webhook: "Inbound Webhook",
-  github_event: "GitHub Event",
-  github_command: "GitHub Command",
-  linear_event: "Linear Event",
-  slack_event: "Slack Message",
-};
 
 const toOption = (timezone: string) => ({
   value: timezone,
@@ -97,48 +100,100 @@ interface AutomationTriggerConfigurationFieldsProps extends AutomationTriggerFie
   conditionErrors: string[];
 }
 
-export function AutomationTriggerTypeField({
-  mode,
-  value,
-  onChange,
-}: AutomationTriggerFieldsProps) {
+/**
+ * The Triggers section: the On demand row every automation has, plus the automatic trigger
+ * card. One automatic trigger per automation; picking another replaces it.
+ */
+export function AutomationTriggersSection(props: AutomationTriggerConfigurationFieldsProps) {
+  const { mode, value, onChange } = props;
+  const automatic = value.type !== "manual";
+  const canChange = mode === "create";
+  const choice = triggerChoiceOf(value);
+  const label = triggerLabel(choice);
   const changeTriggerType = (nextChoice: AutomationTriggerChoice) => {
     onChange(transitionAutomationTriggerType(value, nextChoice));
   };
 
   return (
-    <div>
-      <div
-        id="automation-trigger-type-label"
-        className="block text-sm font-medium text-foreground mb-1.5"
-      >
-        Trigger Type
-      </div>
-      {mode === "create" ? (
-        <>
-          <FieldDescription className="my-1">
-            Scheduled automations run once or on a repeating timer. Other types run when the
-            connected service sends an event (for example a GitHub webhook or Sentry alert).
-          </FieldDescription>
-          <TriggerTypeSelector
-            value={triggerChoiceOf(value)}
-            onChange={changeTriggerType}
-            labelledBy="automation-trigger-type-label"
-          />
-        </>
-      ) : (
-        <>
-          <div className="text-sm text-muted-foreground px-3 py-2 border border-border-muted rounded-md bg-muted/30">
-            {TRIGGER_LABELS[triggerChoiceOf(value)]}
-            <span className="text-xs ml-2">(cannot be changed)</span>
-          </div>
-          <FieldDescription>
-            Trigger type is fixed after the automation is created. Create a new automation to use a
-            different trigger.
-          </FieldDescription>
-        </>
+    <section aria-labelledby="automation-triggers-heading" className="space-y-3">
+      <h2 id="automation-triggers-heading" className="text-lg font-medium text-foreground">
+        Triggers
+      </h2>
+      {canChange && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" size="sm" className="gap-1.5">
+              {!automatic && <PlusIcon className="w-4 h-4" />}
+              {automatic ? "Change trigger" : "Add trigger"}
+              <ChevronDownIcon className="w-3.5 h-3.5 text-muted-foreground" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-72">
+            {AUTOMATIC_TRIGGER_OPTIONS.map((option) => (
+              <DropdownMenuItem
+                key={option.type}
+                disabled={option.comingSoon}
+                onSelect={() => changeTriggerType(option.type)}
+                className="items-start"
+              >
+                <TriggerTypeIcon type={option.type} className="mt-0.5 w-4 h-4 shrink-0" />
+                <span className="flex flex-col">
+                  <span className="text-foreground">{option.label}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {option.comingSoon ? "Coming soon" : option.description}
+                  </span>
+                </span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
-    </div>
+
+      <div
+        data-testid="automation-trigger-on-demand"
+        className="flex items-center gap-2 rounded-md border border-border-muted bg-card px-3 py-2.5 text-sm text-foreground"
+      >
+        <TriggerTypeIcon type="manual" className="w-4 h-4 shrink-0 text-muted-foreground" />
+        {ON_DEMAND_TRIGGER.label}
+        <span className="ml-auto text-xs text-muted-foreground">
+          {automatic ? "Also runs with Trigger Now" : "Runs only when started with Trigger Now"}
+        </span>
+      </div>
+
+      {automatic && (
+        <div
+          data-testid="automation-trigger-card"
+          className="rounded-md border border-border-muted bg-card"
+        >
+          <div className="flex items-center gap-2 px-3 py-2.5 text-sm font-medium text-foreground">
+            <TriggerTypeIcon type={choice} className="w-4 h-4 shrink-0 text-muted-foreground" />
+            {label}
+            {canChange && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="ml-auto"
+                aria-label={`Remove ${label} trigger`}
+                onClick={() => changeTriggerType("manual")}
+              >
+                <TrashIcon className="w-4 h-4" />
+              </Button>
+            )}
+          </div>
+          <div className="space-y-4 border-t border-border-muted p-3">
+            <AutomationTriggerConfigurationFields key={choice} {...props} />
+          </div>
+        </div>
+      )}
+
+      {!canChange && (
+        <FieldDescription>
+          Triggers are fixed after the automation is created. Duplicate it to use a different
+          trigger.
+        </FieldDescription>
+      )}
+    </section>
   );
 }
 
@@ -183,13 +238,7 @@ export function AutomationTriggerConfigurationFields({
     <>
       {isSchedule && (
         <>
-          <div>
-            <label
-              htmlFor="automation-schedule-mode"
-              className="block text-sm font-medium text-foreground mb-1.5"
-            >
-              Schedule
-            </label>
+          <FieldRow label="Schedule" htmlFor="automation-schedule-mode">
             <Select
               value={value.scheduleMode}
               disabled={mode === "edit"}
@@ -203,15 +252,13 @@ export function AutomationTriggerConfigurationFields({
                 <SelectItem value="once">Run once</SelectItem>
               </SelectContent>
             </Select>
-          </div>
+          </FieldRow>
           {value.scheduleMode === "once" ? (
-            <div>
-              <label
-                htmlFor="automation-once-at"
-                className="block text-sm font-medium text-foreground mb-1.5"
-              >
-                Run at
-              </label>
+            <FieldRow
+              label="Run at"
+              htmlFor="automation-once-at"
+              description={`Runs once, in your local timezone (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`}
+            >
               <Input
                 id="automation-once-at"
                 type="datetime-local"
@@ -219,12 +266,7 @@ export function AutomationTriggerConfigurationFields({
                 required
                 onChange={(event) => update({ scheduleOnceAt: event.target.value })}
               />
-              <FieldDescription>
-                Choose a future time in your local timezone (
-                {Intl.DateTimeFormat().resolvedOptions().timeZone}). This automation runs once.
-                Pause or delete it to cancel pending starts, including retries.
-              </FieldDescription>
-            </div>
+            </FieldRow>
           ) : (
             <>
               <fieldset>
@@ -234,19 +276,13 @@ export function AutomationTriggerConfigurationFields({
                   onChange={(scheduleCron) => update({ scheduleCron })}
                   timezone={value.scheduleTz}
                 />
-                <FieldDescription>
-                  How often this automation runs. Use a preset or a five-field cron expression
-                  (minute, hour, day of month, month, day of week).
-                </FieldDescription>
               </fieldset>
-              <div>
-                <label
-                  id="automation-timezone-label"
-                  htmlFor="automation-timezone"
-                  className="block text-sm font-medium text-foreground mb-1.5"
-                >
-                  Timezone
-                </label>
+              <FieldRow
+                label="Timezone"
+                labelId="automation-timezone-label"
+                htmlFor="automation-timezone"
+                description="The schedule is evaluated in this time zone."
+              >
                 <Combobox
                   id="automation-timezone"
                   labelId="automation-timezone-label"
@@ -268,18 +304,12 @@ export function AutomationTriggerConfigurationFields({
                   </span>
                   <ChevronDownIcon className="w-3 h-3 text-muted-foreground" />
                 </Combobox>
-                <FieldDescription>
-                  The schedule is evaluated in this time zone (for example, &quot;9:00&quot; is 9:00
-                  local time here).
-                </FieldDescription>
-              </div>
-              <div>
-                <label
-                  htmlFor="automation-max-concurrent-runs"
-                  className="block text-sm font-medium text-foreground mb-1.5"
-                >
-                  Concurrent runs
-                </label>
+              </FieldRow>
+              <FieldRow
+                label="Concurrent runs"
+                htmlFor="automation-max-concurrent-runs"
+                description="At the limit, new scheduled and manual runs don't start."
+              >
                 <Select
                   value={String(value.maxConcurrentRuns)}
                   onValueChange={(maxConcurrentRuns) =>
@@ -297,21 +327,14 @@ export function AutomationTriggerConfigurationFields({
                     ))}
                   </SelectContent>
                 </Select>
-                <FieldDescription>
-                  How many scheduled or manual runs of this automation may be in progress at once.
-                  At the limit, a scheduled run is skipped and Trigger Now is refused. Lowering it
-                  does not stop runs already in progress.
-                </FieldDescription>
-              </div>
+              </FieldRow>
             </>
           )}
-          <div>
-            <label
-              htmlFor="automation-max-retries"
-              className="block text-sm font-medium text-foreground mb-1.5"
-            >
-              Retries
-            </label>
+          <FieldRow
+            label="Retries"
+            htmlFor="automation-max-retries"
+            description="Retries scheduled runs that fail to start, waiting longer each time."
+          >
             <Select
               value={String(value.maxRetries)}
               onValueChange={(maxRetries) => update({ maxRetries: Number(maxRetries) })}
@@ -327,11 +350,7 @@ export function AutomationTriggerConfigurationFields({
                 ))}
               </SelectContent>
             </Select>
-            <FieldDescription>
-              When a scheduled run fails to start, try again after a short wait that doubles each
-              time. Manual runs, and runs that fail after they start, are not retried.
-            </FieldDescription>
-          </div>
+          </FieldRow>
         </>
       )}
 
@@ -359,20 +378,23 @@ export function AutomationTriggerConfigurationFields({
             </SelectContent>
           </Select>
           <FieldDescription>
-            Only events of this type on a selected repository can start a run for this automation.
+            Only this event type, on a selected repository, starts a run.
           </FieldDescription>
           {eventTypeError && <p className="mt-1 text-xs text-destructive">{eventTypeError}</p>}
         </div>
       )}
 
       {isGitHubCommand && (
-        <div>
-          <label
-            htmlFor="automation-github-command"
-            className="block text-sm font-medium text-foreground mb-1.5"
-          >
-            Command
-          </label>
+        <FieldRow
+          label="Command"
+          htmlFor="automation-github-command"
+          description="A comment line starting with this starts a run. Case sensitive."
+          messages={
+            githubCommandError && (
+              <p className="mt-1 text-xs text-destructive">{githubCommandError}</p>
+            )
+          }
+        >
           <Input
             id="automation-github-command"
             value={value.githubCommand ?? ""}
@@ -382,49 +404,32 @@ export function AutomationTriggerConfigurationFields({
             autoComplete="off"
             spellCheck={false}
           />
-          <FieldDescription>
-            A comment on a pull request or issue in a selected repository starts a run when a line
-            of it begins with this command, such as /custom-review. The first 500 characters of the
-            comment, including anything written after the command, are shown to the agent after your
-            instructions. Commands are case sensitive.
-          </FieldDescription>
-          {githubCommandError && (
-            <p className="mt-1 text-xs text-destructive">{githubCommandError}</p>
-          )}
-        </div>
+        </FieldRow>
       )}
 
       {value.type === "sentry" && mode === "create" && (
-        <div>
-          <label
-            htmlFor="sentry-client-secret"
-            className="block text-sm font-medium text-foreground mb-1.5"
-          >
-            Sentry Client Secret
-          </label>
+        <FieldRow
+          label="Sentry Client Secret"
+          htmlFor="sentry-client-secret"
+          description="From your Sentry Custom Integration settings. Stored encrypted."
+        >
           <Input
             id="sentry-client-secret"
             type="password"
             value={value.sentryClientSecret}
             onChange={(event) => update({ sentryClientSecret: event.target.value })}
-            placeholder="Paste your Sentry Custom Integration client secret"
+            placeholder="Paste client secret"
             required
           />
-          <p className="text-xs text-muted-foreground mt-1">
-            Found in your Sentry Custom Integration settings. This will be encrypted and stored
-            securely.
-          </p>
-        </div>
+        </FieldRow>
       )}
 
       {value.type === "github_event" && githubEventSupportsCommitStatus(value.eventType) && (
-        <div>
-          <label
-            htmlFor="automation-commit-status-context"
-            className="block text-sm font-medium text-foreground mb-1.5"
-          >
-            Commit status
-          </label>
+        <FieldRow
+          label="Commit status"
+          htmlFor="automation-commit-status-context"
+          description="Empty posts none. Needs the Commit statuses permission."
+        >
           <Input
             id="automation-commit-status-context"
             value={value.commitStatusContext}
@@ -432,12 +437,7 @@ export function AutomationTriggerConfigurationFields({
             placeholder="open-inspect"
             maxLength={MAX_AUTOMATION_COMMIT_STATUS_CONTEXT_LENGTH}
           />
-          <FieldDescription>
-            Post a commit status with this name on the pull request&apos;s head commit: pending
-            while the run is in progress, then success or failure. Branch protection can require it.
-            Leave empty to post none. Requires the GitHub App&apos;s Commit statuses permission.
-          </FieldDescription>
-        </div>
+        </FieldRow>
       )}
 
       {!isSchedule && TRIGGER_TYPE_TO_SOURCE[value.type] && (
@@ -453,10 +453,7 @@ export function AutomationTriggerConfigurationFields({
             eventType={value.eventType || undefined}
             excludedTypes={isGitHubCommand ? ["text_match"] : undefined}
           />
-          <FieldDescription>
-            Optional filters on incoming events. When you add conditions, every condition must pass
-            before a run starts.
-          </FieldDescription>
+          <FieldDescription>Every condition must pass before a run starts.</FieldDescription>
           {droppedConditions.length > 0 && (
             <FieldDescription>
               <span role="status">
@@ -486,8 +483,7 @@ export function AutomationTriggerConfigurationFields({
               Replace the run in progress
             </span>
             <span className="block text-xs text-muted-foreground">
-              When a new event arrives for the same pull request, issue or workflow run while a run
-              is in progress, stop that run and start a new one. Otherwise the new event is skipped.
+              Otherwise, new events for the same PR, issue or workflow are skipped.
             </span>
           </span>
           <Switch
@@ -506,9 +502,7 @@ export function AutomationTriggerConfigurationFields({
                 Trigger on bot messages
               </span>
               <span className="block text-xs text-muted-foreground">
-                Let messages posted by other bots and integrations start runs. Requires a Slack User
-                include condition listing the bot IDs (and any people) allowed to trigger it. This
-                app&apos;s own messages never trigger.
+                Needs a Slack User condition listing everyone allowed, bots included.
               </span>
             </span>
             <Switch
@@ -519,8 +513,7 @@ export function AutomationTriggerConfigurationFields({
           </label>
           {value.includeBotMessages && (
             <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
-              Bot messages are untrusted input and can start autonomous work. List only bots you
-              trust in the Slack User condition.
+              Bot messages are untrusted input. List only bots you trust.
             </p>
           )}
           {slackBotAllowListError && (

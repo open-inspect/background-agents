@@ -18,6 +18,7 @@ export const GITHUB_APP_FEATURE_IDS = [
   "workflow_run_automations",
   "issue_automations",
   "commit_status_automations",
+  "member_access_revocation",
 ] as const;
 export type GitHubAppFeatureId = (typeof GITHUB_APP_FEATURE_IDS)[number];
 
@@ -30,6 +31,7 @@ export const GITHUB_APP_FEATURE_LABELS: Record<GitHubAppFeatureId, string> = {
   workflow_run_automations: "Workflow-run automations",
   issue_automations: "Issue automations",
   commit_status_automations: "Automation commit statuses",
+  member_access_revocation: "Access revocation",
 };
 
 export type GitHubAppRequirementSeverity = "required" | "recommended";
@@ -132,6 +134,17 @@ export const GITHUB_APP_EVENT_REQUIREMENTS: readonly GitHubAppEventRequirement[]
       {
         feature: "issue_automations",
         effect: "Issue-opened and issue-labeled automations never trigger.",
+      },
+    ],
+  },
+  {
+    event: "organization",
+    label: "Organization",
+    uses: [
+      {
+        feature: "member_access_revocation",
+        effect:
+          "Removing someone from a GitHub organization does not recheck their access, so a member admitted by an organization rule stays active until an administrator suspends them. GitHub offers this event only once the App has the Members organization permission.",
       },
     ],
   },
@@ -253,6 +266,8 @@ export interface GitHubAppUsage {
   automationEvents: readonly string[];
   /** An enabled automation reports a commit status. */
   commitStatusAutomations: boolean;
+  /** Sign-in admission has a GitHub organization rule, from the deployment or the settings. */
+  githubOrganizationAdmission: boolean;
 }
 
 /** How much a feature needs the App, or null when it does not apply to this deployment. */
@@ -285,6 +300,8 @@ export function githubAppFeatureSeverity(
       return optInFeature(usage.automationEvents.includes("issues"));
     case "commit_status_automations":
       return usage.commitStatusAutomations ? "required" : null;
+    case "member_access_revocation":
+      return webhooksOff || !usage.githubOrganizationAdmission ? null : "recommended";
   }
 }
 

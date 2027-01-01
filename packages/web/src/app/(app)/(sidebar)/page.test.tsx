@@ -352,20 +352,9 @@ describe("Home", () => {
     localStorage.setItem("open-inspect-last-selected-model", openAiModel);
     const first = render(<Home />);
 
-    const authenticationTrigger = await screen.findByRole("button", {
-      name: /^OpenAI authentication options/,
-    });
-    const skillTrigger = screen.getByRole("button", { name: /all skills/i });
-    expect(
-      skillTrigger.compareDocumentPosition(authenticationTrigger) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
-    fireEvent.pointerDown(authenticationTrigger, { button: 0, ctrlKey: false });
-    const authenticationMenu = await screen.findByRole("menuitem", {
-      name: "OpenAI authentication",
-    });
-    authenticationMenu.focus();
-    fireEvent.keyDown(authenticationMenu, { key: "ArrowRight" });
-    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Team ChatGPT" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Authenticate with OpenAI · ChatGPT" })
+    );
 
     expect(localStorage.getItem("open-inspect-last-provider-selections:v1")).toBe(
       JSON.stringify({ openai: { mode: "provider_account", accountId } })
@@ -374,7 +363,7 @@ describe("Home", () => {
     first.unmount();
     render(<Home />);
     const user = userEvent.setup();
-    await screen.findByRole("button", { name: /^OpenAI authentication options/ });
+    await screen.findByRole("button", { name: /Agent, model and effort/ });
     await user.type(screen.getByPlaceholderText("What do you want to build?"), "Continue work");
     await user.click(screen.getByRole("button", { name: /send/i }));
 
@@ -868,24 +857,27 @@ describe("Home", () => {
       expect(link).toHaveAttribute("href", "/settings?tab=model-providers");
     });
 
-    it("hides the provider authentication control when there is nothing to choose", async () => {
+    it("offers the harnesses and models that the chosen connection can use", async () => {
       mocks.modelProvidersValue = [apiKeyOnly("anthropic")];
       mocks.providerAccountsValue = [activeAnthropicAccount("c".repeat(32))];
       localStorage.setItem("open-inspect-last-selected-harness", "opencode");
       const { unmount } = render(<Home />);
-      // OpenCode can only use the Anthropic API key: one option.
-      await screen.findByRole("button", { name: /Agent, model and effort/ });
-      expect(
-        screen.queryByRole("button", { name: /Anthropic authentication options/ })
-      ).not.toBeInTheDocument();
+      // Nothing is pinned and the provider default cannot be read, so the default connection is
+      // the one in use; it serves both agents.
+      const trigger = await screen.findByRole("button", { name: /Agent, model and effort/ });
+      expect(trigger).toHaveAttribute("data-auth-provider", "anthropic|default");
+      expect(trigger).toHaveAttribute("data-available-harnesses", "opencode,claude");
       unmount();
 
-      localStorage.setItem("open-inspect-last-selected-harness", "claude");
       render(<Home />);
-      // Claude Agent can use the subscription and the key: two options.
+      // The subscription is another connection of the same provider, only Claude Agent can use it.
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Authenticate with Anthropic · Claude" })
+      );
       expect(
-        await screen.findByRole("button", { name: /Anthropic authentication options/ })
-      ).toBeInTheDocument();
+        await screen.findByRole("button", { name: "Agent, model and effort: claude" })
+      ).toHaveAttribute("data-available-harnesses", "claude");
+      expect(localStorage.getItem("open-inspect-last-selected-harness")).toBe("claude");
     });
   });
 

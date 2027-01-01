@@ -125,9 +125,12 @@ export type AuthorizationRoleRecord = RoleReference & {
   assignmentCount: number;
 };
 
+/** Who performs an audited mutation: a signed-in person, or a trusted service acting by itself. */
+type MutationPrincipal = { kind: "user"; userId: string } | { kind: "service"; service: string };
+
 interface AuditInput {
   requestId: string;
-  actorUserId: string;
+  principal: MutationPrincipal;
   action: AuditOperationAction;
   resourceType: string;
   resourceId?: string | null;
@@ -512,7 +515,7 @@ export class AuthorizationStore {
       values: [input.targetUserId, input.roleId],
     };
     const mutation = this.mutationConditions(
-      input.actorUserId,
+      { kind: "user", userId: input.actorUserId },
       ["workspace.members.manage"],
       {
         sql: `EXISTS (SELECT 1 FROM roles WHERE id = ?)
@@ -568,7 +571,7 @@ export class AuthorizationStore {
       this.auditStatement(
         {
           requestId: input.requestId,
-          actorUserId: input.actorUserId,
+          principal: { kind: "user", userId: input.actorUserId },
           action: "workspace.member_role_updated",
           resourceType: "user",
           resourceId: input.targetUserId,
@@ -620,9 +623,61 @@ export class AuthorizationStore {
     requestId: string;
     now: number;
   }): Promise<AuthorizationMutationOutcome> {
+    return this.applyMemberStatus({
+      targetUserId: input.targetUserId,
+      suspended: input.suspended,
+      requestId: input.requestId,
+      now: input.now,
+      principal: { kind: "user", userId: input.actorUserId },
+      reasonCode: "member_status_updated",
+      requestedContext: {},
+    });
+  }
+
+  /**
+   * Suspends a member on a trusted service's own authority, for a change in what the member may
+   * access rather than a person's decision. It keeps the audit trail of a person's suspension and
+   * records the service and its `cause` instead of an actor. It never suspends an Owner: that
+   * outcome is `conflict`, left to a person, so a service cannot take away workspace ownership.
+   */
+  async suspendMemberAsService(input: {
+    targetUserId: string;
+    service: string;
+    requestId: string;
+    now: number;
+    reasonCode: string;
+    cause: Readonly<Record<string, string>>;
+  }): Promise<AuthorizationMutationOutcome> {
+    return this.applyMemberStatus({
+      targetUserId: input.targetUserId,
+      suspended: true,
+      requestId: input.requestId,
+      now: input.now,
+      principal: { kind: "service", service: input.service },
+      reasonCode: input.reasonCode,
+      requestedContext: input.cause,
+    });
+  }
+
+  private async applyMemberStatus(input: {
+    targetUserId: string;
+    suspended: boolean;
+    principal: MutationPrincipal;
+    requestId: string;
+    now: number;
+    reasonCode: string;
+    /** Extra audit fields stored beside `requested.suspended`. */
+    requestedContext: Readonly<Record<string, string>>;
+  }): Promise<AuthorizationMutationOutcome> {
+    const requestedContext = Object.entries(input.requestedContext);
+    const requestedContextSql = requestedContext.map(() => ", ?, ?").join("");
     const transferGuard = rolePermissionPredicate("workspace.transfer_ownership");
     const targetIsOwner = userIsOwner(input.targetUserId);
-    const otherOwnerExists = anotherUnsuspendedOwner(input.targetUserId);
+    // A person may suspend an Owner while another active one remains; a service never may.
+    const otherOwnerExists: SqlCondition =
+      input.principal.kind === "service"
+        ? { sql: "0", values: [] }
+        : anotherUnsuspendedOwner(input.targetUserId);
     const stateChanged: SqlCondition = {
       sql: `EXISTS (
         SELECT 1 FROM users WHERE id = ?
@@ -631,7 +686,7 @@ export class AuthorizationStore {
       values: [input.targetUserId, input.suspended ? 1 : 0, input.suspended ? 1 : 0],
     };
     const mutation = this.mutationConditions(
-      input.actorUserId,
+      input.principal,
       ["workspace.members.manage"],
       {
         sql: `EXISTS (
@@ -653,10 +708,14 @@ export class AuthorizationStore {
         ],
       },
       {
-        actor: {
-          sql: `NOT (${stateChanged.sql}) OR NOT (${targetIsOwner.sql}) OR ${transferGuard.sql}`,
-          values: [...stateChanged.values, ...targetIsOwner.values, ...transferGuard.values],
-        },
+        ...(input.principal.kind === "user"
+          ? {
+              actor: {
+                sql: `NOT (${stateChanged.sql}) OR NOT (${targetIsOwner.sql}) OR ${transferGuard.sql}`,
+                values: [...stateChanged.values, ...targetIsOwner.values, ...transferGuard.values],
+              },
+            }
+          : {}),
         notFound: [
           {
             status: "member_not_found",
@@ -677,12 +736,12 @@ export class AuthorizationStore {
       this.auditStatement(
         {
           requestId: input.requestId,
-          actorUserId: input.actorUserId,
+          principal: input.principal,
           action: "workspace.member_status_updated",
           resourceType: "user",
           resourceId: input.targetUserId,
           targetUserId: input.targetUserId,
-          reasonCode: "member_status_updated",
+          reasonCode: input.reasonCode,
           noOpReasonCode: "member_status_unchanged",
           occurredAt: input.now,
           metadata: (applied) => ({
@@ -694,7 +753,7 @@ export class AuthorizationStore {
                   THEN json('false') ELSE json('true') END,
                 'suspendedAt', (SELECT suspended_at FROM users WHERE id = ?)
               ),
-              'requested', json_object('suspended', json(?)),
+              'requested', json_object('suspended', json(?)${requestedContextSql}),
               'after', json_object(
                 'suspended', CASE WHEN ${applied.sql} THEN json(?) ELSE CASE
                   WHEN NOT EXISTS (SELECT 1 FROM users WHERE id = ?) THEN NULL
@@ -711,6 +770,7 @@ export class AuthorizationStore {
               input.targetUserId,
               input.targetUserId,
               input.suspended ? "true" : "false",
+              ...requestedContext.flat(),
               ...applied.values,
               input.suspended ? "true" : "false",
               input.targetUserId,
@@ -750,7 +810,7 @@ export class AuthorizationStore {
   }
 
   private mutationConditions(
-    actorUserId: string,
+    principal: MutationPrincipal,
     permissions: PermissionId[],
     resourceCondition: SqlCondition,
     options: {
@@ -764,8 +824,12 @@ export class AuthorizationStore {
     auditId: string;
   } {
     const permissionGuards = permissions.map(rolePermissionPredicate);
-    const actor: SqlCondition = {
-      sql: `EXISTS (
+    // A service is authorized by its authenticated route, so only a person is revalidated here.
+    const actor: SqlCondition =
+      principal.kind === "service"
+        ? { sql: "1", values: [] }
+        : {
+            sql: `EXISTS (
            SELECT 1 FROM users u
            JOIN user_role_assignments ura ON ura.user_id = u.id
            JOIN roles r ON r.id = ura.role_id
@@ -773,12 +837,12 @@ export class AuthorizationStore {
                AND ${permissionGuards.map((guard) => guard.sql).join(" AND ")}
                 ${options.actor ? `AND (${options.actor.sql})` : ""}
          )`,
-      values: [
-        actorUserId,
-        ...permissionGuards.flatMap((guard) => guard.values),
-        ...(options.actor?.values ?? []),
-      ],
-    };
+            values: [
+              principal.userId,
+              ...permissionGuards.flatMap((guard) => guard.values),
+              ...(options.actor?.values ?? []),
+            ],
+          };
     const auditId = crypto.randomUUID();
     const notFoundCases =
       options.notFound
@@ -834,9 +898,9 @@ export class AuthorizationStore {
         `WITH decision(status) AS (SELECT ${outcome.sql})
          INSERT INTO authorization_audit_events
           (id, occurred_at, request_id, principal_kind,
-           actor_user_id_snapshot, action, resource_type, resource_id,
+           actor_user_id_snapshot, actor_service_snapshot, action, resource_type, resource_id,
             target_user_id_snapshot, reason_code, operation_result, metadata_json)
-          SELECT ?, ?, ?, 'user', ?, ?, ?, ?, ?,
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             CASE status
               WHEN 'applied' THEN ?
               WHEN 'no_op' THEN ?
@@ -867,7 +931,9 @@ export class AuthorizationStore {
         auditId,
         input.occurredAt,
         input.requestId,
-        input.actorUserId,
+        input.principal.kind,
+        input.principal.kind === "user" ? input.principal.userId : null,
+        input.principal.kind === "service" ? input.principal.service : null,
         input.action,
         input.resourceType,
         input.resourceId ?? null,

@@ -1385,6 +1385,114 @@ describe("POST /webhooks/github", () => {
   });
 });
 
+describe("organization member removal", () => {
+  const MEMBER_REMOVED_URL = "https://internal/internal/github-organization-member-removed";
+
+  function organizationRequest(action: string, delivery: string, body?: object) {
+    const payload = JSON.stringify(
+      body ?? {
+        action,
+        organization: { login: "acme", id: 5 },
+        membership: {
+          state: "active",
+          role: "member",
+          user: { login: "octocat", id: 583231 },
+        },
+        sender: { login: "admin", id: 9, avatar_url: "https://example.com/admin.png" },
+      }
+    );
+    return sign(SECRET, payload).then(
+      (signature) =>
+        new Request("http://localhost/webhooks/github", {
+          method: "POST",
+          body: payload,
+          headers: {
+            "X-Hub-Signature-256": signature,
+            "X-GitHub-Event": "organization",
+            "X-GitHub-Delivery": delivery,
+          },
+        })
+    );
+  }
+
+  function controlPlaneCalls(env: Env) {
+    return vi
+      .mocked(env.CONTROL_PLANE.fetch)
+      .mock.calls.filter(([url]) => String(url) === MEMBER_REMOVED_URL);
+  }
+
+  it("reports the removed person by GitHub user ID to the control plane", async () => {
+    const env = makeEnv();
+    const ctx = makeCtx();
+    vi.mocked(env.CONTROL_PLANE.fetch).mockResolvedValue(Response.json({ status: "suspended" }));
+
+    const res = await app.fetch(
+      await organizationRequest("member_removed", "org-removed-1"),
+      env,
+      ctx
+    );
+
+    expect(res.status).toBe(200);
+    await flushWaitUntil(ctx);
+    const calls = controlPlaneCalls(env);
+    expect(calls).toHaveLength(1);
+    const [, init] = calls[0] as unknown as [string, { method: string; body: string }];
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({
+      organization: "acme",
+      user: { id: "583231", login: "octocat" },
+    });
+    expect(await env.GITHUB_KV.get("delivery:org-removed-1")).toBe("processed");
+    expect(await env.GITHUB_KV.get("delivery-dispatch:org-removed-1")).toBe("processed");
+  });
+
+  it("does not forward other organization actions", async () => {
+    const env = makeEnv();
+    const ctx = makeCtx();
+
+    const res = await app.fetch(await organizationRequest("member_added", "org-added-1"), env, ctx);
+
+    expect(res.status).toBe(200);
+    await flushWaitUntil(ctx);
+    expect(controlPlaneCalls(env)).toHaveLength(0);
+    expect(await env.GITHUB_KV.get("delivery:org-added-1")).toBe("processed");
+  });
+
+  it("keeps the delivery retryable when the control plane cannot recheck", async () => {
+    const env = makeEnv();
+    const ctx = makeCtx();
+    vi.mocked(env.CONTROL_PLANE.fetch).mockResolvedValue(
+      Response.json({ error: "Membership recheck unavailable" }, { status: 503 })
+    );
+
+    await app.fetch(await organizationRequest("member_removed", "org-removed-retry"), env, ctx);
+    await flushWaitUntil(ctx);
+
+    expect(controlPlaneCalls(env)).toHaveLength(1);
+    expect(await env.GITHUB_KV.get("delivery:org-removed-retry")).toBeNull();
+    expect(await env.GITHUB_KV.get("delivery-dispatch:org-removed-retry")).toBeNull();
+  });
+
+  it("fails a malformed removal without calling the control plane", async () => {
+    const env = makeEnv();
+    const ctx = makeCtx();
+
+    await app.fetch(
+      await organizationRequest("member_removed", "org-removed-malformed", {
+        action: "member_removed",
+        organization: { login: "acme" },
+        membership: { user: { login: "octocat" } },
+      }),
+      env,
+      ctx
+    );
+    await flushWaitUntil(ctx);
+
+    expect(controlPlaneCalls(env)).toHaveLength(0);
+    expect(await env.GITHUB_KV.get("delivery:org-removed-malformed")).toBeNull();
+  });
+});
+
 describe("GET /health", () => {
   it("returns healthy status", async () => {
     const res = await app.fetch(new Request("http://localhost/health"), makeEnv(), makeCtx());

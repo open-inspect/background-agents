@@ -531,6 +531,18 @@ export class SandboxLaunchRejectedError extends SandboxProviderError {
   }
 }
 
+/**
+ * A snapshot request that provably never reached the provider's function, so no capture is
+ * running and the source is untouched. Only requests that were not delivered may use this:
+ * a timeout, a lost response or a provider error can all leave a capture in progress.
+ */
+export class SandboxSnapshotNotDeliveredError extends SandboxProviderError {
+  constructor(message: string, cause?: Error) {
+    super(message, "permanent", cause);
+    this.name = "SandboxSnapshotNotDeliveredError";
+  }
+}
+
 /** The provider confirmed that the selected prebuilt artifact cannot be restored. */
 export class PrebuiltImageUnavailableError extends SandboxProviderError {
   constructor(message: string, cause?: Error) {

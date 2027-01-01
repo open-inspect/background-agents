@@ -2,6 +2,7 @@
 
 import { useState, use } from "react";
 import Link from "next/link";
+import { triggerLabel } from "@/components/automations/trigger-catalog";
 import { useRouter } from "next/navigation";
 import { getGitHubCommand } from "@open-inspect/shared/triggers";
 import {
@@ -35,19 +36,10 @@ import { useCanCreateAutomation } from "@/hooks/use-can-create-automation";
 
 const HISTORY_PAGE_SIZE = 20;
 
-const TRIGGER_LABELS: Partial<Record<Automation["triggerType"], string>> = {
-  sentry: "Sentry Alert",
-  webhook: "Inbound Webhook",
-  github_event: "GitHub Event",
-  linear_event: "Linear Event",
-  slack_event: "Slack Message",
-};
-
 function describeTrigger(automation: Automation): string {
-  if (getGitHubCommand(automation.eventType, automation.triggerConfig?.conditions ?? []) !== null) {
-    return "GitHub Command";
-  }
-  return TRIGGER_LABELS[automation.triggerType] ?? automation.triggerType;
+  const isCommand =
+    getGitHubCommand(automation.eventType, automation.triggerConfig?.conditions ?? []) !== null;
+  return triggerLabel(isCommand ? "github_command" : automation.triggerType);
 }
 
 export default function AutomationDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -354,6 +346,9 @@ export default function AutomationDetailPage({ params }: { params: Promise<{ id:
                           timeZone: automation.scheduleTz,
                         })
                       : "—"}
+                    {!automation.enabled && (
+                      <span className="ml-2 italic text-muted-foreground">paused</span>
+                    )}
                   </dd>
                 </div>
               )}

@@ -30,24 +30,20 @@ import {
   getHarnessCapabilities,
   getHarnessLabel,
   getValidHarnessOrDefault,
-  reconcileProviderSelectionsForHarness,
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
 import { browserApiFetch } from "@/lib/browser-api-fetch";
 import { useEnabledModels } from "@/hooks/use-enabled-models";
 import { ENVIRONMENTS_KEY } from "@/hooks/use-environments";
-import {
-  selectableModelOptionsForHarness,
-  shouldClearModelForHarness,
-} from "@/lib/session-harness";
+import { resolveAgentConfig, type AgentSelection } from "@/lib/auth-connections";
+import { useAgentConfigContext } from "@/hooks/use-auth-connections";
 import {
   environmentOptionValue,
   parseEnvironmentOptionValue,
   NO_REPOSITORY_OPTION_VALUE,
 } from "@/lib/session-target";
 import { IntegrationSettingsSkeleton } from "./integration-settings-skeleton";
-import { HarnessSelect } from "./harness-select";
 import { SettingsCardSection } from "../settings-card-section";
 import { Button } from "@/components/ui/button";
 import { APP_NAME } from "@/lib/site-config";
@@ -75,14 +71,15 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useCurrentUserAuthorization } from "@/hooks/use-current-user-authorization";
 import { AddRepositoryOverride } from "../add-repository-override";
-import { UnconnectedModelSelectItem } from "./unconnected-model-select-item";
-import { UNCONNECTED_DEFAULT_CONSEQUENCE } from "./model-reasoning-defaults-fields";
 import {
-  IntegrationProviderAuthFields,
+  ClassificationProviderAuthField,
+  classificationOnlyPinProvider,
   savedProviderSelections,
 } from "./integration-provider-auth-fields";
+import { AgentConfigFields } from "@/components/agent-config-fields";
 import {
   NoSelectableModelsNotice,
+  UNCONNECTED_DEFAULT_CONSEQUENCE,
   UnconnectedModelNotice,
 } from "@/components/model-provider-connection-notice";
 import {
@@ -95,7 +92,6 @@ import {
 const GLOBAL_SETTINGS_KEY = "/api/integration-settings/slack";
 const REPO_SETTINGS_KEY = "/api/integration-settings/slack/repos";
 const DEFAULT_HARNESS_LABEL = getHarnessLabel(DEFAULT_HARNESS);
-const CLAUDE_HARNESS_LABEL = getHarnessLabel("claude");
 
 const MENTIONS_POLICY_OPTIONS: {
   value: SlackMentionsPolicy;
@@ -275,6 +271,17 @@ function GlobalSettingsSection({
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [showResetDialog, setShowResetDialog] = useState(false);
+  const classificationPinProvider = classificationOnlyPinProvider(
+    harness,
+    classificationModel,
+    model
+  );
+  const { context: agentContext, connectionsLoading } = useAgentConfigContext({
+    enabledModelOptions,
+    providerConnections,
+    keepPinsFor: classificationPinProvider ? [classificationPinProvider] : undefined,
+    keepOtherPins: true,
+  });
 
   useEffect(() => {
     if (settings === undefined || dirty || saving) return;
@@ -289,18 +296,28 @@ function GlobalSettingsSection({
     setUnboundChannels(settings?.defaults?.unboundChannels ?? DEFAULT_SLACK_UNBOUND_CHANNELS);
   }, [settings, dirty, saving]);
 
-  // Only enabled models the harness can run and reach through a provider connection are offered.
-  const harnessModelOptions = selectableModelOptionsForHarness(
+  const agentSelection: AgentSelection = {
     harness,
-    enabledModelOptions,
-    providerConnections
-  );
+    model,
+    reasoningEffort: "",
+    providerSelections,
+  };
+  const providerChosen = resolveAgentConfig(agentSelection, agentContext).provider !== undefined;
   const selectedModelEnabled = model ? enabledModels.includes(model) : true;
   const selectedModelLabel = model
     ? MODEL_OPTIONS.flatMap((group) => group.models).find((option) => option.id === model)?.name
     : undefined;
 
   const isConfigured = settings !== null && settings !== undefined;
+
+  const handleAgentChange = (next: AgentSelection) => {
+    const nextHarness = next.harness ?? DEFAULT_HARNESS;
+    setHarness(nextHarness);
+    setModel(next.model);
+    setProviderSelections(next.providerSelections);
+    setSaveError(null);
+    setDirty(true);
+  };
 
   const handleConfirmReset = async () => {
     // Reset the defaults edited in this section, keeping the routing rules and
@@ -514,91 +531,32 @@ function GlobalSettingsSection({
           </Select>
         </div>
 
-        <div className="mb-4">
-          <label htmlFor="slack-harness" className="block text-sm font-medium text-foreground mb-2">
-            Agent harness
-          </label>
-          <p id="slack-harness-help" className="text-xs text-muted-foreground mb-2">
-            Default harness for new Slack sessions; users can choose their own in Slack App Home,
-            and existing threads keep theirs. Slack refuses a request whose model its harness cannot
-            run. Unless Authentication below pins a connection, Slack sessions use each
-            provider&apos;s Default connection in Model Providers, which for {CLAUDE_HARNESS_LABEL}{" "}
-            is the default Claude account or an Anthropic API key.
-          </p>
-          <HarnessSelect
-            id="slack-harness"
-            describedBy="slack-harness-help"
-            disabled={!canManageGlobal}
-            className="w-full sm:w-96"
-            value={harness}
-            onChange={(nextHarness = DEFAULT_HARNESS) => {
-              setHarness(nextHarness);
-              setProviderSelections((current) =>
-                reconcileProviderSelectionsForHarness(nextHarness, current)
-              );
-              if (shouldClearModelForHarness(nextHarness, model)) setModel("");
-              setSaveError(null);
-              setDirty(true);
-            }}
-          />
-        </div>
+        <AgentConfigFields
+          variant="global"
+          layout="stack"
+          idPrefix="slack"
+          showEffort={false}
+          selection={agentSelection}
+          context={agentContext}
+          connectionsLoading={connectionsLoading}
+          modelsLoading={modelsLoading}
+          disabled={!canManageGlobal}
+          providerHelp="How Slack sessions authenticate with their model provider. System default follows each provider's Default connection in Model Providers. The agent harness and model below depend on this choice; a pin the session's harness cannot use, such as when a user picks another harness in Slack App Home, falls back to Default."
+          harnessHelp="Default harness for new Slack sessions, among those that can use the connection above; users can choose their own in Slack App Home, and existing threads keep theirs. Slack refuses a request whose model its harness cannot run."
+          modelHelp="Used for Slack-created sessions until a user chooses their own model in Slack App Home."
+          onChange={handleAgentChange}
+        />
 
-        <div className="mb-4">
-          <p className="text-sm font-medium text-foreground mb-2">Default model</p>
-          <p className="text-xs text-muted-foreground mb-2">
-            Used for Slack-created sessions until a user chooses their own model in Slack App Home.
-          </p>
-          <Select
-            value={model}
-            onValueChange={(value) => {
-              setModel(value);
-              setSaveError(null);
-              setDirty(true);
-            }}
-            disabled={modelsLoading}
-          >
-            <SelectTrigger className="w-full sm:w-96" aria-label="Default model">
-              <SelectValue
-                placeholder={harnessNeedsModel ? "Choose a model" : "Use system default"}
-              />
-            </SelectTrigger>
-            <SelectContent>
-              <UnconnectedModelSelectItem
-                model={model}
-                harness={harness}
-                providerConnections={providerConnections}
-              />
-              {harnessModelOptions.map((group) =>
-                group.models.map((option) => (
-                  <SelectItem key={option.id} value={option.id}>
-                    {option.name}
-                  </SelectItem>
-                ))
-              )}
-            </SelectContent>
-          </Select>
-          {model && !harnessNeedsModel && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="mt-2 h-auto px-0 text-xs"
-              onClick={() => {
-                setModel("");
-                setSaveError(null);
-                setDirty(true);
-              }}
-            >
-              Use system default
-            </Button>
-          )}
+        <div className="-mt-2 mb-4 space-y-2 empty:hidden">
           {harnessNeedsModel && !model && (
-            <p className="text-xs text-destructive mt-2">
-              Choose a default model {getHarnessLabel(harness)} can run. The system default model
-              may be one it cannot run, and Slack refuses those requests.
+            <p className="text-xs text-destructive">
+              {providerChosen
+                ? `Choose a default model ${getHarnessLabel(harness)} can run. The system default model may be one it cannot run, and Slack refuses those requests.`
+                : `${getHarnessLabel(harness)} needs a default model it can run, and the system default model may be one it cannot run, which Slack refuses. Choose an authentication provider to pick one.`}
             </p>
           )}
           {!selectedModelEnabled && selectedModelLabel && (
-            <p className="text-xs text-destructive mt-2">
+            <p className="text-xs text-destructive">
               {selectedModelLabel} is disabled in model settings. Slack refuses new sessions using
               this default. Re-enable it or save an enabled default.
             </p>
@@ -608,7 +566,7 @@ function GlobalSettingsSection({
               harness={harness}
               enabledModelOptions={enabledModelOptions}
               providerConnections={providerConnections}
-              className="text-xs text-destructive mt-2"
+              className="text-xs text-destructive"
             />
           )}
           <UnconnectedModelNotice
@@ -616,25 +574,26 @@ function GlobalSettingsSection({
             harness={harness}
             providerConnections={providerConnections}
             consequence={UNCONNECTED_DEFAULT_CONSEQUENCE}
-            className="text-xs text-warning mt-2"
+            className="text-xs text-warning"
           />
         </div>
 
-        <div className="mb-4">
-          <p className="text-sm font-medium text-foreground mb-2">Authentication</p>
-          <IntegrationProviderAuthFields
-            harness={harness}
-            value={providerSelections}
-            classificationModel={classificationModel}
-            disabled={!canManageGlobal || saving}
-            description="How each provider authenticates Slack sessions. Default follows the provider's Default connection in Model Providers. A pin the session's harness cannot use, such as when a user picks another harness in App Home, falls back to Default."
-            onChange={(next) => {
-              setProviderSelections(next);
-              setSaveError(null);
-              setDirty(true);
-            }}
-          />
-        </div>
+        {classificationPinProvider && (
+          <div className="mb-4">
+            <ClassificationProviderAuthField
+              harness={harness}
+              value={providerSelections}
+              classificationModel={classificationModel}
+              sessionModel={model}
+              disabled={!canManageGlobal || saving}
+              onChange={(next) => {
+                setProviderSelections(next);
+                setSaveError(null);
+                setDirty(true);
+              }}
+            />
+          </div>
+        )}
 
         <div className="mb-4">
           <p className="text-sm font-medium text-foreground mb-2">Mentions policy</p>

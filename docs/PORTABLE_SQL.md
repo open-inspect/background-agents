@@ -7,7 +7,7 @@ its migrations have to be forked into a per-engine twin. That cost is paid once 
 the cheapest time to avoid it is while the statement is being written.
 
 `npm run lint:sql-portability` enforces the subset below over `packages/control-plane/src`
-(excluding tests and `src/node`) and over D1 migrations numbered above the baseline in
+(excluding tests and `src/node`) and over D1 migrations not listed as grandfathered in
 `scripts/sql-portability-baseline.json`. It runs in the `Lint & Format (TypeScript)` CI job.
 
 ## The subset
@@ -49,14 +49,15 @@ host would bring its own adapter rather than reinterpret this one. The check ski
 in exchange, store logic does not belong there — anything a Postgres deployment would also need
 lives in `src/db` or `src/session` and is checked.
 
-Migrations already merged are grandfathered by number, not rewritten. Converting them is a separate
+Migrations already merged are grandfathered by name, not rewritten. Converting them is a separate
 piece of work; the baseline exists so the pile stops growing meanwhile.
 
 ## Exceptions
 
 A construct that genuinely has no portable form is listed in `scripts/sql-portability-baseline.json`
-with a count and a written reason. The counts ratchet: adding an occurrence fails the check, and so
-does removing one until the count is lowered, which keeps the file honest as the debt is paid down.
+with the exact text of each occurrence and a written reason. The list ratchets: adding an occurrence
+fails the check, and so does removing one until its entry is removed, which keeps the file honest as
+the debt is paid down.
 
 Adding an entry is a review decision. The reason field should say what the portable form would cost
 here, not merely that one does not exist.

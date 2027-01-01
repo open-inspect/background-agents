@@ -1249,7 +1249,7 @@ describe("automation read, update, and delete routes", () => {
 
       expect(res.status).toBe(400);
       expect(await res.json()).toEqual({
-        error: "Multi-target selections require a schedule trigger",
+        error: "Multi-target selections require a schedule or on demand trigger",
       });
     });
 

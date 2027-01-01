@@ -63,11 +63,11 @@ describe("route policy table", () => {
   });
 
   it("publishes the complete canonical route catalog", () => {
-    expect(routes).toHaveLength(282);
+    expect(routes).toHaveLength(283);
 
     const paths = routes.map((route) => route.path);
-    expect(new Set(paths).size).toBe(218);
-    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(282);
+    expect(new Set(paths).size).toBe(219);
+    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(283);
     expect(routeFor("POST", "/sessions/session-1/sandbox-bootstrap")).toMatchObject({
       authentication: { kind: "handler-authenticated" },
       supportedScmProviders: "all",
@@ -607,6 +607,10 @@ describe("route policy table", () => {
     });
     expect(routeFor("POST", "/internal/github-event")?.authentication).toEqual({
       kind: "service",
+    });
+    expect(routeFor("POST", "/internal/github-organization-member-removed")).toMatchObject({
+      authentication: { kind: "service" },
+      authorization: { kind: "service", services: ["github-bot"] },
     });
     expect(routeFor("POST", "/internal/slack-event")?.authentication).toEqual({
       kind: "service",

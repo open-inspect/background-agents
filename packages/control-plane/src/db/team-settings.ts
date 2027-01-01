@@ -15,7 +15,11 @@ export class TeamSettingsStore {
     return (await this.settings.getGlobal("teams"))?.defaults ?? { requireTeamOnCreate: false };
   }
 
-  async set(settings: TeamSettings): Promise<void> {
-    await this.settings.setGlobal("teams", { defaults: teamSettingsSchema.parse(settings) });
+  async set(settings: TeamSettings, actorUserId?: string | null): Promise<void> {
+    await this.settings.setGlobal(
+      "teams",
+      { defaults: teamSettingsSchema.parse(settings) },
+      { actorUserId }
+    );
   }
 }

@@ -112,6 +112,7 @@ export function GitHubIntegrationSettings() {
             defaultHarness={settings?.defaults?.harness ?? null}
             defaultModel={settings?.defaults?.model}
             defaultReasoningEffort={settings?.defaults?.reasoningEffort}
+            defaultProviderSelections={settings?.defaults?.providerSelections}
           />
         </fieldset>
       </IntegrationSettingsSection>

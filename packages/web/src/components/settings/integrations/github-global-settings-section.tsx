@@ -15,13 +15,18 @@ import {
   DEFAULT_HARNESS,
   getHarnessCapabilities,
   getHarnessLabel,
-  isValidHarnessReasoningEffort,
-  reconcileProviderSelectionsForHarness,
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
 import { shouldClearModelForHarness } from "@/lib/session-harness";
-import { HarnessSelect } from "./harness-select";
+import { resolveAgentConfig, type AgentSelection } from "@/lib/auth-connections";
+import { useAgentConfigContext } from "@/hooks/use-auth-connections";
+import { AgentConfigFields } from "@/components/agent-config-fields";
+import {
+  NoSelectableModelsNotice,
+  UNCONNECTED_DEFAULT_CONSEQUENCE,
+  UnconnectedModelNotice,
+} from "@/components/model-provider-connection-notice";
 import { browserApiFetch } from "@/lib/browser-api-fetch";
 import { Button } from "@/components/ui/button";
 import { RadioCard } from "@/components/ui/form-controls";
@@ -35,12 +40,8 @@ import {
   IntegrationSettingsMessage,
   IntegrationSettingsSection,
 } from "./integration-settings-section";
-import { ModelReasoningDefaultsFields } from "./model-reasoning-defaults-fields";
 import { RepositoryScopeSelector } from "./repository-scope-selector";
-import {
-  IntegrationProviderAuthFields,
-  savedProviderSelections,
-} from "./integration-provider-auth-fields";
+import { savedProviderSelections } from "./integration-provider-auth-fields";
 
 const GLOBAL_SETTINGS_KEY = "/api/integration-settings/github";
 
@@ -92,6 +93,10 @@ export function GlobalSettingsSection({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [dirty, setDirty] = useState(false);
+  const { context, connectionsLoading } = useAgentConfigContext({
+    enabledModelOptions,
+    providerConnections,
+  });
   const [initialized, setInitialized] = useState(false);
   const [showResetDialog, setShowResetDialog] = useState(false);
 
@@ -129,18 +134,19 @@ export function GlobalSettingsSection({
   const invalidModelSelection =
     (harnessNeedsModel && !model) ||
     (model !== "" && (!isValidModel(model) || shouldClearModelForHarness(harness, model)));
+  const selection: AgentSelection = {
+    harness,
+    model,
+    reasoningEffort: effort,
+    providerSelections,
+  };
+  const providerChosen = resolveAgentConfig(selection, context).provider !== undefined;
 
-  const handleHarnessChange = (next: HarnessId | undefined) => {
-    const value = next ?? DEFAULT_HARNESS;
-    setHarness(value);
-    // Pins the new harness cannot honour are dropped, as in the automation form.
-    setProviderSelections((current) => reconcileProviderSelectionsForHarness(value, current));
-    if (shouldClearModelForHarness(value, model)) {
-      setModel("");
-      setEffort("");
-    } else if (model && effort && !isValidHarnessReasoningEffort(value, model, effort)) {
-      setEffort("");
-    }
+  const handleAgentChange = (next: AgentSelection) => {
+    setHarness(next.harness ?? DEFAULT_HARNESS);
+    setModel(next.model);
+    setEffort(next.reasoningEffort);
+    setProviderSelections(next.providerSelections);
     setDirty(true);
     setError("");
   };
@@ -249,23 +255,39 @@ export function GlobalSettingsSection({
     >
       {error && <IntegrationSettingsMessage tone="error" text={error} />}
 
-      <ModelReasoningDefaultsFields
+      <AgentConfigFields
+        idPrefix="github"
+        variant="global"
+        layout="stack"
+        selection={selection}
+        context={context}
+        connectionsLoading={connectionsLoading}
+        disabled={saving}
+        onChange={handleAgentChange}
+        providerHelp="How GitHub-triggered sessions authenticate with their model provider. The agent harness, model and reasoning effort depend on this choice; System default leaves them to the deployment."
+        harnessHelp="Harness that runs GitHub-triggered sessions, among those that can use the connection above. It decides which models are available below."
+        modelHelp="Model used for GitHub-triggered sessions, from the provider above."
+      />
+      {providerConnections && (
+        <NoSelectableModelsNotice
+          harness={harness}
+          enabledModelOptions={enabledModelOptions}
+          providerConnections={providerConnections}
+          className="-mt-2 mb-4 text-xs text-destructive"
+        />
+      )}
+      <UnconnectedModelNotice
         model={model}
         harness={harness}
-        reasoningEffort={effort}
-        enabledModelOptions={enabledModelOptions}
-        modelRequired={harnessNeedsModel}
         providerConnections={providerConnections}
-        onChange={(nextModel, nextEffort) => {
-          setModel(nextModel);
-          setEffort(nextEffort);
-          setDirty(true);
-          setError("");
-        }}
+        consequence={UNCONNECTED_DEFAULT_CONSEQUENCE}
+        className="-mt-2 mb-4 text-xs text-warning"
       />
       {invalidModelSelection && (
         <p className="text-xs text-destructive mb-4">
-          Choose a default model {getHarnessLabel(harness)} can run.
+          {providerChosen
+            ? `Choose a default model ${getHarnessLabel(harness)} can run.`
+            : `Choose an authentication provider, then a default model ${getHarnessLabel(harness)} can run.`}
         </p>
       )}
 
@@ -293,35 +315,6 @@ export function GlobalSettingsSection({
           />
         </label>
         <GitHubAutoReviewDeprecationNotice id="auto-review-deprecation" />
-      </div>
-
-      <div className="mb-4">
-        <label htmlFor="github-harness" className="block text-sm font-medium text-foreground mb-1">
-          Agent harness
-        </label>
-        <HarnessSelect
-          id="github-harness"
-          className="w-full"
-          value={harness}
-          onChange={handleHarnessChange}
-        />
-        <p className="text-xs text-muted-foreground mt-1">
-          Harness that runs GitHub-triggered sessions. It decides which models are available above.
-        </p>
-      </div>
-
-      <div className="mb-4">
-        <p className="block text-sm font-medium text-foreground mb-1">Authentication</p>
-        <IntegrationProviderAuthFields
-          harness={harness}
-          value={providerSelections}
-          disabled={saving}
-          onChange={(next) => {
-            setProviderSelections(next);
-            setDirty(true);
-            setError("");
-          }}
-        />
       </div>
 
       <RepositoryScopeSelector
