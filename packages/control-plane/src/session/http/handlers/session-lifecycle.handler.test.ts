@@ -14,7 +14,6 @@ function createHandler(status: SessionStatus = "completed") {
   const confirmIndexStatus = vi.fn<SessionStatusService["confirmIndexStatus"]>();
   const preserveForArchive = vi.fn(async () => undefined);
   const retireSandbox = vi.fn<SandboxSessionCommands["retireSandbox"]>();
-  const resumePaused = vi.fn<SandboxSessionCommands["resumePaused"]>();
   const handler = new SessionLifecycleHandler(
     { getSession: () => createMockSession({ status }) } as SessionCoreRepository,
     {} as SandboxStateReader,
@@ -26,7 +25,6 @@ function createHandler(status: SessionStatus = "completed") {
       preserveForArchive,
       expireStoppedSandbox: vi.fn(),
       retireSandbox,
-      resumePaused,
       shutdownSnapshot: () => null,
     },
     "session-do-id",
@@ -38,7 +36,6 @@ function createHandler(status: SessionStatus = "completed") {
     confirmIndexStatus,
     preserveForArchive,
     retireSandbox,
-    resumePaused,
   };
 }
 
@@ -71,7 +68,7 @@ describe("SessionLifecycleHandler.archive", () => {
   });
 });
 
-describe("SessionLifecycleHandler sandbox commands", () => {
+describe("SessionLifecycleHandler.retireSandbox", () => {
   it.each([
     ["stopped", 200],
     ["stopping", 202],
@@ -84,12 +81,5 @@ describe("SessionLifecycleHandler sandbox commands", () => {
 
     expect(response.status).toBe(status);
     expect(await response.json()).toMatchObject({ outcome });
-  });
-
-  it.each(["archived", "cancelled"] as const)("does not resume an %s session", (status) => {
-    const { handler, resumePaused } = createHandler(status);
-
-    expect(handler.resume().status).toBe(409);
-    expect(resumePaused).not.toHaveBeenCalled();
   });
 });

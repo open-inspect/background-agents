@@ -2463,7 +2463,7 @@ describe("retiring a sandbox on request", () => {
       hasRecoveryPoint: true,
     });
     expect(f.shutdown.admissionDecision()).toBe("held");
-    expect(f.shutdown.resumePaused()).toBe("resumed");
+    await f.shutdown.recover("restore_saved");
     expect(f.shutdown.admissionDecision()).toBe("restore_required");
   });
 
@@ -2705,9 +2705,8 @@ describe("retiring a sandbox on request", () => {
     stopSandbox.mockResolvedValue({ success: true });
     expect(await f.shutdown.retireSandbox()).toBe("stopped");
 
-    // The older recovery point stays, but a token may not choose to lose the work after it.
+    // The older recovery point stays, but choosing it over the lost work is a person's decision.
     expect(f.shutdown.snapshot()).toMatchObject({ phase: "unknown", hasRecoveryPoint: true });
-    expect(f.shutdown.resumePaused()).toBe("unavailable");
     expect(recoveryActions(f.shutdown)).toEqual(["restore_saved", "discard"]);
   });
 
@@ -3025,29 +3024,6 @@ describe("retiring a sandbox on request", () => {
     f.store.write({ ...f.store.read()!, phase: "unknown" });
 
     expect(await f.shutdown.retireSandbox()).toBe("unconfirmed");
-  });
-
-  it("refuses to resume a hold whose recovery could lose unsaved work", async () => {
-    const f = fixture(failingSave());
-    await readyFinite(f, 10_000_000);
-    expect(f.shutdown.resumePaused()).toBe("not_paused");
-    await f.shutdown.requestShutdown("inactivity_timeout");
-    f.shutdown.prepared(preparedEvent(f.store.read()!));
-    await f.backgroundTasks.pop()!();
-    f.store.write({
-      ...f.store.read()!,
-      receipt: {
-        kind: "snapshot",
-        artifactId: "older-image",
-        provider: "modal",
-        savedAtMs: 1,
-        runtimeVersion: null,
-      },
-    });
-    expect(recoveryActions(f.shutdown)).toContain("restore_saved");
-
-    expect(f.shutdown.resumePaused()).toBe("unavailable");
-    expect(f.shutdown.snapshot()?.phase).toBe("unknown");
   });
 });
 

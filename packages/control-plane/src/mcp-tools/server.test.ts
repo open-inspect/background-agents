@@ -70,7 +70,6 @@ describe("tool surface", () => {
       "create_session",
       "import_skill_from_git",
       "rename_session",
-      "resume_session",
       "retire_session_sandbox",
       "send_prompt",
       "stop_session",
@@ -78,7 +77,7 @@ describe("tool surface", () => {
       "unarchive_session",
       "update_skill_from_git",
     ]);
-    expect(tools).toHaveLength(28);
+    expect(tools).toHaveLength(27);
     // Re-import moves the skill's current revision, which is what later
     // sessions load; a client reads this to decide how hard to prompt.
     const hints = Object.fromEntries(

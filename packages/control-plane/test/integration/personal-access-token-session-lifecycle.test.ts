@@ -1,7 +1,8 @@
 /**
- * Stopping, archiving, unarchiving, renaming, and resuming a session, and stopping its sandbox, with a personal access token, through
- * the deployed Worker against real D1 and the session Durable Object: the token needs
- * sessions.lifecycle on top of sessions.read, and reaches every session its owner may manage.
+ * Stopping, archiving, unarchiving, and renaming a session, and stopping its sandbox, with a
+ * personal access token, through the deployed Worker against real D1 and the session Durable
+ * Object: the token needs sessions.lifecycle on top of sessions.read, and reaches every session
+ * its owner may manage.
  */
 
 import { env } from "cloudflare:test";
@@ -331,8 +332,8 @@ describe("managing another user's private session with a token", () => {
   });
 });
 
-describe("stopping and resuming a sandbox with a token", () => {
-  it("retires and resumes a paused session, and needs sessions.lifecycle to do so", async () => {
+describe("stopping a sandbox with a token", () => {
+  it("confirms a stopped sandbox, and needs sessions.lifecycle to do so", async () => {
     const { stub, sessionName } = await initSession({ userId: OWNER });
     await waitForSandboxStatus(stub, "failed");
     await seedSandboxAuth(stub, {
@@ -371,7 +372,6 @@ describe("stopping and resuming a sandbox with a token", () => {
 
     const reader = await issueToken(OWNER, ["sessions.read"]);
     await expectRefusal(await post(reader, "retire-sandbox"), 403, "permission_required");
-    await expectRefusal(await post(reader, "resume"), 403, "permission_required");
 
     const manager = await issueToken(OWNER, ["sessions.read", "sessions.lifecycle"]);
     const retired = await post(manager, "retire-sandbox");
@@ -379,13 +379,6 @@ describe("stopping and resuming a sandbox with a token", () => {
     expect(await retired.json()).toMatchObject({
       outcome: "stopped",
       sandboxPreservation: { stopConfirmed: true, continuationPaused: true },
-    });
-
-    const resumed = await post(manager, "resume");
-    expect(resumed.status).toBe(200);
-    expect(await resumed.json()).toMatchObject({
-      outcome: "resumed",
-      sandboxPreservation: { continuationPaused: false },
     });
   });
 });

@@ -573,14 +573,13 @@ permission as soon as its owner does, and a suspended owner's tokens are refused
   `403 personal_access_token_not_accepted`. Today they cover what the MCP server's tools need:
   listing sessions and reading their state, events, messages, diffs, and child sessions; creating a
   session and prompting one; stopping, archiving, unarchiving, and renaming one; saving and stopping
-  its sandbox, and resuming it; listing the teams, models, repositories, and environments a new
-  session is started from; reading automations, skills, and the analytics dashboard; creating and
-  triggering automations; and importing skills. With `sessions.read` they also cover downloading a
-  session's screenshots and recordings (`GET /sessions/:id/media/:artifactId`), but not uploading
-  media. A session snapshot read with a token never includes sandbox editor, terminal, or tunnel
-  URLs, and sandbox access, deletion, bulk archiving, child session writes, and pull request
-  creation still refuse tokens. A prompt still has the agent act in the sandbox as the session
-  allows.
+  its sandbox; listing the teams, models, repositories, and environments a new session is started
+  from; reading automations, skills, and the analytics dashboard; creating and triggering
+  automations; and importing skills. With `sessions.read` they also cover downloading a session's
+  screenshots and recordings (`GET /sessions/:id/media/:artifactId`), but not uploading media. A
+  session snapshot read with a token never includes sandbox editor, terminal, or tunnel URLs, and
+  sandbox access, deletion, bulk archiving, child session writes, and pull request creation still
+  refuse tokens. A prompt still has the agent act in the sandbox as the session allows.
 - `GET /me/teams` and `GET /model-preferences` require no permission of a browser user, since every
   active user needs them. A token reaches them only with `sessions.create`: the route's token opt-in
   carries that requirement (`personalAccessTokens: { accept: true, requires: [...] }`), which
@@ -589,9 +588,9 @@ permission as soon as its owner does, and a suspended owner's tokens are refused
   for a browser user.
 - A token's `sessions.collaborate` and `sessions.lifecycle` need `sessions.read`, as `skills.manage`
   needs `skills.read`. A `sessions.lifecycle` token is not limited to sessions its owner created: it
-  can stop, archive, unarchive, resume, or rename any session its owner can manage, or stop its
-  sandbox, including a teammate's workspace-visible session. A workspace owner's token can also
-  manage another user's private session through the owner's break-glass visibility, recorded as
+  can stop, archive, unarchive, or rename any session its owner can manage, or stop its sandbox,
+  including a teammate's workspace-visible session. A workspace owner's token can also manage
+  another user's private session through the owner's break-glass visibility, recorded as
   `session.private_break_glass`; an administrator's token cannot reach private sessions. A session a
   token creates includes the owner's personal memory only when the token holds
   `memories.manage_own`, and it follows the workspace's provider setting for automated use.
