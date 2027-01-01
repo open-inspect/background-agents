@@ -1,27 +1,42 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMockSession } from "../../../sandbox/lifecycle/test-helpers";
 import type { MessageRepository } from "../../message-repository";
+import type { SessionStatus } from "@open-inspect/shared/types/sessions";
+import type { SandboxSessionCommands } from "../../../sandbox/lifecycle/ports";
 import type { SandboxStateReader } from "../../sandbox-ports";
 import type { SessionCoreRepository } from "../../session-core-repository";
 import type { SessionStatusService } from "../../session-status-service";
 import type { SessionTitleService } from "../../title-service";
 import { SessionLifecycleHandler } from "./session-lifecycle.handler";
 
-function createHandler() {
+function createHandler(status: SessionStatus = "completed") {
   const beginTransition = vi.fn<SessionStatusService["beginTransition"]>();
   const confirmIndexStatus = vi.fn<SessionStatusService["confirmIndexStatus"]>();
   const preserveForArchive = vi.fn(async () => undefined);
+  const resumePaused = vi.fn<SandboxSessionCommands["resumePaused"]>();
   const handler = new SessionLifecycleHandler(
-    { getSession: () => createMockSession() } as SessionCoreRepository,
+    { getSession: () => createMockSession({ status }) } as SessionCoreRepository,
     {} as SandboxStateReader,
     { getPendingOrProcessingCount: () => 0 } as MessageRepository,
     { beginTransition, confirmIndexStatus } as unknown as SessionStatusService,
     {} as SessionTitleService,
-    { cancelSandbox: vi.fn(), preserveForArchive, expireStoppedSandbox: vi.fn() },
+    {
+      cancelSandbox: vi.fn(),
+      preserveForArchive,
+      expireStoppedSandbox: vi.fn(),
+      resumePaused,
+      shutdownSnapshot: () => null,
+    },
     "session-do-id",
     vi.fn()
   );
-  return { handler, beginTransition, confirmIndexStatus, preserveForArchive };
+  return {
+    handler,
+    beginTransition,
+    confirmIndexStatus,
+    preserveForArchive,
+    resumePaused,
+  };
 }
 
 describe("SessionLifecycleHandler.archive", () => {
@@ -50,5 +65,14 @@ describe("SessionLifecycleHandler.archive", () => {
 
     expect(preserveForArchive).not.toHaveBeenCalled();
     expect(confirmIndexStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("SessionLifecycleHandler.resume", () => {
+  it.each(["archived", "cancelled"] as const)("does not resume an %s session", (status) => {
+    const { handler, resumePaused } = createHandler(status);
+
+    expect(handler.resume().status).toBe(409);
+    expect(resumePaused).not.toHaveBeenCalled();
   });
 });

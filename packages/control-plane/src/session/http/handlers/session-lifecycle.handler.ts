@@ -1,4 +1,9 @@
-import type { SandboxCancellation, SandboxExpiry } from "../../../sandbox/lifecycle/ports";
+import type {
+  SandboxExpiry,
+  SandboxResumeOutcome,
+  SandboxSessionCommands,
+} from "../../../sandbox/lifecycle/ports";
+import type { SandboxShutdownState } from "@open-inspect/shared/types/sandbox-shutdown";
 import type { SessionStatus } from "@open-inspect/shared/types/sessions";
 import {
   SESSION_ARCHIVE_HTTP_STATUS,
@@ -35,6 +40,12 @@ function archiveResponse(
   return Response.json({ ...fields, outcome }, { status: SESSION_ARCHIVE_HTTP_STATUS[outcome] });
 }
 
+const RESUME_HTTP_STATUS = {
+  resumed: 200,
+  not_paused: 200,
+  unavailable: 409,
+} as const satisfies Record<SandboxResumeOutcome, number>;
+
 function sessionTitleUpdateStatus(
   result: Extract<SessionTitleUpdateResult, { ok: false }>
 ): 400 | 404 | 409 {
@@ -68,7 +79,10 @@ export class SessionLifecycleHandler {
     private readonly messageRepository: MessageRepository,
     private readonly statusService: SessionStatusService,
     private readonly titleService: SessionTitleService,
-    private readonly sandboxLifecycle: SandboxCancellation & SandboxExpiry,
+    private readonly sandboxLifecycle: SandboxSessionCommands &
+      SandboxExpiry & {
+        shutdownSnapshot(): SandboxShutdownState | null;
+      },
     private readonly durableObjectId: string,
     private readonly cancelSession: () => Promise<void>
   ) {}
@@ -270,6 +284,27 @@ export class SessionLifecycleHandler {
     const settled = await this.statusService.settleFromMessageState();
 
     return Response.json({ status: settled });
+  }
+
+  /** Continue a paused session after route-level lifecycle authorization has succeeded. */
+  resume(): Response {
+    const session = this.sessionCoreRepository.getSession();
+    if (!session) {
+      return Response.json({ error: "Session not found" }, { status: 404 });
+    }
+    if (session.status === "archived" || session.status === "cancelled") {
+      return Response.json({ error: `Session is ${session.status}` }, { status: 409 });
+    }
+    const outcome = this.sandboxLifecycle.resumePaused();
+    const sandboxPreservation = this.sandboxLifecycle.shutdownSnapshot();
+    const error =
+      outcome === "unavailable"
+        ? { error: "The session cannot be resumed from its current sandbox state" }
+        : {};
+    return Response.json(
+      { ...error, outcome, sandboxPreservation },
+      { status: RESUME_HTTP_STATUS[outcome] }
+    );
   }
 
   async cancel(): Promise<Response> {

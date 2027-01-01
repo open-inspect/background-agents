@@ -49,13 +49,17 @@ export interface SandboxReadiness {
   onRuntimeReady(timestamp: number, harness?: string, protocolVersion?: 1): boolean;
 }
 
-/**
- * Applies sandbox cancellation after session work has been cancelled, and
- * saves the sandbox of a session that is archived.
- */
-export interface SandboxCancellation {
+/** `unavailable` covers every hold that needs a recovery choice, or whose save has not finished. */
+export type SandboxResumeOutcome = "resumed" | "not_paused" | "unavailable";
+
+/** Session-level commands over the sandbox, applied after the caller was authorized. */
+export interface SandboxSessionCommands {
+  /** Applies sandbox cancellation after session work has been cancelled. */
   cancelSandbox(): Promise<void>;
+  /** Saves the sandbox of a session that is archived. */
   preserveForArchive(): Promise<void>;
+  /** Releases only a saved sandbox's pause; it never chooses between saved and unsaved work. */
+  resumePaused(): SandboxResumeOutcome;
 }
 
 /**

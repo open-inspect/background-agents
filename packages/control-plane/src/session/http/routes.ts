@@ -46,6 +46,7 @@ export interface SessionInternalRouteHandlers {
   budget: SessionInternalRouteHandler;
   archive: SessionInternalRouteHandler;
   unarchive: SessionInternalRouteHandler;
+  resume: SessionInternalRouteHandler;
   expireDraft: SessionInternalRouteHandler;
   expireSandbox: SessionInternalRouteHandler;
   mcpContext: SessionInternalRouteHandler;
@@ -123,6 +124,7 @@ export function createSessionInternalRoutes(
     { method: "POST", path: SessionInternalPaths.budget, handler: handlers.budget },
     { method: "POST", path: SessionInternalPaths.archive, handler: handlers.archive },
     { method: "POST", path: SessionInternalPaths.unarchive, handler: handlers.unarchive },
+    { method: "POST", path: SessionInternalPaths.resume, handler: handlers.resume },
     { method: "POST", path: SessionInternalPaths.expireDraft, handler: handlers.expireDraft },
     { method: "POST", path: SessionInternalPaths.expireSandbox, handler: handlers.expireSandbox },
     {

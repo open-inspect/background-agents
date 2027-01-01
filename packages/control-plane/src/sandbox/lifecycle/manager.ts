@@ -85,7 +85,7 @@ import { DEFAULT_SANDBOX_STATUS } from "../sandbox-status";
 import type {
   SandboxGeneration,
   SandboxReadiness,
-  SandboxCancellation,
+  SandboxSessionCommands,
   SandboxAttachment,
   SandboxAlarm,
   SandboxAlarmResult,
@@ -96,6 +96,7 @@ import type {
   SandboxStartupDecision,
   SandboxWorkAdmission,
   SandboxPushAdmission,
+  SandboxResumeOutcome,
 } from "./ports";
 import { shutdownPolicyForLaunch, type ShutdownLifecyclePolicy } from "./shutdown-policy";
 import type { SandboxAccess } from "./sandbox-access";
@@ -184,6 +185,8 @@ export interface SandboxShutdownLifecycle extends VmStartupReconciliationShutdow
   recover(action: ShutdownRecoveryAction): Promise<void>;
   /** Forgets a stopped sandbox once its retention ends; the caller deletes it. */
   expireStopped(providerObjectId: string, retention: SandboxRetentionConfig): SandboxExpiryOutcome;
+  /** Releases a saved pause for an already-authorized caller, and nothing else. */
+  resumePaused(): SandboxResumeOutcome;
   /** Returns the safe public projection, excluding private provider handles and recovery receipts. */
   snapshot(): SandboxShutdownState | null;
 }
@@ -452,7 +455,7 @@ export class SandboxLifecycleManager
   implements
     SandboxLifecycle,
     SandboxReadiness,
-    SandboxCancellation,
+    SandboxSessionCommands,
     SandboxExpiry,
     SandboxAttachment,
     SandboxAlarm
@@ -2153,6 +2156,10 @@ export class SandboxLifecycleManager
 
   recoverShutdown(action: ShutdownRecoveryAction): Promise<void> {
     return this.shutdown.recover(action);
+  }
+
+  resumePaused(): SandboxResumeOutcome {
+    return this.shutdown.resumePaused();
   }
 
   shutdownSnapshot(): SandboxShutdownState | null {

@@ -178,7 +178,16 @@ separate accounts remain possible and require an administrator to merge them.
 | `/sessions/:id/ws-token`        | POST      | Generate WebSocket token             |
 | `/sessions/:id/archive`         | POST      | Archive session                      |
 | `/sessions/:id/unarchive`       | POST      | Unarchive session                    |
+| `/sessions/:id/resume`          | POST      | Resume a saved, paused session       |
 | `/sessions/batch-archive`       | POST      | Archive explicitly selected sessions |
+
+### Resuming a Paused Session
+
+`POST /sessions/:id/resume` lifts the pause of a saved sandbox, as **Resume queued work** does in
+the web UI. It answers `resumed` or `not_paused` (200), or `unavailable` (409) while the sandbox is
+still saving and for a failed or unconfirmed save, whose recovery can lose work and stays a choice
+made in the web UI. An archived or cancelled session is refused with 409. An interrupted prompt is
+not replayed. The answer carries `sandboxPreservation` as `GET /sessions/:id` does.
 
 ### Prompt Payload
 
@@ -879,7 +888,7 @@ Most routes that accept tokens today are the ones the MCP server's tools use.
 - downloading a session's screenshots and recordings: `GET /sessions/:id/media/:artifactId`, which
   no MCP tool uses
 - creating a session (`POST /sessions`) and prompting one (`POST /sessions/:id/prompt`)
-- a session's lifecycle: `POST /sessions/:id/{stop,archive,unarchive}` and
+- a session's lifecycle: `POST /sessions/:id/{stop,archive,unarchive,resume}` and
   `PATCH /sessions/:id/title`
 - reading child sessions: `GET /sessions/:id/children` and `/sessions/:id/children/:childId`
 - what a new session is started from: `GET /me/teams` and `GET /model-preferences`, which a token

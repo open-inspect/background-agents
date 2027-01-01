@@ -474,6 +474,23 @@ export const TOOLS: ToolDefinition[] = [
       client.post(`/sessions/${encodeURIComponent(args.session_id)}/unarchive`, {}),
   }),
   defineTool({
+    name: "resume_session",
+    scopes: ["sessions.read", "sessions.lifecycle"],
+    title: "Resume a paused session",
+    readOnly: false,
+    destructive: true,
+    description:
+      "Resume a session whose sandbox was saved and paused, as the web UI's Resume queued work " +
+      "button does: queued prompts then run from the saved state. An interrupted prompt is not " +
+      "run again, so send it again with send_prompt if it is still wanted. Outcome not_paused " +
+      "means there was nothing to resume. Refused with 409 for an archived or cancelled session, " +
+      "while the sandbox is still saving, and when a save failed, which a person must resolve in " +
+      "the web UI.",
+    inputSchema: { session_id: sessionId },
+    run: (client, args) =>
+      client.post(`/sessions/${encodeURIComponent(args.session_id)}/resume`, {}),
+  }),
+  defineTool({
     name: "rename_session",
     scopes: ["sessions.read", "sessions.lifecycle"],
     title: "Rename a session",

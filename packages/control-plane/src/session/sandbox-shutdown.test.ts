@@ -3375,3 +3375,56 @@ describe("unconfirmed routine checkpoint settlement", () => {
     });
   });
 });
+
+describe("resuming a paused session", () => {
+  async function shutDown(f: ReturnType<typeof fixture>): Promise<void> {
+    await readyFinite(f, 10_000_000);
+    await f.shutdown.requestShutdown("inactivity_timeout");
+    f.shutdown.prepared(preparedEvent(f.store.read()!));
+    await f.backgroundTasks.pop()!();
+  }
+
+  it("releases a saved pause once, and lets queued work restore the sandbox", async () => {
+    const f = fixture(
+      provider({
+        takeSnapshot: vi.fn(async () => ({ success: true as const, imageId: "image-1" })),
+        stopSandbox: vi.fn(async () => ({ success: true })),
+      })
+    );
+    await shutDown(f);
+    f.store.write({ ...f.store.read()!, continuationPaused: true });
+    f.backgroundTasks.length = 0;
+    expect(f.shutdown.admissionDecision()).toBe("held");
+
+    expect(f.shutdown.resumePaused()).toBe("resumed");
+    expect(f.shutdown.admissionDecision()).toBe("restore_required");
+    expect(f.backgroundTasks).toHaveLength(1);
+
+    expect(f.shutdown.resumePaused()).toBe("not_paused");
+    expect(f.backgroundTasks).toHaveLength(1);
+  });
+
+  it("refuses a hold whose recovery could lose unsaved work", async () => {
+    const f = fixture(
+      provider({
+        takeSnapshot: vi.fn(async () => ({ success: false as const, error: "failed" })),
+        stopSandbox: vi.fn(async () => ({ success: true })),
+      })
+    );
+    await shutDown(f);
+    f.store.write({
+      ...f.store.read()!,
+      receipt: {
+        kind: "snapshot",
+        artifactId: "older-image",
+        provider: "modal",
+        savedAtMs: 1,
+        runtimeVersion: null,
+      },
+    });
+    expect(f.shutdown.snapshot()?.availableRecoveryActions).toContain("restore_saved");
+
+    expect(f.shutdown.resumePaused()).toBe("unavailable");
+    expect(f.shutdown.snapshot()?.phase).toBe("unknown");
+  });
+});
