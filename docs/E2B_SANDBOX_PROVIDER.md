@@ -62,6 +62,23 @@ deployment flow.
 
 > On the **Hobby** tier (~1h runtime cap), lower `E2B_SANDBOX_TIMEOUT_SECONDS` to `3300`.
 
+## Self-Hosted and E2B-Compatible Hosts
+
+Set `E2B_API_URL` to the host's E2B-compatible REST API base URL in the control-plane deploy
+configuration. For example:
+
+```bash
+E2B_API_URL=https://api.example.com
+```
+
+The provider uses the `domain` returned by the sandbox create response for envd and sandbox port
+URLs when it is present, so a host does not need to use the public `e2b.app` sandbox domain.
+
+The manual template builder reads the same variable. Export `E2B_API_URL` before running
+`build-template.py` so the template existence check and build use the same host as the control
+plane. Use the API key and template ID issued by that host, and confirm that it supports the REST
+API, Template SDK, and pause/resume operations used by this provider.
+
 ## Template Build
 
 E2B sandboxes boot from a **template** image that contains:
