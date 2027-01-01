@@ -2712,20 +2712,29 @@ describe("retiring a sandbox on request", () => {
   });
 
   it.each([false, true])(
-    "completes a discard that a restart interrupted (source already stopped: %s)",
+    "stops an interrupted discard without releasing queued work (source already stopped: %s)",
     async (stopConfirmed) => {
-      const f = fixture(failingSave());
+      const takeSnapshot = vi.fn(async () => ({ success: false as const, error: "failed" }));
+      const stopSandbox = vi.fn(async () => ({ success: true }));
+      const f = fixture(provider({ takeSnapshot, stopSandbox }));
       await heldAfterFailedSave(f);
-      f.store.write({
-        ...f.store.read()!,
-        captureFailure: false,
-        discarding: "claimed",
-        stopConfirmed,
-      });
+      f.store.write({ ...f.store.read()!, discarding: "claimed", stopConfirmed });
+      takeSnapshot.mockClear();
+      f.backgroundTasks.length = 0;
+      f.setNow(100_000 + 60_000 + 30 * 60_000);
+      const restarted = new SandboxShutdownCoordinator(f.deps as never);
 
-      expect(await new SandboxShutdownCoordinator(f.deps as never).retireSandbox()).toBe("stopped");
-      expect(f.store.value?.discarding).toBeUndefined();
-      expect(f.deps.sandbox.discardSandboxState).toHaveBeenCalledWith(GENERATION);
+      expect(await restarted.retireSandbox()).toBe("stopped");
+      expect(stopSandbox).toHaveBeenCalledTimes(stopConfirmed ? 0 : 1);
+      expect(takeSnapshot).not.toHaveBeenCalled();
+      expect(restarted.admissionDecision()).not.toBe("ready");
+      expect(f.backgroundTasks).toHaveLength(0);
+
+      // The person who chose to discard completes it, which starts fresh.
+      expect(recoveryActions(restarted)).toEqual(["discard"]);
+      await restarted.recover("discard");
+      expect(f.store.value).toMatchObject({ phase: "running", stopConfirmed: true });
+      expect(f.backgroundTasks).toHaveLength(1);
     }
   );
 

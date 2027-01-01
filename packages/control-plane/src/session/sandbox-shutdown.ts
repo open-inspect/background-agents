@@ -652,15 +652,16 @@ export class SandboxShutdownCoordinator {
       this.canAutomaticallyRetryCapture(held)
     )
       return;
-    // A discard someone chose, cut off by a restart, can only be completed.
-    if (held.discarding) {
-      await this.discard(held);
-      return;
-    }
     if (this.stopConfirmed(held)) return;
     const ended = this.executionEnded(held);
     if (!ended && !this.hasStoppableSource(held)) return;
     if (!ended && this.now() < this.lostCheckpointEndsAt(held)) return;
+    // A discard cut off by a restart gave up the work, so nothing is saved. Completing it
+    // releases queued work, which stays with whoever chose it.
+    if (held.discarding) {
+      await this.stopUnsaved(held, ended);
+      return;
+    }
     let state: ShutdownRecord = ended
       ? held
       : {
@@ -746,7 +747,7 @@ export class SandboxShutdownCoordinator {
       }
     }
     const current = this.deps.store.read();
-    if (!current || !this.owns(state) || current.discarding) return;
+    if (!current || !this.owns(state) || current.discarding !== state.discarding) return;
     this.recordStopped({
       ...current,
       sourceRetired: true,
