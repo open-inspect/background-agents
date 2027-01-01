@@ -11,6 +11,9 @@ relatedCode:
   - docs/IMAGE_PREBUILD.md
   - docs/SECRETS.md
   - packages/sandbox-runtime/src/sandbox_runtime/repository_hooks.py
+  - packages/sandbox-runtime/src/sandbox_runtime/skills/onboard-repository/SKILL.md
+  - packages/web/src/components/settings/repositories-settings.tsx
+  - packages/web/src/lib/repository-onboarding.ts
   - packages/sandbox-runtime/src/sandbox_runtime/repository_boot.py
   - packages/sandbox-runtime/src/sandbox_runtime/runtime_config.py
   - packages/sandbox-images/install/languages.sh
@@ -29,6 +32,12 @@ A repository can define two startup scripts. OpenInspect runs them with `bash`, 
 | ----------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | `.openinspect/setup.sh` | Provisioning. Runs once per fresh workspace to make the repository buildable.             | Install dependencies, run code generation, compile, warm caches. |
 | `.openinspect/start.sh` | Runtime startup. Runs on every session boot to bring up whatever the agent needs running. | Start databases, queues, or dev servers.                         |
+
+## Let an agent onboard the repository
+
+Instead of writing the scripts by hand, open **Settings > Repositories** and select **Onboard** next to the repository. This opens a new session with the repository selected and a prompt that asks the agent to use the built-in `onboard-repository` skill. Pick a model and select **Send**; nothing starts until you do.
+
+The agent reads the repository's README, manifests and CI workflows, runs the install, build, lint and test commands in the sandbox, writes or improves `.openinspect/setup.sh` (and `start.sh` when something must run per session), and opens a pull request when it changed the scripts. It ends with a summary of what passed and two to four **starter tasks**: small problems it noticed, such as a warning printed on every test run. Each starter task is a [web intent](/integrations/web-intents): a link that opens a new session with the repository selected and a complete prompt filled in, ready to review and send.
 
 ## Example scripts
 

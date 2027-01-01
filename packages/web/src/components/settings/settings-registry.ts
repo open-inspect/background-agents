@@ -10,6 +10,7 @@ import {
   KeyIcon,
   ModelIcon,
   RefreshIcon,
+  RepoIcon,
   SparkleIcon,
   TerminalIcon,
 } from "@/components/ui/icons";
@@ -222,6 +223,17 @@ export const SETTINGS_GROUPS = [
         visibility: anyOf("workspace.audit.read"),
         panel: lazyPanel(() =>
           import("./audit-log-settings").then(({ AuditLogSettings }) => AuditLogSettings)
+        ),
+      },
+      {
+        id: "repositories",
+        label: "Repositories",
+        description: "Onboard repositories and verify their setup scripts",
+        keywords: "repos onboarding onboard setup.sh install build test starter tasks",
+        icon: RepoIcon,
+        visibility: { anyOf: [allOf("repositories.read", "sessions.create")] },
+        panel: lazyPanel(() =>
+          import("./repositories-settings").then(({ RepositoriesSettings }) => RepositoriesSettings)
         ),
       },
       {
