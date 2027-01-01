@@ -491,7 +491,7 @@ export class E2BSandboxProvider implements SandboxProvider {
           return { success: true };
         }
         if (error instanceof E2BConflictError) {
-          if (config.intent !== "preserve") return { success: true };
+          if (config.intent !== "preserve") return { success: true, stopPending: true };
           try {
             const paused = await this.client.getSandbox(config.providerObjectId, signal);
             if (paused.state === "paused") return { success: true };
