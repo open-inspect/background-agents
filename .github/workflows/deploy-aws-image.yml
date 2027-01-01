@@ -177,7 +177,7 @@ jobs:
           echo "public_url=$public_url" >>"$GITHUB_OUTPUT"
 
       - name: Assume the deploy role
-        uses: aws-actions/configure-aws-credentials@v6.3.2
+        uses: aws-actions/configure-aws-credentials@v6.3.3
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}

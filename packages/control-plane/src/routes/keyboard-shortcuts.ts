@@ -2,11 +2,13 @@ import { parseBody } from "./body";
 import { Hono } from "hono";
 import { keyboardShortcutPreferencesPayloadSchema } from "@open-inspect/shared/types/keyboard-shortcuts";
 import { KeyboardShortcutPreferencesStore } from "../db/keyboard-shortcut-preferences";
+import { SettingTargetMissingError } from "../db/settings-store";
 import { admit, dispatch } from "../routing/admit";
 import type { ControlPlaneHonoEnv } from "../routing/hono-env";
 import {
   ACTIVE_SELF,
   activeSelf,
+  error,
   json,
   SCM_AGNOSTIC_HUMAN_USER_ROUTE,
   type UserRouteContext,
@@ -35,11 +37,16 @@ async function handleSetKeyboardShortcuts(
     "Invalid keyboard shortcuts"
   );
   if (parsed instanceof Response) return parsed;
-  const shortcuts = await new KeyboardShortcutPreferencesStore(ctx.db).set(
-    ctx.principal.userId,
-    parsed.shortcuts
-  );
-  return json({ shortcuts });
+  try {
+    const shortcuts = await new KeyboardShortcutPreferencesStore(ctx.db).set(
+      ctx.principal.userId,
+      parsed.shortcuts
+    );
+    return json({ shortcuts });
+  } catch (e) {
+    if (e instanceof SettingTargetMissingError) return error("User not found", 404);
+    throw e;
+  }
 }
 
 export const keyboardShortcutRoutes = new Hono<ControlPlaneHonoEnv>();

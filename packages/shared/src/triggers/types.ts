@@ -13,6 +13,8 @@ export const automationTriggerTypeSchema = z.enum([
   "sentry",
   "webhook",
   "slack_event",
+  /** No automatic trigger: the automation runs only when someone starts it ("On demand"). */
+  "manual",
 ]);
 
 export type AutomationTriggerType = z.infer<typeof automationTriggerTypeSchema>;

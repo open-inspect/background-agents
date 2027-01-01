@@ -141,6 +141,11 @@ export class AdmissionPolicy {
     throw new AdmissionDeniedError();
   }
 
+  /** Whether an organization rule can currently be what admits someone. */
+  hasGitHubOrganizationRule(login: string): boolean {
+    return this.config.allowedGitHubOrganizations.includes(login.trim().toLowerCase());
+  }
+
   /** Bot enrollment has attested emails, but no GitHub sign-in proof. */
   requireBotEnrollment(verifiedEmails: readonly string[]): AdmissionDecision {
     if (this.allowsAllUsers()) return { reason: "unsafe_allow_all" };

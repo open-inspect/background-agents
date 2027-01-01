@@ -1,13 +1,20 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { type ModelCategory } from "@open-inspect/shared/models";
 import {
   getHarnessLabel,
-  HARNESS_IDS,
   getHarnessReasoningConfig,
   isValidHarness,
 } from "@open-inspect/shared/harnesses";
+import { AuthProviderSelect } from "@/components/auth-provider-select";
+import {
+  chooseAgentHarness,
+  chooseAgentModel,
+  chooseAuthConnection,
+  resolveAgentConfig,
+  type AgentConfigContext,
+  type AgentSelection,
+} from "@/lib/auth-connections";
 import { Combobox, type ComboboxGroup } from "@/components/ui/combobox";
 import {
   Select,
@@ -20,7 +27,7 @@ import { ChevronDownIcon, ModelIcon } from "@/components/ui/icons";
 import { formatModelNameLower } from "@/lib/format";
 import { getPublicSandboxProvider } from "@/lib/sandbox-provider";
 import { sandboxSettingCapabilities } from "@open-inspect/shared/types/integrations";
-import { FieldDescription } from "./automation-form-field";
+import { FieldDescription, FieldRow } from "@/components/ui/field";
 import { effectiveReasoningEffort, type AutomationAgentDraft } from "./automation-form-policy";
 
 const DEFAULT_REASONING_VALUE = "__default__";
@@ -61,22 +68,50 @@ export function formatTimeBudget(ms: number): string {
 interface AutomationAgentFieldsProps {
   value: AutomationAgentDraft;
   resolvedModel: string;
-  enabledModelOptions: ModelCategory[];
+  /** The authentication provider choices the agent, model and effort below depend on. */
+  context: AgentConfigContext;
+  providerSelections: AgentSelection["providerSelections"];
+  connectionsLoading: boolean;
+  disabled?: boolean;
   /** Why no listed model can be submitted, shown under the picker. */
   modelError?: ReactNode;
   /** A warning about the selected model that does not block saving, shown under the picker. */
   modelNotice?: ReactNode;
-  onChange: (value: AutomationAgentDraft) => void;
+  onChange: (
+    value: AutomationAgentDraft,
+    providerSelections: AgentSelection["providerSelections"]
+  ) => void;
 }
 
 export function AutomationAgentFields({
   value,
   resolvedModel,
-  enabledModelOptions,
+  context,
+  providerSelections,
+  connectionsLoading,
+  disabled = false,
   modelError = "",
   modelNotice,
-  onChange,
+  onChange: onChangeAgent,
 }: AutomationAgentFieldsProps) {
+  const selection: AgentSelection = {
+    harness: value.harness,
+    model: resolvedModel,
+    reasoningEffort: value.reasoningEffort,
+    providerSelections,
+  };
+  const view = resolveAgentConfig(selection, context);
+  const applySelection = (next: AgentSelection) =>
+    onChangeAgent(
+      {
+        ...value,
+        harness: next.harness ?? value.harness,
+        model: next.model,
+        reasoningEffort: next.reasoningEffort,
+      },
+      next.providerSelections
+    );
+  const onChange = (next: AutomationAgentDraft) => onChangeAgent(next, providerSelections);
   const reasoningConfig = getHarnessReasoningConfig(value.harness, resolvedModel);
   const reasoningEffort = effectiveReasoningEffort(
     value.harness,
@@ -89,7 +124,7 @@ export function AutomationAgentFields({
     value.sandboxTimeoutMs === null || TIME_BUDGET_OPTIONS_MS.includes(value.sandboxTimeoutMs)
       ? TIME_BUDGET_OPTIONS_MS
       : [...TIME_BUDGET_OPTIONS_MS, value.sandboxTimeoutMs].sort((a, b) => a - b);
-  const modelGroups: ComboboxGroup[] = enabledModelOptions.map((group) => ({
+  const modelGroups: ComboboxGroup[] = view.modelOptions.map((group) => ({
     category: group.category,
     options: group.models.map((model) => ({
       value: model.id,
@@ -98,54 +133,54 @@ export function AutomationAgentFields({
     })),
   }));
 
-  const changeModel = (model: string) => {
-    onChange({
-      ...value,
-      model,
-      reasoningEffort: effectiveReasoningEffort(value.harness, model, value.reasoningEffort),
-    });
-  };
-
   return (
     <>
       <div>
         <label
-          htmlFor="automation-harness"
+          htmlFor="automation-auth-provider"
           className="block text-sm font-medium text-foreground mb-1.5"
         >
-          Agent
+          Authentication provider
         </label>
+        <AuthProviderSelect
+          id="automation-auth-provider"
+          connections={view.connections}
+          value={view.connection}
+          disabled={disabled || connectionsLoading}
+          onChange={(connection) => {
+            if (connection) applySelection(chooseAuthConnection(selection, connection, context));
+          }}
+        />
+        <FieldDescription>
+          How runs authenticate. Decides which agents and models are available.
+        </FieldDescription>
+      </div>
+
+      <FieldRow
+        label="Agent"
+        htmlFor="automation-harness"
+        description="Runs each session. Decides which models are available."
+      >
         <Select
           value={value.harness}
           onValueChange={(harness) => {
-            if (isValidHarness(harness))
-              onChange({
-                ...value,
-                harness,
-                reasoningEffort: effectiveReasoningEffort(
-                  harness,
-                  resolvedModel,
-                  value.reasoningEffort
-                ),
-              });
+            if (isValidHarness(harness)) {
+              applySelection(chooseAgentHarness(selection, harness, context));
+            }
           }}
         >
           <SelectTrigger id="automation-harness" className="w-full" aria-label="Agent harness">
             <SelectValue>{getHarnessLabel(value.harness)}</SelectValue>
           </SelectTrigger>
           <SelectContent>
-            {HARNESS_IDS.map((harness) => (
+            {view.harnessOptions.map((harness) => (
               <SelectItem key={harness} value={harness}>
                 {getHarnessLabel(harness)}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        <FieldDescription>
-          Agent harness that runs each session this automation creates. It decides which models are
-          available below.
-        </FieldDescription>
-      </div>
+      </FieldRow>
 
       <div>
         <label
@@ -159,7 +194,7 @@ export function AutomationAgentFields({
           id="automation-model"
           labelId="automation-model-label"
           value={resolvedModel}
-          onChange={changeModel}
+          onChange={(model) => applySelection(chooseAgentModel(selection, model, context))}
           items={modelGroups}
           dropdownWidth="w-56"
           triggerClassName="flex w-full items-center gap-1.5 px-3 py-2 text-sm border border-border bg-input text-foreground hover:border-foreground/20 transition"
@@ -169,7 +204,7 @@ export function AutomationAgentFields({
           <ChevronDownIcon className="w-3 h-3 text-muted-foreground" />
         </Combobox>
         <FieldDescription>
-          Model used for the agent on each run of this automation.
+          Model used for the agent on each run of this automation, from the provider above.
         </FieldDescription>
         {modelError && (
           <p role="alert" className="mt-1 text-xs text-destructive">
@@ -179,13 +214,11 @@ export function AutomationAgentFields({
         {modelNotice}
       </div>
 
-      <div>
-        <label
-          htmlFor="automation-reasoning-effort"
-          className="block text-sm font-medium text-foreground mb-1.5"
-        >
-          Reasoning Effort
-        </label>
+      <FieldRow
+        label="Reasoning Effort"
+        htmlFor="automation-reasoning-effort"
+        description="How much the model reasons before answering."
+      >
         <Select
           value={reasoningConfig ? reasoningEffort || DEFAULT_REASONING_VALUE : ""}
           onValueChange={(reasoningEffort) =>
@@ -210,20 +243,14 @@ export function AutomationAgentFields({
             ))}
           </SelectContent>
         </Select>
-        <FieldDescription>
-          For models that support it, overrides how much chain-of-thought style reasoning is
-          allowed. &quot;Use model default&quot; leaves the choice to the model.
-        </FieldDescription>
-      </div>
+      </FieldRow>
 
       {supportsTimeBudget && (
-        <div>
-          <label
-            htmlFor="automation-time-budget"
-            className="block text-sm font-medium text-foreground mb-1.5"
-          >
-            Time budget
-          </label>
+        <FieldRow
+          label="Time budget"
+          htmlFor="automation-time-budget"
+          description="Stops a run after this long. Overrides the sandbox timeout."
+        >
           <Select
             value={
               value.sandboxTimeoutMs === null
@@ -249,11 +276,7 @@ export function AutomationAgentFields({
               ))}
             </SelectContent>
           </Select>
-          <FieldDescription>
-            How long each run may work before it is stopped. Replaces the sandbox timeout this
-            automation&apos;s runs would otherwise inherit from their repository or environment.
-          </FieldDescription>
-        </div>
+        </FieldRow>
       )}
     </>
   );

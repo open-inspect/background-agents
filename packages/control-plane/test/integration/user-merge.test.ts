@@ -1,3 +1,4 @@
+import { SETTING_DEFINITIONS } from "../../src/db/setting-definitions";
 import { TEST_MODELS } from "@open-inspect/shared/models";
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -311,8 +312,8 @@ describe("mergeUsers", () => {
              (id, user_id, attempted_at) VALUES (?, ?, ?)`
       ).bind(attemptId, LOSER, SEED_NOW_MS),
       env.DB.prepare(
-        `INSERT INTO keyboard_shortcut_preferences (user_id, shortcuts, updated_at)
-           VALUES (?, '{}', ?)`
+        `INSERT INTO settings (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at)
+           VALUES ('user', ?, 'preferences', 'keyboard_shortcuts', '{}', 1, 1, ?)`
       ).bind(LOSER, SEED_NOW_MS),
     ]);
 
@@ -350,10 +351,34 @@ describe("mergeUsers", () => {
         .first()
     ).toEqual({ user_id: SURVIVOR });
     expect(
-      await env.DB.prepare(`SELECT shortcuts FROM keyboard_shortcut_preferences WHERE user_id = ?`)
+      await env.DB.prepare(
+        `SELECT value_json AS shortcuts FROM settings WHERE scope_type = 'user' AND scope_id = ? AND key = 'keyboard_shortcuts'`
+      )
         .bind(SURVIVOR)
         .first()
     ).toEqual({ shortcuts: "{}" });
+  });
+
+  it("leaves no user-scoped setting behind under the merged-in user", async () => {
+    await insertCanonicalUser({ id: SURVIVOR, email: "person@example.com" });
+    await insertCanonicalUser({ id: LOSER, email: "loser@example.com" });
+    const userSettings = SETTING_DEFINITIONS.filter(({ scopes }) => scopes?.includes("user"));
+    for (const { category, key } of userSettings) {
+      await env.DB.prepare(
+        `INSERT INTO settings (scope_type, scope_id, setting_category, key, value_json, version,
+           created_at, updated_at) VALUES ('user', ?, ?, ?, 'null', 1, 1, 1)`
+      )
+        .bind(LOSER, category, key)
+        .run();
+    }
+
+    await mergeUsers(env.DB, { survivorId: SURVIVOR, loserId: LOSER });
+
+    const { results } = await env.DB.prepare(
+      "SELECT DISTINCT scope_id FROM settings WHERE scope_type = 'user'"
+    ).all();
+    expect(userSettings.length).toBeGreaterThan(0);
+    expect(results).toEqual([{ scope_id: SURVIVOR }]);
   });
 
   it("preserves canonical attribution across provider accounts and managed skills", async () => {
@@ -443,12 +468,12 @@ describe("mergeUsers", () => {
     await insertCanonicalUser({ id: LOSER, email: null });
     await env.DB.batch([
       env.DB.prepare(
-        `INSERT INTO keyboard_shortcut_preferences (user_id, shortcuts, updated_at)
-           VALUES (?, '{"survivor":true}', ?)`
+        `INSERT INTO settings (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at)
+           VALUES ('user', ?, 'preferences', 'keyboard_shortcuts', '{"survivor":true}', 1, 1, ?)`
       ).bind(SURVIVOR, SEED_NOW_MS),
       env.DB.prepare(
-        `INSERT INTO keyboard_shortcut_preferences (user_id, shortcuts, updated_at)
-           VALUES (?, '{"loser":true}', ?)`
+        `INSERT INTO settings (scope_type, scope_id, setting_category, key, value_json, version, created_at, updated_at)
+           VALUES ('user', ?, 'preferences', 'keyboard_shortcuts', '{"loser":true}', 1, 1, ?)`
       ).bind(LOSER, SEED_NOW_MS),
     ]);
 
@@ -463,7 +488,9 @@ describe("mergeUsers", () => {
     expect(preview.counts.keyboardShortcutPreferencesRepointed).toBe(0);
     expect(result.counts).toEqual(preview.counts);
     expect(
-      await env.DB.prepare(`SELECT shortcuts FROM keyboard_shortcut_preferences WHERE user_id = ?`)
+      await env.DB.prepare(
+        `SELECT value_json AS shortcuts FROM settings WHERE scope_type = 'user' AND scope_id = ? AND key = 'keyboard_shortcuts'`
+      )
         .bind(SURVIVOR)
         .first()
     ).toEqual({ shortcuts: '{"survivor":true}' });

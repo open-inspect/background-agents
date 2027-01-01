@@ -1571,6 +1571,13 @@ export class SandboxLifecycleManager
     // Only a turn's checkpoint keeps the runtime serving; watchdogs stop it afterwards.
     const after = reason === "execution_complete" ? "continue" : "stop_source";
     const result = await this.shutdown.captureCheckpoint(generation, reason, after);
+    if (result.outcome === "failed")
+      this.log.error("Snapshot request did not reach the provider", {
+        event: "sandbox.snapshot_not_delivered",
+        reason,
+        modal_object_id: sandbox.modal_object_id,
+        error: result.error,
+      });
     if (result.outcome === "unknown")
       this.log.error("Snapshot result is unknown", {
         event: "sandbox.snapshot_deadline_exceeded",

@@ -608,6 +608,10 @@ describe("route policy table", () => {
     expect(routeFor("POST", "/internal/github-event")?.authentication).toEqual({
       kind: "service",
     });
+    expect(routeFor("POST", "/internal/github-organization-member-removed")).toMatchObject({
+      authentication: { kind: "service" },
+      authorization: { kind: "service", services: ["github-bot"] },
+    });
     expect(routeFor("POST", "/internal/slack-event")?.authentication).toEqual({
       kind: "service",
     });

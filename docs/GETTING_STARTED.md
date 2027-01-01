@@ -549,8 +549,10 @@ The core path uses GitHub sign-in. To add or switch to Google, see
 > any configured username, email domain, exact email, or active GitHub org membership grants access.
 > Use `ALLOWED_EMAILS` for individual users on shared domains (e.g. a specific `person@gmail.com`)
 > where `ALLOWED_EMAIL_DOMAINS` would admit too many. `ALLOWED_GITHUB_ORGS` checks membership at
-> sign-in only with the signing-in user's OAuth token; existing sessions last until session expiry.
-> Org rules request no new OAuth scopes or `read:org`; GitHub Apps using org rules need Organization
+> sign-in with the signing-in user's OAuth token; existing sessions last until session expiry unless
+> the GitHub App also delivers the **Organization** event, which rechecks a removed member at once
+> (see [Organization membership changes](AUTH.md#organization-membership-changes)). Org rules
+> request no new OAuth scopes or `read:org`; GitHub Apps using org rules need Organization
 > permissions: Members read-only. After deployment, Owners and Administrators can add rules under
 > **Settings > Workspace access > Who can sign in**; those rules add to these lists and cannot
 > remove anything from them. See [Sign-In Allowlist](AUTH.md#sign-in-allowlist). The same rules
@@ -668,6 +670,9 @@ curl https://open-inspect-control-plane-{deployment_name}.YOUR-SUBDOMAIN.workers
 # 2. Sandbox backend health check
 # Modal exposes a health endpoint. Prefer the exact URL from terraform output verification_commands.
 # Manual form: https://<workspace>[-<modal_environment_web_suffix>]--open-inspect-api-health.modal.run
+# Modal shortens a host label (everything before `.modal.run`) over 63 characters to
+# its first 56 characters, "-", and the first 6 hex characters of its SHA-256, so
+# for long names use the terraform output instead of this manual form.
 MODAL_WORKSPACE_SLUG="YOUR-WORKSPACE" # or "YOUR-WORKSPACE-YOUR-MODAL-WEB-SUFFIX"
 curl https://${MODAL_WORKSPACE_SLUG}--open-inspect-api-health.modal.run
 # Daytona, Vercel, and E2B use their provider APIs directly, so there is no
@@ -1219,6 +1224,11 @@ After the GitHub bot worker is deployed, configure the GitHub App for webhook de
    - **Pull request review comments**
    - **Check suites**
    - **Workflow runs** _(required for GitHub workflow-run automations)_
+   - **Organization** _(recommended with `ALLOWED_GITHUB_ORGS` or organization sign-in rules, so
+     removing someone from the organization rechecks their access straight away and suspends them if
+     no other rule still admits them, see
+     [Organization membership changes](AUTH.md#organization-membership-changes); GitHub offers it
+     only once the App has the Organization permission Members: **Read-only**)_
 5. Click **Save changes**
 
 Then open **Settings > Integrations > GitHub** in the web app and run **Check GitHub App

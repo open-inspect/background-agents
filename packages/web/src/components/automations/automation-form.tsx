@@ -1,16 +1,13 @@
 "use client";
 
 import { useCallback, useState, useMemo } from "react";
+import Link from "next/link";
 import { useRepos } from "@/hooks/use-repos";
 import { useEnvironments } from "@/hooks/use-environments";
 import { useResourceTeams } from "@/hooks/use-resource-teams";
 import { ResourceTeamField } from "@/components/resource-team-field";
 import { useEnabledModels } from "@/hooks/use-enabled-models";
-import {
-  getHarnessLabel,
-  harnessSupportsModel,
-  reconcileProviderSelectionsForHarness,
-} from "@open-inspect/shared/harnesses";
+import { getHarnessLabel, harnessSupportsModel } from "@open-inspect/shared/harnesses";
 import { getValidModelOrReplacement } from "@open-inspect/shared/models";
 import { resolveHarnessModelSelection, type HarnessModelSelection } from "@/lib/session-harness";
 import { resolvePreferenceForModel } from "@/lib/model-selection";
@@ -21,35 +18,29 @@ import {
   unconnectedModelProvider,
 } from "@/components/model-provider-connection-notice";
 import { sameProviderSelections } from "@/lib/provider-selection";
-import { SUBSCRIPTION_PROVIDER_IDS } from "@open-inspect/shared/types/provider-accounts";
+import { useAuthConnections } from "@/hooks/use-auth-connections";
+import type { AgentConfigContext } from "@/lib/auth-connections";
 import {
   MAX_AUTOMATION_NAME_LENGTH,
   getAutomationRepositoryLimit,
+  validateAutomationTargetCounts,
 } from "@open-inspect/shared/types/automations";
-import { useProviderAccounts } from "@/hooks/use-provider-accounts";
-import { useModelProviders } from "@/hooks/use-model-providers";
-import { apiKeyStatusFor } from "@/lib/provider-credentials";
-import { ProviderAuthControls } from "@/components/provider-auth-controls";
-import { setProviderSelection } from "@/lib/provider-selection";
-import { FieldDescription } from "./automation-form-field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { FieldRow } from "@/components/ui/field";
 import { useAutomationTargets } from "./use-automation-targets";
 import { sameEnvironmentIds } from "./automation-target-selection";
 import { AutomationAgentFields } from "./automation-agent-fields";
 import { AutomationTargetPicker } from "./automation-target-picker";
 import { AutomationInstructionsField } from "./automation-instructions-field";
-import {
-  AutomationTriggerConfigurationFields,
-  AutomationTriggerTypeField,
-} from "./automation-trigger-fields";
+import { AutomationTriggersSection } from "./automation-trigger-fields";
+import { AutomationFormSection, CollapsibleFormSection } from "./automation-form-section";
 import {
   createAutomationFormDraft,
   evaluateAutomationForm,
   automationOwnerSelectable,
   requiresRepositoryContext,
   supportsMultipleTargets,
-  triggerChoiceOf,
   withoutOwnerBoundConditions,
   type AutomationAgentDraft,
   type AutomationFormValues,
@@ -63,6 +54,8 @@ interface AutomationFormProps {
   onSubmit: (values: AutomationFormValues) => void;
   submitting: boolean;
   requireTeam?: boolean;
+  /** Where Cancel leads; without it the form shows no Cancel button. */
+  cancelHref?: string;
 }
 
 export function AutomationForm({
@@ -71,6 +64,7 @@ export function AutomationForm({
   onSubmit,
   submitting,
   requireTeam = false,
+  cancelHref,
 }: AutomationFormProps) {
   const [teamId, setTeamId] = useState(initialValues?.teamId ?? null);
   const scope = useResourceTeams("automation");
@@ -84,8 +78,11 @@ export function AutomationForm({
     providerConnections,
     loading: loadingModels,
   } = useEnabledModels();
-  const providerAccounts = useProviderAccounts();
-  const { providers: modelProviders } = useModelProviders();
+  const { connections, loading: loadingConnections } = useAuthConnections({
+    enabledModels,
+    providerConnections,
+    unattended: true,
+  });
   const initialDraft = useMemo(() => createAutomationFormDraft(initialValues), [initialValues]);
   const initialRepositories = useMemo(
     () => initialValues?.repositories ?? [],
@@ -97,6 +94,8 @@ export function AutomationForm({
   const [agent, setAgent] = useState(initialDraft.agent);
   const [instructions, setInstructions] = useState(initialDraft.instructions);
   const [trigger, setTrigger] = useState(initialDraft.trigger);
+  const [agentSectionOpen, setAgentSectionOpen] = useState(false);
+  const [sharingSectionOpen, setSharingSectionOpen] = useState(false);
   const repositoryRequired = requiresRepositoryContext(trigger.type);
   const isSchedule = trigger.type === "schedule";
   const multiRepoAllowed = supportsMultipleTargets(trigger.type);
@@ -211,14 +210,19 @@ export function AutomationForm({
     />
   );
 
-  // A harness switch drops pins the new harness cannot honour, so the form
-  // never offers to save a configuration the server would refuse.
-  const handleAgentChange = useCallback((next: AutomationAgentDraft) => {
-    setAgent(next);
-    setProviderSelections((current) =>
-      reconcileProviderSelectionsForHarness(next.harness, current)
-    );
-  }, []);
+  // The connection chosen decides the harness, model and effort on offer, and which pin is kept,
+  // so the form never offers to save a configuration the server would refuse.
+  const handleAgentChange = useCallback(
+    (next: AutomationAgentDraft, nextProviderSelections: typeof providerSelections) => {
+      setAgent(next);
+      setProviderSelections(nextProviderSelections);
+    },
+    []
+  );
+  const agentContext: AgentConfigContext = useMemo(
+    () => ({ connections, enabledModelOptions, providerConnections }),
+    [connections, enabledModelOptions, providerConnections]
+  );
 
   const formEvaluation = evaluateAutomationForm({
     mode,
@@ -265,91 +269,44 @@ export function AutomationForm({
     onSubmit({ ...formEvaluation.values, ...(mode === "create" ? { teamId } : {}) });
   };
 
+  // A trigger change can leave more targets selected than the new trigger allows. Single-target
+  // triggers collapse the selection themselves, so only a multiple selection can stay over.
+  const targetLimitError =
+    targets.multipleSelectionEnabled && targets.targetCount > targets.maxTargets
+      ? (validateAutomationTargetCounts(
+          trigger.type,
+          targets.selectedRepoNames.length,
+          selectedEnvironmentIds.length
+        ) ?? "")
+      : "";
+  // A section that holds a field the form cannot be submitted without opens by itself.
+  // Includes a kept model whose provider was disconnected, so its warning is never folded away.
+  const agentSectionForcedOpen = Boolean(modelError) || keptUnconnectedProvider !== null;
+  // Not while teams load: an owner that is only unknown yet needs no attention.
+  const sharingSectionForcedOpen = !scopeValid && !scope.loading;
+  // Once forced open a section stays open, so it never folds away under the person filling it.
+  if (agentSectionForcedOpen && !agentSectionOpen) setAgentSectionOpen(true);
+  if (sharingSectionForcedOpen && !sharingSectionOpen) setSharingSectionOpen(true);
+
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
-      <ResourceTeamField
-        {...scope}
-        teamId={teamId}
-        disabled={submitting || mode === "edit"}
-        allowWorkspace={mode === "edit" || allowWorkspace}
-        onChange={(nextTeamId) => {
-          if (submitting || mode === "edit") return;
-          setTeamId(nextTeamId);
-          targets.resetTargets();
-          setTrigger((current) => ({
-            ...current,
-            conditions: withoutOwnerBoundConditions(current.conditions),
-          }));
-        }}
-      />
-      <AutomationTriggerTypeField mode={mode} value={trigger} onChange={setTrigger} />
-
-      {/* Name */}
-      <div>
-        <label
-          htmlFor="automation-name"
-          className="block text-sm font-medium text-foreground mb-1.5"
-        >
-          Name
-        </label>
-        <Input
-          id="automation-name"
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder={isSchedule ? "Daily code review" : "Review new PRs"}
-          maxLength={MAX_AUTOMATION_NAME_LENGTH}
-          required
-        />
-      </div>
-
-      <AutomationTargetPicker
-        targets={targets}
-        repos={repos}
-        environments={environments}
-        loadingRepos={loadingRepos}
-        loadingEnvironments={loadingEnvironments}
-        multiTargetAllowed={multiRepoAllowed}
-        repositoryRequired={repositoryRequired}
-      />
-
-      <AutomationAgentFields
-        value={agent}
-        resolvedModel={resolvedModel}
-        enabledModelOptions={modelSelection.options}
-        modelError={modelError}
-        modelNotice={modelNotice}
-        onChange={handleAgentChange}
-      />
-
-      <fieldset className="space-y-3 rounded-md border border-border-muted p-4">
-        <legend className="px-1 text-sm font-medium text-foreground">
-          Provider authentication
-        </legend>
-        <FieldDescription className="mb-3">
-          Unpinned providers use defaults when each run starts. Pins are retained when the
-          configured model changes and apply only to future sessions.
-        </FieldDescription>
-        {SUBSCRIPTION_PROVIDER_IDS.map((provider) => (
-          <ProviderAuthControls
-            key={provider}
-            provider={provider}
-            harness={agent.harness}
-            apiKey={apiKeyStatusFor(modelProviders, provider)}
-            accounts={providerAccounts.accounts}
-            defaultValue={providerAccounts.defaults.find((item) => item.provider === provider)}
-            defaultKnown={providerAccounts.defaultsKnown}
-            value={providerSelections[provider]}
-            disabled={submitting}
-            onChange={(selection) =>
-              setProviderSelections((current) => setProviderSelection(current, provider, selection))
+    <form onSubmit={handleSubmit} className="space-y-8">
+      <AutomationFormSection title="Overview">
+        <FieldRow label="Name" htmlFor="automation-name">
+          <Input
+            id="automation-name"
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={
+              trigger.type === "manual" || isSchedule ? "Daily code review" : "Review new PRs"
             }
+            maxLength={MAX_AUTOMATION_NAME_LENGTH}
+            required
           />
-        ))}
-      </fieldset>
+        </FieldRow>
+      </AutomationFormSection>
 
-      <AutomationTriggerConfigurationFields
-        key={triggerChoiceOf(trigger)}
+      <AutomationTriggersSection
         mode={mode}
         value={trigger}
         onChange={setTrigger}
@@ -360,6 +317,19 @@ export function AutomationForm({
         conditionErrors={conditionErrors}
       />
 
+      <AutomationFormSection title="Repositories">
+        <AutomationTargetPicker
+          targets={targets}
+          repos={repos}
+          environments={environments}
+          loadingRepos={loadingRepos}
+          loadingEnvironments={loadingEnvironments}
+          multiTargetAllowed={multiRepoAllowed}
+          repositoryRequired={repositoryRequired}
+          error={targetLimitError}
+        />
+      </AutomationFormSection>
+
       <AutomationInstructionsField
         value={instructions}
         triggerType={trigger.type}
@@ -367,8 +337,55 @@ export function AutomationForm({
         onChange={setInstructions}
       />
 
-      {/* Submit */}
-      <div className="flex justify-end gap-2">
+      <div className="border-t border-border-muted">
+        <CollapsibleFormSection
+          title="Agent & model"
+          open={agentSectionOpen}
+          onOpenChange={setAgentSectionOpen}
+        >
+          <AutomationAgentFields
+            value={agent}
+            resolvedModel={resolvedModel}
+            context={agentContext}
+            providerSelections={providerSelections}
+            connectionsLoading={loadingConnections}
+            disabled={submitting}
+            modelError={modelError}
+            modelNotice={modelNotice}
+            onChange={handleAgentChange}
+          />
+        </CollapsibleFormSection>
+
+        <CollapsibleFormSection
+          title="Collaboration & sharing"
+          open={sharingSectionOpen}
+          onOpenChange={setSharingSectionOpen}
+        >
+          <ResourceTeamField
+            inline
+            {...scope}
+            teamId={teamId}
+            disabled={submitting || mode === "edit"}
+            allowWorkspace={mode === "edit" || allowWorkspace}
+            onChange={(nextTeamId) => {
+              if (submitting || mode === "edit") return;
+              setTeamId(nextTeamId);
+              targets.resetTargets();
+              setTrigger((current) => ({
+                ...current,
+                conditions: withoutOwnerBoundConditions(current.conditions),
+              }));
+            }}
+          />
+        </CollapsibleFormSection>
+      </div>
+
+      <div className="sticky bottom-0 z-10 flex justify-end gap-2 border-t border-border-muted bg-background py-3">
+        {cancelHref && (
+          <Button asChild variant="outline">
+            <Link href={cancelHref}>Cancel</Link>
+          </Button>
+        )}
         <Button
           type="submit"
           disabled={submitting || !formEvaluation.valid || !scopeValid || !environmentsUsable}
@@ -378,8 +395,8 @@ export function AutomationForm({
               ? "Creating..."
               : "Saving..."
             : mode === "create"
-              ? "Create Automation"
-              : "Save Changes"}
+              ? "Create automation"
+              : "Save changes"}
         </Button>
       </div>
     </form>

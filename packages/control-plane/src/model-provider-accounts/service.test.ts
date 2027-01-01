@@ -101,6 +101,9 @@ function stores(account: ModelProviderAccount | null = providerAccount()): {
     accounts: {
       list: vi.fn(async () => []),
       getById: vi.fn(async () => account),
+      getLifecycleSnapshot: vi.fn(async () =>
+        account ? { account, lifecycleVersion: 0, externalUserId: "user-a" } : null
+      ),
       findByExternalIdentity: vi.fn(async () => null),
       updateDetails: vi.fn(async () => true),
       setStatus: vi.fn(async () => true),
@@ -425,6 +428,7 @@ describe("ModelProviderAccountService", () => {
           connect: {
             credential: { refreshToken: "rotated-secret", accessToken: "new-access" },
             externalAccountId: "acct-1",
+            externalUserId: "user-a",
             accessTokenExpiresAt: 3_000,
           },
         }),
@@ -443,6 +447,7 @@ describe("ModelProviderAccountService", () => {
         providerAccountId: ACCOUNT_ID,
         expectedCredentialVersion: 1,
         externalAccountId: "acct-1",
+        externalUserId: "user-a",
         status: "active",
         actorId: "user-1",
       })
@@ -563,6 +568,36 @@ describe("ModelProviderAccountService", () => {
     await expect(service.archive(ACCOUNT_ID, "user-1")).resolves.toBeUndefined();
   });
 
+  it("refuses to reconnect an account that belongs to another person", async () => {
+    const account = providerAccount();
+    const store = stores(account);
+    const service = createService(
+      store,
+      new ModelProviderAccountAdapterRegistry([
+        adapter({
+          connect: {
+            credential: { refreshToken: "rotated-secret", accessToken: "new-access" },
+            externalAccountId: "acct-1",
+            externalUserId: "user-b",
+          },
+        }),
+      ]),
+      { generateId: () => ACCOUNT_ID, now: () => 1_000 }
+    );
+
+    await expect(
+      service.reconnect(
+        ACCOUNT_ID,
+        { provider: "openai", refreshToken: "submitted-secret", accountId: "acct-1" },
+        "user-1"
+      )
+    ).rejects.toMatchObject({
+      status: 409,
+      message: "Provider account could not be matched to this person",
+    });
+    expect(store.atomicWriter.reconnectCredentialAndAccount).not.toHaveBeenCalled();
+  });
+
   it("safely reconnects an existing account with the trusted external identity", async () => {
     const existing = providerAccount({ id: "22222222222222222222222222222222" });
     const store = stores(existing);
@@ -645,6 +680,33 @@ describe("ModelProviderAccountService", () => {
     expect((error as Error).message).toMatch(/may have been consumed.*fresh credential/i);
     expect((error as Error).message).not.toContain("submitted-secret");
     expect(store.atomicWriter.createAccountWithCredential).not.toHaveBeenCalled();
+  });
+
+  it("does not suggest a retry when the login already has another account", async () => {
+    const store = stores(providerAccount());
+    vi.mocked(store.atomicWriter.reconnectCredentialAndAccount).mockRejectedValue(
+      new Error("UNIQUE constraint failed: model_provider_accounts.external_user_id")
+    );
+    const connect = {
+      credential: { refreshToken: "rotated-secret" },
+      externalAccountId: "acct-1",
+      externalUserId: "user-a",
+    };
+    const service = createService(
+      store,
+      new ModelProviderAccountAdapterRegistry([adapter({ connect })]),
+      { generateId: () => ACCOUNT_ID, now: () => 1_000 }
+    );
+
+    const reconnected = service.reconnect(
+      ACCOUNT_ID,
+      { provider: "openai", refreshToken: "submitted-secret", accountId: "acct-1" },
+      "user-1"
+    );
+    await expect(reconnected).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("already connected as another account"),
+    });
   });
 
   it("fences a consumed verification result when its atomic commit fails", async () => {

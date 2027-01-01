@@ -288,6 +288,24 @@ describe("AutomationsList schedule metadata", () => {
     expect(screen.getByText("Next: in 2h")).toBeInTheDocument();
     expect(screen.getByText("Daily at 9 AM (UTC)")).toBeInTheDocument();
   });
+
+  it("does not show the next run for a paused automation", () => {
+    render(
+      <AutomationsList
+        canCreate
+        automations={[
+          makeAutomation({ enabled: false, nextRunAt: Date.now() + 2 * 60 * 60 * 1000 }),
+        ]}
+        emptyState={{ kind: "no-automations" }}
+        onPause={noop}
+        onResume={noop}
+        onTrigger={noop}
+        onDelete={noop}
+      />
+    );
+
+    expect(screen.queryByText(/Next:/)).not.toBeInTheDocument();
+  });
 });
 
 describe("AutomationsList actions", () => {

@@ -251,6 +251,11 @@ export const modelProviderAccountDefaultSchema = z.strictObject({
   provider: modelProviderIdSchema,
   providerAccountId: modelProviderAccountIdSchema,
   defaultApiKeyAccountId: modelProviderAccountIdSchema.nullable(),
+  /**
+   * Set on a legacy default whose unattended policy was the API key: unattended sessions that
+   * follow the default use the API key, not `providerAccountId`. Absent otherwise.
+   */
+  unattendedUsesApiKey: z.boolean().optional(),
   createdBy: z.string().min(1).nullable(),
   updatedBy: z.string().min(1).nullable(),
   createdAt: z.number().int().nonnegative(),

@@ -2,6 +2,7 @@
 
 import { useId } from "react";
 import type { TeamResponse } from "@/hooks/use-teams";
+import { FieldRow } from "@/components/ui/field";
 import {
   Select,
   SelectContent,
@@ -22,6 +23,7 @@ export function ResourceTeamField({
   error,
   onChange,
   allowWorkspace = true,
+  inline = false,
 }: {
   teamId: string | null;
   teams: Pick<TeamResponse, "id" | "name">[];
@@ -31,35 +33,36 @@ export function ResourceTeamField({
   error: unknown;
   onChange: (teamId: string | null) => void;
   allowWorkspace?: boolean;
+  /** Puts the label beside the control. */
+  inline?: boolean;
 }) {
   const id = useId();
-  return (
-    <div>
-      <label htmlFor={id} className="block text-sm font-medium text-foreground mb-1.5">
-        Team
-      </label>
-      <Select
-        value={teamId ?? (allowWorkspace ? WORKSPACE_VALUE : "")}
-        disabled={disabled || loading || !!error}
-        onValueChange={(value) => onChange(value === WORKSPACE_VALUE ? null : value)}
-      >
-        <SelectTrigger id={id}>
-          <SelectValue placeholder="Select a team" />
-        </SelectTrigger>
-        <SelectContent>
-          {allowWorkspace && <SelectItem value={WORKSPACE_VALUE}>Workspace (no team)</SelectItem>}
-          {teamId && !teams.some((team) => team.id === teamId) && (
-            <SelectItem value={teamId} disabled>
-              {allTeams.find((team) => team.id === teamId)?.name ?? "Current team unavailable"}
-            </SelectItem>
-          )}
-          {teams.map((team) => (
-            <SelectItem key={team.id} value={team.id}>
-              {team.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+  const select = (
+    <Select
+      value={teamId ?? (allowWorkspace ? WORKSPACE_VALUE : "")}
+      disabled={disabled || loading || !!error}
+      onValueChange={(value) => onChange(value === WORKSPACE_VALUE ? null : value)}
+    >
+      <SelectTrigger id={id}>
+        <SelectValue placeholder="Select a team" />
+      </SelectTrigger>
+      <SelectContent>
+        {allowWorkspace && <SelectItem value={WORKSPACE_VALUE}>Workspace (no team)</SelectItem>}
+        {teamId && !teams.some((team) => team.id === teamId) && (
+          <SelectItem value={teamId} disabled>
+            {allTeams.find((team) => team.id === teamId)?.name ?? "Current team unavailable"}
+          </SelectItem>
+        )}
+        {teams.map((team) => (
+          <SelectItem key={team.id} value={team.id}>
+            {team.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+  const messages = (
+    <>
       {error ? (
         <p role="alert" className="mt-1 text-xs text-destructive">
           Unable to load teams.
@@ -68,6 +71,24 @@ export function ResourceTeamField({
       {!allowWorkspace && !teamId && !error && (
         <p className="mt-1 text-xs text-muted-foreground">A team is required.</p>
       )}
+    </>
+  );
+
+  if (inline) {
+    return (
+      <FieldRow label="Team" htmlFor={id} messages={messages}>
+        {select}
+      </FieldRow>
+    );
+  }
+
+  return (
+    <div>
+      <label htmlFor={id} className="block text-sm font-medium text-foreground mb-1.5">
+        Team
+      </label>
+      {select}
+      {messages}
     </div>
   );
 }

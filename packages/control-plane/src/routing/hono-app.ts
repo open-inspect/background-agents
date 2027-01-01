@@ -9,6 +9,7 @@ import {
 } from "../authorization/request-audit";
 import { createRequestContext } from "../http/create-request-context";
 import type { RequestContext } from "../http/request-context";
+import { SettingTargetMissingError } from "../db/settings-store";
 import { error, HttpError } from "../http/responses";
 import { createLogger } from "../logger";
 import type { Env } from "../types";
@@ -211,6 +212,8 @@ export function createControlPlaneApp(
 
   app.onError((caught, c) => {
     if (caught instanceof HttpError) return error(caught.message, caught.status);
+    // The signed-in user, say, was merged away while the request was in flight.
+    if (caught instanceof SettingTargetMissingError) return error(caught.message, 409);
     return internalError(
       caught,
       c.get("requestContext"),

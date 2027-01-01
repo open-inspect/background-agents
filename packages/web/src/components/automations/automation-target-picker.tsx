@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { Combobox } from "@/components/ui/combobox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { BoxIcon, BranchIcon, ChevronDownIcon, RepoIcon } from "@/components/ui/icons";
-import { FieldDescription } from "./automation-form-field";
+import { FieldDescription, FieldRow } from "@/components/ui/field";
 import { AutomationTargetPickerMenu } from "./automation-target-picker-menu";
 import type { UseAutomationTargetsResult } from "./use-automation-targets";
 
@@ -21,6 +21,8 @@ interface AutomationTargetPickerProps {
   loadingEnvironments: boolean;
   multiTargetAllowed: boolean;
   repositoryRequired: boolean;
+  /** Why the current selection cannot be submitted, or "". */
+  error: string;
 }
 
 function getTargetLabel({
@@ -95,7 +97,7 @@ function getSelectionDescription({
   }
   if (repositoryRequired) return "Repository-scoped triggers need exactly one repository.";
   if (multipleSelectionEnabled) {
-    return `Select up to ${maxTargets} repositories and environments combined. Each firing works on every selected repository in its own session and opens one session per selected environment's full workspace.`;
+    return `Up to ${maxTargets} repositories and environments, each run in its own session.`;
   }
   return "Select no repository, one repository, or one environment.";
 }
@@ -108,6 +110,7 @@ export function AutomationTargetPicker({
   loadingEnvironments,
   multiTargetAllowed,
   repositoryRequired,
+  error,
 }: AutomationTargetPickerProps) {
   const {
     selectedRepoNames,
@@ -198,6 +201,8 @@ export function AutomationTargetPicker({
               type="button"
               className="flex w-full items-center gap-2 rounded-sm border border-border bg-input px-3 py-2 text-sm text-foreground transition hover:border-foreground/20 focus-visible:border-ring focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40"
               aria-labelledby="automation-repository-configuration-label"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "automation-repository-configuration-error" : undefined}
             >
               {selectedEnvironmentIds.length > 0 && selectedRepoNames.length === 0 ? (
                 <BoxIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -258,17 +263,27 @@ export function AutomationTargetPicker({
           </PopoverContent>
         </Popover>
         <FieldDescription>{description}</FieldDescription>
+        {error && (
+          <p
+            id="automation-repository-configuration-error"
+            className="mt-1 text-xs text-destructive"
+          >
+            {error}
+          </p>
+        )}
       </div>
 
       {usesSingleRepository && (
-        <div>
-          <label
-            id="automation-branch-label"
-            htmlFor="automation-branch"
-            className="block text-sm font-medium text-foreground mb-1.5"
-          >
-            Branch
-          </label>
+        <FieldRow
+          label="Branch"
+          labelId="automation-branch-label"
+          htmlFor="automation-branch"
+          description={
+            repositoryRequired
+              ? "The branch each run checks out. It doesn't filter events."
+              : "The branch each run checks out."
+          }
+        >
           <Combobox
             id="automation-branch"
             labelId="automation-branch-label"
@@ -291,12 +306,7 @@ export function AutomationTargetPicker({
             </span>
             <ChevronDownIcon className="w-3 h-3 text-muted-foreground" />
           </Combobox>
-          <FieldDescription>
-            Default branch checked out when a session run starts. Selecting a repository resets this
-            to that repo&apos;s default branch. To filter pull requests by merge target, add a
-            Target branch condition below; Head branch matches the PR source branch.
-          </FieldDescription>
-        </div>
+        </FieldRow>
       )}
     </>
   );

@@ -4,9 +4,12 @@ version: 2
 # repository settings and still cover every ecosystem, including the ones
 # excluded here.
 #
-# Terraform providers and Docker base images are intentionally not scheduled:
-# Dependabot PRs cannot run `terraform plan` (no production secrets) and merges
-# to main auto-apply. Bump them manually from a regular branch.
+# Docker base images are intentionally not scheduled. Bump them manually from a
+# regular branch.
+#
+# Terraform PRs need care: Dependabot PRs cannot run `terraform plan` with
+# production secrets and merges to main auto-apply, so a maintainer merges them
+# by hand.
 
 updates:
   # npm — the root lockfile covers every packages/* workspace. The
@@ -88,3 +91,27 @@ updates:
         update-types:
           - minor
           - patch
+
+  - package-ecosystem: terraform
+    directories:
+      - /terraform/environments/production
+      - /terraform/environments/staging
+      - /terraform/environments/aws-production
+      - /terraform/environments/aws-staging
+      - /terraform/modules/cloudflare-environment
+      - /terraform/modules/aws-control-plane
+      - /terraform/modules/modal-app
+    schedule:
+      interval: weekly
+      day: tuesday
+      time: "09:00"
+      timezone: America/New_York
+    cooldown:
+      default-days: 7
+    ignore:
+      # 5.20.0 broke cloudflare_worker observability (cloudflare/terraform-provider-cloudflare#7177)
+      - dependency-name: cloudflare/cloudflare
+        versions: [">= 5.20.0"]
+    groups:
+      terraform:
+        patterns: ["*"]

@@ -25,12 +25,17 @@ import {
 import { generateId, hashToken } from "../auth/crypto";
 import { personalAccessTokenDisplayPrefix } from "../auth/personal-access-token";
 import type { SqlDatabase, SqlStatement } from "./sql-database";
+import { API_ACCESS_POLICY_SETTING } from "./setting-definitions";
+import { currentSettingVersion } from "./settings-store";
 
 /**
  * How coarsely `last_used_at` is tracked. It answers "is this token still in use?", so minute
  * resolution is ample and spares every authenticated request a row write.
  */
 export const LAST_USED_RESOLUTION_MS = 60_000;
+
+/** The stored API policy's revision, for guards that must commit against the policy checked. */
+const POLICY_REVISION = currentSettingVersion(API_ACCESS_POLICY_SETTING);
 
 /** What authentication needs from a presented token's row. */
 export interface PersonalAccessTokenCredential {
@@ -262,9 +267,7 @@ export class PersonalAccessTokenStore {
       input.policyRevision === undefined
         ? ""
         : `
-             AND EXISTS (
-               SELECT 1 FROM workspace_personal_access_token_policy WHERE id = 1 AND revision = ?
-             )`;
+             AND ${POLICY_REVISION.sql} = ?`;
     const statements = await this.db.batch([
       this.db
         .prepare(
@@ -277,11 +280,13 @@ export class PersonalAccessTokenStore {
           ...tokenColumns(token, input.userId, tokenHash),
           input.userId,
           PERSONAL_ACCESS_TOKEN_MAX_PER_USER,
-          ...(input.policyRevision === undefined ? [] : [input.policyRevision])
+          ...(input.policyRevision === undefined
+            ? []
+            : [...POLICY_REVISION.params, input.policyRevision])
         ),
       ...this.bindIssued(token, input, null),
       // Read in the same transaction, to tell a moved policy from the limit when nothing inserts.
-      this.db.prepare("SELECT revision FROM workspace_personal_access_token_policy WHERE id = 1"),
+      this.db.prepare(`SELECT ${POLICY_REVISION.sql} AS revision`).bind(...POLICY_REVISION.params),
     ]);
     const [inserted] = statements;
     if (inserted.meta.changes === 1) return { kind: "issued", token };
@@ -325,9 +330,7 @@ export class PersonalAccessTokenStore {
            SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?
            WHERE (SELECT COUNT(*) FROM personal_access_tokens
                    WHERE user_id = ?${uncountedGuard}) < ?
-             AND EXISTS (
-               SELECT 1 FROM workspace_personal_access_token_policy WHERE id = 1 AND revision = ?
-             )
+             AND ${POLICY_REVISION.sql} = ?
              AND EXISTS (
                SELECT 1 FROM oauth_authorization_codes
                 WHERE code_hash = ? AND replayed_at IS NULL AND issued_token_id IS NULL
@@ -340,6 +343,7 @@ export class PersonalAccessTokenStore {
           input.userId,
           ...uncounted,
           PERSONAL_ACCESS_TOKEN_MAX_PER_USER,
+          ...POLICY_REVISION.params,
           input.policyRevision,
           input.codeHash,
           input.userId
@@ -377,12 +381,12 @@ export class PersonalAccessTokenStore {
       this.db
         .prepare(
           `SELECT
-           (SELECT revision FROM workspace_personal_access_token_policy WHERE id = 1) AS revision,
+           ${POLICY_REVISION.sql} AS revision,
            (SELECT COUNT(*) FROM oauth_authorization_codes
              WHERE code_hash = ? AND replayed_at IS NULL AND issued_token_id IS NULL) AS code_open,
            (SELECT COUNT(*) FROM users WHERE id = ? AND suspended_at IS NULL) AS user_active`
         )
-        .bind(input.codeHash, input.userId),
+        .bind(...POLICY_REVISION.params, input.codeHash, input.userId),
     ]);
     const [inserted] = statements;
     if (inserted.meta.changes === 1) return { kind: "issued", token };

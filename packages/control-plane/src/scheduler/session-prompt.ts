@@ -1,3 +1,4 @@
+import { composeEventlessAutomationPrompt } from "./event-prompt";
 import type { FirstPromptInput } from "./launch-contracts";
 import type {
   AutomationCallbackContext,
@@ -112,7 +113,7 @@ export async function enqueueAutomationFirstPrompt(
     env,
     sessionId,
     {
-      content: instructionsOverride ?? automation.instructions,
+      content: instructionsOverride ?? composeEventlessAutomationPrompt(automation.instructions),
       authorId: executionPrincipal.participantUserId,
       canonicalUserId: executionPrincipal.platformUserId,
       source: "automation",

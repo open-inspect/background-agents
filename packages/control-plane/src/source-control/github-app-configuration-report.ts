@@ -33,6 +33,8 @@ export interface GitHubAppUsageSources {
   /** `event_type` of each enabled GitHub-event automation, such as `workflow_run.completed`. */
   automationEventTypes: readonly string[];
   commitStatusAutomations: boolean;
+  /** Sign-in admission has a GitHub organization rule, from the deployment or the settings. */
+  githubOrganizationRules: boolean;
 }
 
 export interface GitHubAppReportInput {
@@ -103,6 +105,7 @@ export function deriveGitHubAppUsage(
       ...new Set((sources?.automationEventTypes ?? []).map((type) => type.split(".")[0])),
     ],
     commitStatusAutomations: sources?.commitStatusAutomations ?? false,
+    githubOrganizationAdmission: sources?.githubOrganizationRules ?? false,
   };
 }
 

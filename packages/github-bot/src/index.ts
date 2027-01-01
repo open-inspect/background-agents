@@ -14,6 +14,7 @@ import { normalizeGitHubEvent } from "@open-inspect/shared/triggers";
 import { signedControlPlaneFetch } from "./internal-auth";
 import {
   issueCommentPayloadSchema,
+  organizationMemberRemovedPayloadSchema,
   pullRequestOpenedPayloadSchema,
   reviewCommentPayloadSchema,
   reviewRequestedPayloadSchema,
@@ -30,6 +31,7 @@ import {
   reviewRequestLogins,
   type HandlerResult,
 } from "./handlers";
+import { handleOrganizationMemberRemoved } from "./organization-membership";
 import { createKvCacheStore } from "@open-inspect/shared/cache-store";
 import { toAutofixEnvelope } from "./autofix-ingress";
 
@@ -341,6 +343,16 @@ function dispatchHandler(
         if (!parsed.success)
           throw new Error("Malformed pull_request_review_comment created payload");
         return handleReviewComment(env, log, parsed.data, traceId);
+      }
+      return Promise.resolve({
+        outcome: "skipped",
+        skip_reason: "unsupported_action",
+      });
+    case "organization":
+      if (p.action === "member_removed") {
+        const parsed = organizationMemberRemovedPayloadSchema.safeParse(payload);
+        if (!parsed.success) throw new Error("Malformed organization member_removed payload");
+        return handleOrganizationMemberRemoved(env, log, parsed.data, traceId);
       }
       return Promise.resolve({
         outcome: "skipped",

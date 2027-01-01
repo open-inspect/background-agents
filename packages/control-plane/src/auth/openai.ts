@@ -71,7 +71,11 @@ const openAIIdentityClaimsSchema = z.object({
  * discards usable fields from the others or blocks sign-in.
  */
 const openAIProfileContainerSchema = z.object({ email: z.unknown().optional() });
-const openAIAuthContainerSchema = z.object({ chatgpt_plan_type: z.unknown().optional() });
+const openAIAuthContainerSchema = z.object({
+  chatgpt_plan_type: z.unknown().optional(),
+  chatgpt_user_id: z.unknown().optional(),
+  user_id: z.unknown().optional(),
+});
 const openAIOrganizationSchema = z.object({
   title: z.unknown().optional(),
   is_default: z.unknown().optional(),
@@ -283,6 +287,25 @@ export function extractOpenAIAccountId(tokens: OpenAITokenResponse): string | un
     } catch {
       // Malformed token, try next
     }
+  }
+  return undefined;
+}
+
+/**
+ * Extract the ChatGPT user from the token claims. The account ID names a workspace, which every
+ * member shares, so telling two members apart takes the user ID as well.
+ * Tries id_token first, then access_token. Returns undefined when neither names a user.
+ */
+export function extractOpenAIUserId(tokens: OpenAITokenResponse): string | undefined {
+  for (const token of [tokens.id_token, tokens.access_token]) {
+    const payload = decodeJwtPayload(token);
+    if (!payload || typeof payload !== "object") continue;
+    const claims = parseContainer(
+      openAIAuthContainerSchema,
+      (payload as Record<string, unknown>)["https://api.openai.com/auth"]
+    );
+    const userId = usableString(claims?.chatgpt_user_id) ?? usableString(claims?.user_id);
+    if (userId) return userId;
   }
   return undefined;
 }

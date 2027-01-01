@@ -155,12 +155,13 @@ access model and can authenticate auxiliary private repos on the configured SCM 
 
 ## Webhook Events
 
-| Event                         | Action             | Trigger                     | Handler                   |
-| ----------------------------- | ------------------ | --------------------------- | ------------------------- |
-| `pull_request`                | `opened`           | Non-draft PR opened         | `handlePullRequestOpened` |
-| `pull_request`                | `review_requested` | Compatibility event path    | `handleReviewRequested`   |
-| `issue_comment`               | `created`          | @mention in a PR comment    | `handleIssueComment`      |
-| `pull_request_review_comment` | `created`          | @mention in a review thread | `handleReviewComment`     |
+| Event                         | Action             | Trigger                     | Handler                           |
+| ----------------------------- | ------------------ | --------------------------- | --------------------------------- |
+| `pull_request`                | `opened`           | Non-draft PR opened         | `handlePullRequestOpened`         |
+| `pull_request`                | `review_requested` | Compatibility event path    | `handleReviewRequested`           |
+| `issue_comment`               | `created`          | @mention in a PR comment    | `handleIssueComment`              |
+| `pull_request_review_comment` | `created`          | @mention in a review thread | `handleReviewComment`             |
+| `organization`                | `member_removed`   | Person left an organization | `handleOrganizationMemberRemoved` |
 
 All events are processed asynchronously via `executionCtx.waitUntil()`. The webhook endpoint
 responds after signature verification, delivery dedupe, and the Autofix queue handoff for eligible
@@ -168,6 +169,15 @@ feedback: `200` on success, or `503` when that handoff fails or the same deliver
 processing.
 
 ### Handler Flows
+
+**Organization Member Removed:**
+
+1. Forward the organization login and the removed person's GitHub user ID to the control plane
+   (`POST /internal/github-organization-member-removed`)
+2. The control plane rechecks the matching member against the admission policy and suspends them if
+   no rule admits them any more (see
+   [Organization membership changes](../../docs/AUTH.md#organization-membership-changes))
+3. A control-plane failure throws, so the delivery is not marked handled and a redelivery retries it
 
 **Pull Request Opened (Auto-Review):**
 

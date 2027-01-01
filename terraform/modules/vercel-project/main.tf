@@ -12,12 +12,15 @@ resource "vercel_project" "this" {
     production_branch = var.git_repository.production_branch
   } : null
 
-  root_directory             = var.root_directory
-  build_command              = var.build_command
-  output_directory           = var.output_directory
-  install_command            = var.install_command
-  ignore_command             = var.ignore_command
-  serverless_function_region = var.serverless_region
+  root_directory   = var.root_directory
+  build_command    = var.build_command
+  output_directory = var.output_directory
+  install_command  = var.install_command
+  ignore_command   = var.ignore_command
+
+  resource_config = {
+    function_default_regions = [var.serverless_region]
+  }
 
   # Enable automatic deployments
   auto_assign_custom_domains = var.auto_assign_custom_domains

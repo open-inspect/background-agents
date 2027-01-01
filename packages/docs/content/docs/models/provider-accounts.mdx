@@ -4,7 +4,7 @@ description: Connect model providers by API key or subscription under Settings â
 audience: admin
 owner: security
 status: published
-lastReviewed: "2026-12-05"
+lastReviewed: "2026-12-30"
 relatedCode:
   - packages/shared/src/types/provider-accounts.ts
   - packages/shared/src/model-providers.ts
@@ -95,6 +95,10 @@ Device authorization starts as soon as you choose **ChatGPT**.
 4. Keep the dialog open while OpenInspect waits for authorization. The account appears once OpenAI confirms the connection.
 
 The account is created as **ChatGPT account**. Use the pencil icon next to the name afterwards if you want a different name.
+
+People in the same ChatGPT workspace can each connect their own login, and each one is a separate account. Connecting a login that is already connected refreshes that account.
+
+OpenInspect tells people apart by the user ID in their login, or by email when a login has no user ID. A workspace can hold only one account without a user ID, and a login with neither cannot be matched to an account to refresh it.
 
 </Tab>
 <Tab value="SuperGrok (xAI)">
