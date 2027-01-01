@@ -2727,7 +2727,7 @@ describe("retiring a sandbox on request", () => {
       expect(await restarted.retireSandbox()).toBe("stopped");
       expect(stopSandbox).toHaveBeenCalledTimes(stopConfirmed ? 0 : 1);
       expect(takeSnapshot).not.toHaveBeenCalled();
-      expect(restarted.admissionDecision()).not.toBe("ready");
+      expect(restarted.admissionDecision()).toBe("held");
       expect(f.backgroundTasks).toHaveLength(0);
 
       // The person who chose to discard completes it, which starts fresh.
