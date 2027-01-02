@@ -1,4 +1,9 @@
-import type { SandboxCancellation, SandboxExpiry } from "../../../sandbox/lifecycle/ports";
+import type {
+  SandboxExpiry,
+  SandboxRetirementOutcome,
+  SandboxSessionCommands,
+} from "../../../sandbox/lifecycle/ports";
+import type { SandboxShutdownState } from "@open-inspect/shared/types/sandbox-shutdown";
 import type { SessionStatus } from "@open-inspect/shared/types/sessions";
 import {
   SESSION_ARCHIVE_HTTP_STATUS,
@@ -35,6 +40,12 @@ function archiveResponse(
   return Response.json({ ...fields, outcome }, { status: SESSION_ARCHIVE_HTTP_STATUS[outcome] });
 }
 
+const RETIREMENT_HTTP_STATUS = {
+  stopped: 200,
+  stopping: 202,
+  unconfirmed: 409,
+} as const satisfies Record<SandboxRetirementOutcome, number>;
+
 function sessionTitleUpdateStatus(
   result: Extract<SessionTitleUpdateResult, { ok: false }>
 ): 400 | 404 | 409 {
@@ -68,7 +79,10 @@ export class SessionLifecycleHandler {
     private readonly messageRepository: MessageRepository,
     private readonly statusService: SessionStatusService,
     private readonly titleService: SessionTitleService,
-    private readonly sandboxLifecycle: SandboxCancellation & SandboxExpiry,
+    private readonly sandboxLifecycle: SandboxSessionCommands &
+      SandboxExpiry & {
+        shutdownSnapshot(): SandboxShutdownState | null;
+      },
     private readonly durableObjectId: string,
     private readonly cancelSession: () => Promise<void>
   ) {}
@@ -270,6 +284,23 @@ export class SessionLifecycleHandler {
     const settled = await this.statusService.settleFromMessageState();
 
     return Response.json({ status: settled });
+  }
+
+  /** Save and stop the sandbox after route-level lifecycle authorization has succeeded. */
+  async retireSandbox(): Promise<Response> {
+    if (!this.sessionCoreRepository.getSession()) {
+      return Response.json({ error: "Session not found" }, { status: 404 });
+    }
+    const outcome = await this.sandboxLifecycle.retireSandbox();
+    const sandboxPreservation = this.sandboxLifecycle.shutdownSnapshot();
+    const error =
+      outcome === "unconfirmed"
+        ? { error: "The sandbox stop could not be confirmed; it may still be running" }
+        : {};
+    return Response.json(
+      { ...error, outcome, sandboxPreservation },
+      { status: RETIREMENT_HTTP_STATUS[outcome] }
+    );
   }
 
   async cancel(): Promise<Response> {

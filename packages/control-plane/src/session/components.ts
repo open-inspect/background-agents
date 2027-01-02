@@ -976,6 +976,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     budget: (request) => sessionBudgetHandler.update(request),
     archive: () => sessionLifecycleHandler.archive(),
     unarchive: () => sessionLifecycleHandler.unarchive(),
+    retireSandbox: () => sessionLifecycleHandler.retireSandbox(),
     expireDraft: () => sessionLifecycleHandler.expireDraft(),
     expireSandbox: (request) => sessionLifecycleHandler.expireSandbox(request),
     mcpContext: (request) => mcpContext.handle(request),

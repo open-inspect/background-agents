@@ -167,8 +167,8 @@ export class Ec2SandboxProvider implements SandboxProvider {
     const signal = signalUntilDeadline(config.deadlineAtMs, config.signal);
     try {
       if (config.intent === "destroy") {
-        await terminateEc2Instance(this.api, config.providerObjectId, signal);
-        return { success: true };
+        const terminated = await this.terminate(config.providerObjectId, signal);
+        return terminated ? { success: true } : { success: true, stopPending: true };
       }
       const instance = await this.api.describeInstance(config.providerObjectId, signal);
       if (isGone(instance)) {
@@ -180,13 +180,23 @@ export class Ec2SandboxProvider implements SandboxProvider {
       if (instance.state === "pending" || instance.state === "running") {
         await this.api.stopInstance(config.providerObjectId, signal);
       }
-      return { success: true };
+      return instance.state === "stopped"
+        ? { success: true }
+        : { success: true, stopPending: true };
     } catch (error) {
       throw classifyEc2Error(
         `Failed to ${config.intent === "destroy" ? "terminate" : "stop"} EC2 sandbox`,
         error
       );
     }
+  }
+
+  /** Answers whether the instance is known to be terminated, not only asked to. */
+  private async terminate(instanceId: string, signal?: AbortSignal): Promise<boolean> {
+    if ((await terminateEc2Instance(this.api, instanceId, signal)) === "forgotten") return true;
+    // The termination was accepted, so failing to look it up leaves it pending, not failed.
+    const instance = await this.api.describeInstance(instanceId, signal).catch(() => null);
+    return instance?.state === "terminated";
   }
 
   private buildEnvVars(config: CreateSandboxConfig): Record<string, string> {
@@ -223,11 +233,13 @@ export async function terminateEc2Instance(
   api: Pick<Ec2SandboxApi, "terminateInstance">,
   instanceId: string,
   signal?: AbortSignal
-): Promise<void> {
+): Promise<"accepted" | "forgotten"> {
   try {
     await api.terminateInstance(instanceId, signal);
+    return "accepted";
   } catch (error) {
-    if (error instanceof Ec2ApiError && error.code === EC2_INSTANCE_NOT_FOUND_CODE) return;
+    if (error instanceof Ec2ApiError && error.code === EC2_INSTANCE_NOT_FOUND_CODE)
+      return "forgotten";
     throw error;
   }
 }

@@ -369,7 +369,11 @@ describe("production-wired VM startup reconciliation", () => {
         );
         expect(await sandbox.getSandboxAccessSecret("vnc")).toBe(f.result.vncAccess!.password);
         expect(await sandbox.getSandboxAccessSecret("ttyd")).toEqual(expect.any(String));
-        expect(f.shutdown.read()).toEqual({ ...acknowledged, providerObjectId: "resolved-vm" });
+        expect(f.shutdown.read()).toEqual({
+          ...acknowledged,
+          providerObjectId: "resolved-vm",
+          stopConfirmed: false,
+        });
         expect(f.initial.internals.lifecycleManager.isProviderStartupPending()).toBe(false);
         expect(f.initial.internals.lifecycleManager.mayProcessQueuedWork()).toBe(true);
         expect(f.create).toHaveBeenCalledOnce();

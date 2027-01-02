@@ -78,11 +78,11 @@ and need the uncommitted work, raise `SANDBOX_UNATTENDED_RETENTION_MS`. It never
 `SANDBOX_RETENTION_MS`, so raise both to go beyond that.
 
 The session itself decides: it keeps an instance while it has a prompt queued or running, or an
-unfinished save. A queued prompt that cannot run, for example because the budget is spent, keeps the
-instance until the prompt runs or is removed, or the session is cancelled. Once an instance is gone,
-the session and its history remain. The next prompt starts a fresh instance with a new checkout, and
-the timeline warns that uncommitted changes and earlier agent context were not carried over.
-Branches the agent pushed are unaffected.
+unfinished save. A queued prompt that cannot run, for example because the budget is spent or the
+sandbox was stopped on request, keeps the instance until the prompt runs or is removed, or the
+session is cancelled. Once an instance is gone, the session and its history remain. The next prompt
+starts a fresh instance with a new checkout, and the timeline warns that uncommitted changes and
+earlier agent context were not carried over. Branches the agent pushed are unaffected.
 
 The job finds instances by their `openinspect:deployment` tag, so the first run after an upgrade
 also clears those that accumulated before. That includes instances whose session no longer refers to

@@ -432,6 +432,7 @@ describe("session lifecycle", () => {
     ["stop_session", "stop", { status: "stopping" }],
     ["archive_session", "archive", { status: "archived", outcome: "archived" }],
     ["unarchive_session", "unarchive", { status: "completed" }],
+    ["retire_session_sandbox", "retire-sandbox", { outcome: "stopping" }],
   ] as const)("%s posts to the session's %s route", async (name, route, answer) => {
     const { client, post } = fakeClient({ post: () => answer });
 

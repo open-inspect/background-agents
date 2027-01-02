@@ -63,11 +63,11 @@ describe("route policy table", () => {
   });
 
   it("publishes the complete canonical route catalog", () => {
-    expect(routes).toHaveLength(282);
+    expect(routes).toHaveLength(283);
 
     const paths = routes.map((route) => route.path);
-    expect(new Set(paths).size).toBe(218);
-    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(282);
+    expect(new Set(paths).size).toBe(219);
+    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(283);
     expect(routeFor("POST", "/sessions/session-1/sandbox-bootstrap")).toMatchObject({
       authentication: { kind: "handler-authenticated" },
       supportedScmProviders: "all",
@@ -1061,6 +1061,7 @@ describe("personal access token reach", () => {
         "POST /sessions",
         "POST /sessions/:id/archive",
         "POST /sessions/:id/prompt",
+        "POST /sessions/:id/retire-sandbox",
         "POST /sessions/:id/stop",
         "POST /sessions/:id/unarchive",
         "POST /skills/:id/reimport",

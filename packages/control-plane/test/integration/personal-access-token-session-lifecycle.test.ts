@@ -1,7 +1,8 @@
 /**
- * Stopping, archiving, unarchiving, and renaming a session with a personal access token, through
- * the deployed Worker against real D1 and the session Durable Object: the token needs
- * sessions.lifecycle on top of sessions.read, and reaches every session its owner may manage.
+ * Stopping, archiving, unarchiving, and renaming a session, and stopping its sandbox, with a
+ * personal access token, through the deployed Worker against real D1 and the session Durable
+ * Object: the token needs sessions.lifecycle on top of sessions.read, and reaches every session
+ * its owner may manage.
  */
 
 import { env } from "cloudflare:test";
@@ -11,9 +12,17 @@ import { restrictAuthorizationToGrant } from "../../src/authorization/personal-a
 import { PersonalAccessTokenStore } from "../../src/db/personal-access-tokens";
 import { SessionIndexStore } from "../../src/db/session-index";
 import { cleanD1Tables } from "./cleanup";
-import { initSession, queryDO, seedActiveUser, seedMessage, waitForSandboxStatus } from "./helpers";
+import {
+  initSession,
+  queryDO,
+  seedActiveUser,
+  seedMessage,
+  seedSandboxAuth,
+  waitForSandboxStatus,
+} from "./helpers";
 import {
   ADMIN,
+  expectRefusal,
   issueToken,
   issueTokenWithId,
   OTHER,
@@ -22,6 +31,7 @@ import {
   withToken,
   withTokenIn,
 } from "./personal-access-token-helpers";
+import { runInSessionDO } from "./session-do-access";
 
 beforeEach(seedTokenOwners);
 afterEach(cleanD1Tables);
@@ -319,5 +329,56 @@ describe("managing another user's private session with a token", () => {
     expect(new Set(breakGlass.map((row) => row.actor_user_id_snapshot))).toEqual(
       new Set([WORKSPACE_OWNER])
     );
+  });
+});
+
+describe("stopping a sandbox with a token", () => {
+  it("confirms a stopped sandbox, and needs sessions.lifecycle to do so", async () => {
+    const { stub, sessionName } = await initSession({ userId: OWNER });
+    await waitForSandboxStatus(stub, "failed");
+    await seedSandboxAuth(stub, {
+      authToken: "sandbox-token",
+      sandboxId: "sandbox-1",
+      status: "stopped",
+    });
+    const [sandbox] = await queryDO<{ created_at: number }>(stub, "SELECT created_at FROM sandbox");
+    const saved = {
+      phase: "saved",
+      generation: { sandboxId: "sandbox-1", createdAt: sandbox.created_at },
+      provider: "modal",
+      providerObjectId: "sb-1",
+      sourceRetired: true,
+      lifetimeKind: "none",
+      expiresAtMs: null,
+      drainAtMs: null,
+      generationReady: true,
+      continuationPaused: false,
+      receipt: {
+        kind: "snapshot",
+        artifactId: "image-1",
+        provider: "modal",
+        savedAtMs: 1,
+        runtimeVersion: null,
+      },
+    };
+    await runInSessionDO(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO sandbox_preservation (singleton, state) VALUES (1, ?)",
+        JSON.stringify(saved)
+      );
+    });
+    const post = (token: string, action: string) =>
+      withToken(token, `/sessions/${sessionName}/${action}`, { method: "POST", body: {} });
+
+    const reader = await issueToken(OWNER, ["sessions.read"]);
+    await expectRefusal(await post(reader, "retire-sandbox"), 403, "permission_required");
+
+    const manager = await issueToken(OWNER, ["sessions.read", "sessions.lifecycle"]);
+    const retired = await post(manager, "retire-sandbox");
+    expect(retired.status).toBe(200);
+    expect(await retired.json()).toMatchObject({
+      outcome: "stopped",
+      sandboxPreservation: { stopConfirmed: true, continuationPaused: true },
+    });
   });
 });

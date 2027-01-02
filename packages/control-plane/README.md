@@ -179,7 +179,38 @@ separate accounts remain possible and require an administrator to merge them.
 | `/sessions/:id/ws-token`        | POST      | Generate WebSocket token             |
 | `/sessions/:id/archive`         | POST      | Archive session                      |
 | `/sessions/:id/unarchive`       | POST      | Unarchive session                    |
+| `/sessions/:id/retire-sandbox`  | POST      | Save and stop the sandbox            |
 | `/sessions/batch-archive`       | POST      | Archive explicitly selected sessions |
+
+### Stopping a Sandbox
+
+`POST /sessions/:id/retire-sandbox` saves the session's work, stops its sandbox, and reports whether
+the provider confirmed the stop. `archive` starts the same save but does not report how it ended.
+Repeat the call until it answers `stopped`; repeating it is safe.
+
+| `outcome`     | Status | Meaning                                                                     |
+| ------------- | ------ | --------------------------------------------------------------------------- |
+| `stopped`     | 200    | The stop is confirmed, or no sandbox was ever started                       |
+| `stopping`    | 202    | A save, an automatic save retry, or a stop is under way                     |
+| `unconfirmed` | 409    | The sandbox may still be running, or is still starting; call again to retry |
+
+A processing prompt fails, and queued prompts wait until someone chooses **Resume queued work** in
+the web UI. If the sandbox cannot be saved, or its automatic save retries run out, it is stopped
+anyway and changes since the last save are lost; an existing recovery point is always kept, and
+choosing it over the lost changes stays a decision for the web UI. Archive the session as well to
+refuse new prompts: a session whose sandbox was never started, or was discarded, has no saved state
+to pause and starts one for its next prompt.
+
+Some sandboxes stay `unconfirmed` however often the call is repeated, because the provider handle
+was lost or never recorded: a restore or first start that failed or was interrupted after the
+provider was called, a discard the provider had not finished, and sandboxes older than confirmed
+shutdown. So does a sandbox that is itself the recovery point while the provider cannot stop it. A
+provider that limits a sandbox's lifetime still ends them, though the session cannot confirm it. One
+that does not, such as Daytona, may keep a busy sandbox running until someone stops it there.
+
+The answer carries `sandboxPreservation` as `GET /sessions/:id` does. Its `stopConfirmed` is the
+field to read for whether the sandbox has stopped; `isProcessing` and `sandboxStatus` can change
+before the provider confirms anything.
 
 ### Prompt Payload
 
@@ -894,7 +925,7 @@ Most routes that accept tokens today are the ones the MCP server's tools use.
 - downloading a session's screenshots and recordings: `GET /sessions/:id/media/:artifactId`, which
   no MCP tool uses
 - creating a session (`POST /sessions`) and prompting one (`POST /sessions/:id/prompt`)
-- a session's lifecycle: `POST /sessions/:id/{stop,archive,unarchive}` and
+- a session's lifecycle: `POST /sessions/:id/{stop,archive,unarchive,retire-sandbox}` and
   `PATCH /sessions/:id/title`
 - reading child sessions: `GET /sessions/:id/children` and `/sessions/:id/children/:childId`
 - what a new session is started from: `GET /me/teams` and `GET /model-preferences`, which a token

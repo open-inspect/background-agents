@@ -111,6 +111,23 @@ describe("E2BSandboxProvider graceful shutdown", () => {
     ).resolves.toMatchObject({ success: false });
   });
 
+  it("does not report a kill that conflicted as a confirmed stop until a repeat succeeds", async () => {
+    const killSandbox = vi
+      .fn(async () => undefined)
+      .mockRejectedValueOnce(new E2BConflictError("already transitioning"));
+    const provider = new E2BSandboxProvider(mockClient({ killSandbox }), providerConfig);
+    const stop = () =>
+      provider.stopSandbox({
+        providerObjectId: "x",
+        sessionId: "s",
+        reason: "sandbox_retired",
+        intent: "destroy",
+      });
+
+    await expect(stop()).resolves.toEqual({ success: true, stopPending: true });
+    await expect(stop()).resolves.toEqual({ success: true });
+  });
+
   it("verifies a pause conflict under the graceful shutdown deadline signal", async () => {
     const client = mockClient({
       pauseSandbox: vi.fn(async () => {
