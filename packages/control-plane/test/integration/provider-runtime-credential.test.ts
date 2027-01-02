@@ -1,16 +1,21 @@
 import { TEST_MODELS } from "@open-inspect/shared/models";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createExecutionContext, env } from "cloudflare:test";
+import { SELF, createExecutionContext, env } from "cloudflare:test";
 import { ProviderCredentialStore } from "../../src/db/provider-account-credentials";
 import { ModelProviderAccountStore } from "../../src/db/model-provider-accounts";
 import { SessionIndexStore } from "../../src/db/session-index";
-import { validateHarnessAutomationAuth } from "../../src/harness-admission";
+import {
+  CHILD_SIGN_IN_REQUIRED_MESSAGE,
+  validateHarnessAutomationAuth,
+} from "../../src/harness-admission";
 import {
   inheritProviderAuthForOwner,
   resolveSessionProviderAuth,
 } from "../../src/session/provider-account-resolution";
+import { SessionInternalPaths } from "../../src/session/contracts";
 import { cleanD1Tables } from "./cleanup";
 import { initNamedSession, routeRequest, seedSandboxAuth, serviceFetch } from "./helpers";
+import { runInSessionDO } from "./session-do-access";
 
 const ANTHROPIC_ACCOUNT_ID = "a".repeat(32);
 const OPENAI_ACCOUNT_ID = "b".repeat(32);
@@ -489,6 +494,56 @@ describe("in-session Google sign-in", () => {
     expect((await confirmAccount(accountId)).status).toBe(409);
 
     expect(await userDefault(OWNER)).toBeNull();
+  });
+
+  it("starts no child session until the account it would run on is confirmed", async () => {
+    const geminiModel = "google/gemini-4-hydrogen";
+    await env.DB.prepare(
+      `INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at)
+       VALUES ('models', 'enabled_models', ?, 1, ?, ?)`
+    )
+      .bind(JSON.stringify([TEST_MODELS.default, geminiModel]), Date.now(), Date.now())
+      .run();
+    const sessionName = `agy-child-spawn-${Date.now()}`;
+    const stub = await antigravitySession(sessionName);
+    const { accountId } = await (
+      await uploadCredential(
+        sessionName,
+        JSON.stringify({ secret: credentialFile("owner@example.com") })
+      )
+    ).json<{ accountId: string }>();
+    const queued = await stub.fetch(`http://internal${SessionInternalPaths.prompt}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: "Spawn a child",
+        authorId: OWNER,
+        canonicalUserId: OWNER,
+        source: "web",
+      }),
+    });
+    expect(queued.status).toBe(200);
+    await runInSessionDO(stub, (_instance, state) => {
+      state.storage.sql.exec("UPDATE messages SET status = 'processing', started_at = 1");
+    });
+    const spawn = () =>
+      SELF.fetch(`https://test.local/sessions/${sessionName}/children`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer sandbox-token" },
+        body: JSON.stringify({ title: "Child", prompt: "Do the work", model: geminiModel }),
+      });
+
+    const refused = await spawn();
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: CHILD_SIGN_IN_REQUIRED_MESSAGE });
+    expect(
+      await env.DB.prepare("SELECT id FROM sessions WHERE parent_session_id = ?")
+        .bind(sessionName)
+        .first()
+    ).toBeNull();
+
+    expect((await confirmAccount(accountId)).status).toBe(200);
+    expect((await spawn()).status).toBe(201);
   });
 
   it("lets a stray unconfirmed upload neither block nor replace the owner's sign-in", async () => {

@@ -249,7 +249,7 @@ export function resolveSessionProviderAuth(
  * personal-provider account (Google) is only ever used by the user who
  * connected it, and an account its owner has not confirmed yet only by the
  * session that signed in. Otherwise the child gets no row for the provider,
- * and the child's harness asks its user to sign in.
+ * and the spawn is refused when the child's model needs one.
  */
 export async function inheritProviderAuthForOwner(
   parentAuth: readonly SessionModelProviderAuthInput[],

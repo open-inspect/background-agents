@@ -191,6 +191,10 @@ export async function resolveHarnessSelection(
 export const UNATTENDED_SIGN_IN_REQUIRED_MESSAGE =
   "Connect a Google AI subscription by starting an Antigravity session first.";
 
+/** A child runs in the background, and the sign-in link it would post is easily missed. */
+export const CHILD_SIGN_IN_REQUIRED_MESSAGE =
+  "Child sessions need this session's Google AI account to be confirmed under Settings > Model Providers. Ask the user to confirm it, or to start a new session if it was not saved, then try again.";
+
 /**
  * A run nobody watches cannot complete an in-session sign-in, so a provider
  * that signs in inside the session must already be bound to a connected

@@ -1,5 +1,7 @@
 import {
+  CHILD_SIGN_IN_REQUIRED_MESSAGE,
   HarnessAdmissionError,
+  checkUnattendedProviderAuth,
   harnessErrorResponse,
   resolveChildHarnessSelection,
 } from "../harness-admission";
@@ -287,12 +289,15 @@ export async function handleSpawnChild(
   }
   // The child inherits the parent's auth modes but may run a different model,
   // so the auth half of the harness rule is checked against the child's model.
-  const harnessAuthIncompatibility = checkHarnessCompatibility(
-    harness,
-    model,
-    Object.fromEntries(providerAuth.map((auth) => [auth.provider, auth.authMode]))
+  const providerAuthModes = Object.fromEntries(
+    providerAuth.map((auth) => [auth.provider, auth.authMode])
   );
+  const harnessAuthIncompatibility = checkHarnessCompatibility(harness, model, providerAuthModes);
   if (harnessAuthIncompatibility) return harnessErrorResponse(harnessAuthIncompatibility);
+  // Each child would otherwise post a sign-in link of its own and wait on it.
+  if (checkUnattendedProviderAuth(model, providerAuthModes)) {
+    return error(CHILD_SIGN_IN_REQUIRED_MESSAGE, 409);
+  }
 
   const childDepth = parentDepth + 1;
   const childId = generateId();
