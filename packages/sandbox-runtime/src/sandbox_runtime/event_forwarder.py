@@ -38,6 +38,10 @@ CRITICAL_EVENT_TYPES: Final[frozenset[str]] = frozenset(
         "sign_in_pending",
     }
 )
+# Critical events that report a current state rather than something that
+# happened. Only the newest may be replayed: an older one arriving after it
+# would put the control plane back in a state the sandbox has left.
+LATEST_ONLY_EVENT_TYPES: Final[frozenset[str]] = frozenset({"sign_in_pending"})
 MAX_EVENT_BUFFER_SIZE: Final = 1000
 
 # Bound on every write and on each recovery stage. Retiring a connection
@@ -167,6 +171,8 @@ class BufferedEventForwarder:
         is_critical = event_type in CRITICAL_EVENT_TYPES
         if is_critical and "ackId" not in event:
             event["ackId"] = self._make_ack_id(event)
+        if event_type in LATEST_ONLY_EVENT_TYPES:
+            self._drop_superseded(event_type)
 
         size_bytes = event_size_bytes(event)
         if size_bytes > MAX_EVENT_BYTES:
@@ -243,6 +249,16 @@ class BufferedEventForwarder:
         finally:
             self._clear_in_flight(ack_id, event)
         return True
+
+    def _drop_superseded(self, event_type: str) -> None:
+        """Forget every earlier event of a latest-only type that could still be replayed."""
+        for ack_id in [
+            ack_id for ack_id, event in self._pending_acks.items() if event["type"] == event_type
+        ]:
+            del self._pending_acks[ack_id]
+        self._event_buffer = [
+            event for event in self._event_buffer if event.get("type") != event_type
+        ]
 
     def _clear_in_flight(self, ack_id: str | None, event: dict[str, Any]) -> None:
         if ack_id is not None and self._in_flight_acks.get(ack_id) is event:

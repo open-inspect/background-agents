@@ -804,3 +804,62 @@ class TestOversizedEvents:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestLatestStateOnly:
+    """``sign_in_pending`` is a state: only the newest one may be replayed."""
+
+    @staticmethod
+    def states(ws) -> list[bool]:
+        return [e["pending"] for e in sent_events(ws) if e["type"] == "sign_in_pending"]
+
+    @pytest.mark.asyncio
+    async def test_an_unacknowledged_state_is_not_replayed_after_a_buffered_newer_one(self):
+        forwarder = make_forwarder()
+        first, second = open_ws(), open_ws()
+        await forwarder.bind(first)
+        await forwarder.send({"type": "sign_in_pending", "pending": False})
+        forwarder.unbind()
+        await forwarder.send({"type": "sign_in_pending", "pending": True})
+
+        await forwarder.bind(second)
+
+        assert self.states(second) == [True]
+
+    @pytest.mark.asyncio
+    async def test_only_the_newest_of_several_unacknowledged_states_is_replayed(self):
+        forwarder = make_forwarder()
+        first, second = open_ws(), open_ws()
+        await forwarder.bind(first)
+        for pending in (False, True, False):
+            await forwarder.send({"type": "sign_in_pending", "pending": pending})
+
+        await forwarder.bind(second)
+
+        assert self.states(second) == [False]
+        assert forwarder.health_snapshot()["pending_acks"] == 1
+
+    @pytest.mark.asyncio
+    async def test_only_the_newest_of_several_buffered_states_is_sent(self):
+        forwarder = make_forwarder()
+        for pending in (False, True):
+            await forwarder.send({"type": "sign_in_pending", "pending": pending})
+        await forwarder.send({"type": "token", "content": "link"})
+        ws = open_ws()
+
+        await forwarder.bind(ws)
+
+        assert [e["type"] for e in sent_events(ws)] == ["sign_in_pending", "token"]
+        assert self.states(ws) == [True]
+
+    @pytest.mark.asyncio
+    async def test_other_critical_events_are_all_replayed(self):
+        forwarder = make_forwarder()
+        first, second = open_ws(), open_ws()
+        await forwarder.bind(first)
+        for message_id in ("m1", "m2"):
+            await forwarder.send({"type": "execution_complete", "messageId": message_id})
+
+        await forwarder.bind(second)
+
+        assert [e["messageId"] for e in sent_events(second)] == ["m1", "m2"]
