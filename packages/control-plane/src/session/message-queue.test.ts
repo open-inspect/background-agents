@@ -297,7 +297,7 @@ function buildQueue(
     reportSandboxError: vi.fn((_reason: string) => {}),
   };
   const backgroundTasks = createTestBackgroundTasks();
-  const sessionIndex = { touchUpdatedAt: vi.fn(async () => true) };
+  const sessionIndex = { touchUpdatedAt: vi.fn(async () => true), get: vi.fn(async () => null) };
   const getAlarm = vi.fn(async () => null as number | null);
   const setAlarm = vi.fn(async (_timestamp: number) => {});
   const alarmDeadlines = {
@@ -337,6 +337,7 @@ function buildQueue(
     sandboxLifecycle,
     alarmScheduler,
     alarmDeadlines,
+    { isSignInPending: () => false },
     (): void => queue.broadcastPromptQueue(),
     (): Promise<void> => queue.processMessageQueue()
   );
@@ -362,7 +363,7 @@ function buildQueue(
     () => executionTimeoutMs,
     mayDispatch,
     getSandboxPromptBlockReason,
-    { isSignInPending: () => false, setSignInPending: () => {} },
+    { isSignInPending: () => false },
     prepareManagedMcp,
     reportManagedMcpWarnings
   );
@@ -930,6 +931,34 @@ describe("SessionMessageQueue", () => {
       }
     }
   );
+
+  it("refuses Autofix for a session only its owner may prompt", async () => {
+    const h = buildQueue();
+    h.repository.getSession.mockReturnValue(
+      createSession({ harness: "antigravity", model: TEST_MODELS.default })
+    );
+
+    const result = await h.queue.enqueueAutofix({
+      type: "enqueue_feedback",
+      feedbackKey: "github:review:1234",
+      pullRequest: { repositoryId: "99", number: 42, artifactId: "artifact-1" },
+      prompt: "Address the submitted review feedback.",
+      author: { id: "7", login: "alice" },
+      origin: {
+        kind: "review",
+        authorType: "human",
+        feedbackUrl: "https://github.com/acme/widgets/pull/42#pullrequestreview-1234",
+      },
+      attemptLimit: 10,
+    });
+
+    expect(result).toEqual({ kind: "rejected", reason: "owner_only_session" });
+    expect(h.repository.admitAutofixMessage).not.toHaveBeenCalled();
+    expect(h.log.info).toHaveBeenCalledWith(
+      "autofix.rejected",
+      expect.objectContaining({ reason: "owner_only_session" })
+    );
+  });
 
   it("passes closed-session state into atomic Autofix admission", async () => {
     const h = buildQueue();
@@ -1991,6 +2020,31 @@ describe("SessionMessageQueue", () => {
       expect.objectContaining({ type: "prompt", messageId: "eligible" })
     );
   });
+
+  it.each([
+    ["web", false],
+    ["extension", false],
+    ["slack", true],
+    ["linear", true],
+    ["github", true],
+    ["automation", true],
+    ["agent", true],
+    ["api", true],
+  ] as const)(
+    "tells the sandbox whether someone is watching a %s prompt",
+    async (source, alone) => {
+      const h = buildQueue();
+      h.repository.getNextPendingMessage.mockReturnValueOnce(createMessage({ source }));
+      h.wsManager.getSandboxSocket.mockReturnValue({ readyState: 1 } as WebSocket);
+
+      await h.queue.processMessageQueue();
+
+      const command = h.wsManager.send.mock.calls
+        .map(([, sent]) => sent as { type: string; unattended?: boolean })
+        .find((sent) => sent.type === "prompt");
+      expect(command?.unattended === true).toBe(alone);
+    }
+  );
 
   it("uses the canonical profile userId instead of a bot transport identity", async () => {
     const h = buildQueue();

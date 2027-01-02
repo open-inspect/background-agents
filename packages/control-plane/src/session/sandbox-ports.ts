@@ -22,10 +22,12 @@ export interface SandboxRuntimeFacts {
   setSignInPending(pending: boolean): void;
 }
 
-/** Whether the current sandbox's harness waits for an in-session sign-in code. */
+/**
+ * Whether the session waits for an in-session sign-in code. Only the harness changes it: it knows
+ * whether Google took a code, and the one in a replacement sandbox reports on its first turn.
+ */
 export interface SandboxSignInState {
   isSignInPending(): boolean;
-  setSignInPending(pending: boolean): void;
 }
 
 /** Persistence used by final graceful shutdown without exposing the repository aggregate. */

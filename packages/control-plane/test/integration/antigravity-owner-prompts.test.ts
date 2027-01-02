@@ -52,6 +52,31 @@ describe("Antigravity sessions accept prompts only from their owner", () => {
     expect(messages.map((message) => message.author_canonical_user_id)).toEqual(["agy-owner"]);
   });
 
+  it("follows the owner to the account their user was merged into", async () => {
+    const name = `agy-merged-${crypto.randomUUID()}`;
+    const { stub } = await initNamedSession(name, {
+      harness: "antigravity",
+      model: TEST_MODELS.default,
+      userId: "agy-before-merge",
+      canonicalUserId: "agy-before-merge",
+    });
+    // What a user merge does to the session: D1 moves, the session's own snapshot does not.
+    await env.DB.prepare("UPDATE sessions SET user_id = ? WHERE id = ?")
+      .bind("agy-after-merge", name)
+      .run();
+
+    const admitted = await prompt(stub, {
+      authorId: "agy-after-merge",
+      canonicalUserId: "agy-after-merge",
+    });
+    expect(admitted.status).toBe(200);
+    const refused = await prompt(stub, {
+      authorId: "agy-before-merge",
+      canonicalUserId: "agy-before-merge",
+    });
+    expect(await refused.text()).toContain(OWNER_SUBSCRIPTION_PROMPT_MESSAGE);
+  });
+
   it("leaves collaboration on other harnesses unchanged", async () => {
     const { stub } = await initNamedSession(`agy-other-harness-${crypto.randomUUID()}`, {
       model: TEST_MODELS.default,

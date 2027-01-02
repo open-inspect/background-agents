@@ -408,9 +408,9 @@ describe("POST /internal/prompt", () => {
     );
     expect(JSON.parse(event.data).content).toBe("Sign-in code sent");
     expect(JSON.stringify(await queryDO(stub, "SELECT data FROM events"))).not.toContain(code);
-    // One code per link: the next code-shaped message is an ordinary prompt.
+    // Only the harness knows whether Google took the code, so codes are held until it says so.
     expect(await queryDO(stub, "SELECT sign_in_pending FROM sandbox")).toEqual([
-      { sign_in_pending: 0 },
+      { sign_in_pending: 1 },
     ]);
     await closeWebSocket(sandboxWs!);
   });
@@ -480,16 +480,16 @@ describe("POST /internal/prompt", () => {
     expect(await queryDO(stub, "SELECT sign_in_pending FROM sandbox")).toEqual([
       { sign_in_pending: 0 },
     ]);
-    const sha = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+    const text = "4/0AfakeAuthorizationCode123";
     const response = await stub.fetch("http://internal/internal/prompt", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: sha, authorId: "user-1", source: "web" }),
+      body: JSON.stringify({ content: text, authorId: "user-1", source: "web" }),
     });
     const { messageId } = await response.json<{ messageId: string }>();
     expect(
       await queryDO(stub, "SELECT content, sign_in_code FROM messages WHERE id = ?", messageId)
-    ).toEqual([{ content: sha, sign_in_code: null }]);
+    ).toEqual([{ content: text, sign_in_code: null }]);
   });
 
   describe("while the harness waits for a sign-in code", () => {
@@ -561,16 +561,25 @@ describe("POST /internal/prompt", () => {
       });
     });
 
-    it("holds one code at a time", async () => {
+    it("holds every code sent before the harness answers", async () => {
       const stub = await waitingSession();
       await enqueue(stub, code);
+      const second = "4/0AanotherAuthorizationCode456";
+      expect(await stored(stub, await enqueue(stub, second))).toEqual({
+        content: "Sign-in code sent",
+        sign_in_code: second,
+      });
+    });
+
+    it("stores a commit SHA as written", async () => {
+      const stub = await waitingSession();
       expect(await stored(stub, await enqueue(stub, sha))).toEqual({
         content: sha,
         sign_in_code: null,
       });
     });
 
-    it("stops holding codes once the sandbox is replaced", async () => {
+    it("still holds a code sent after the sandbox is replaced", async () => {
       const stub = await waitingSession();
       await runInSessionDO(stub, (instance) =>
         componentsOf(instance).sandboxRepository.updateSandboxForSpawn({
@@ -579,9 +588,9 @@ describe("POST /internal/prompt", () => {
           modalSandboxId: "sb-2",
         })
       );
-      expect(await stored(stub, await enqueue(stub, sha))).toEqual({
-        content: sha,
-        sign_in_code: null,
+      expect(await stored(stub, await enqueue(stub, code))).toEqual({
+        content: "Sign-in code sent",
+        sign_in_code: code,
       });
     });
   });

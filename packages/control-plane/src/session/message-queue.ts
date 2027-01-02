@@ -48,6 +48,7 @@ import type { ClaimedUserMessage, MessageRepository } from "./message-repository
 import {
   batchKindOf,
   buildBatchPrompt,
+  isChatSource,
   planBatch,
   type BatchPrompt,
   type PlannedBatch,
@@ -235,7 +236,7 @@ export class SessionMessageQueue {
     private readonly checkPromptModel: (model: string) => Promise<PromptModelRefusal | null>,
     private readonly messageFailures: MessageFailureService,
     private readonly sandboxLifecycle: SandboxLifecycle,
-    private readonly sessionIndex: Pick<SessionIndexStore, "touchUpdatedAt">,
+    private readonly sessionIndex: Pick<SessionIndexStore, "touchUpdatedAt" | "get">,
     private readonly scmProvider: SourceControlProviderName,
     private readonly alarmScheduler: AlarmScheduler,
     private readonly executionStop: ExecutionStopCoordinator,
@@ -255,6 +256,18 @@ export class SessionMessageQueue {
     const session = this.repository.getSession();
     const userId = `github:${command.author.id}`;
     const harness = getValidHarnessOrDefault(session?.harness);
+    if (harnessRunsOnOwnerSubscription(harness)) {
+      // Review feedback is never the owner's own prompt, so dispatch would fail it anyway.
+      const reason = "owner_only_session" as const;
+      this.log.info("autofix.rejected", {
+        event: "autofix.rejected",
+        feedback_key: command.feedbackKey,
+        pull_request_number: command.pullRequest.number,
+        artifact_id: command.pullRequest.artifactId,
+        reason,
+      });
+      return { kind: "rejected", reason };
+    }
     const selectionError =
       getHarnessCapabilities(harness).selectionPolicy === "strict"
         ? await this.checkPromptModel(session?.model ?? DEFAULT_MODEL)
@@ -523,7 +536,10 @@ export class SessionMessageQueue {
       resolvedModel,
       message.reasoning_effort ?? inheritedReasoningEffort
     );
-    const ownerError = this.ownerSubscriptionPromptError(message.author_canonical_user_id ?? null);
+    const ownerError = await this.ownerSubscriptionPromptError(
+      harness,
+      message.author_canonical_user_id ?? null
+    );
     const modelRefusal = harnessIncompatibility
       ? promptModelRefusal(harnessIncompatibility)
       : ownerError
@@ -640,6 +656,7 @@ export class SessionMessageQueue {
       messageId: message.id,
       content: message.sign_in_code ?? batchPrompt?.content ?? message.content,
       ...(message.sign_in_code ? { signInCode: true as const } : {}),
+      ...(isChatSource(message.source) ? {} : { unattended: true as const }),
       model: resolvedModel,
       reasoningEffort: resolvedEffort,
       author: {
@@ -716,12 +733,7 @@ export class SessionMessageQueue {
       await this.sandboxLifecycle.terminateUnresponsiveSandbox("prompt_dispatch_send_failed");
       await this.executionStop.resumeAfterSandboxTermination();
     } else {
-      if (message.sign_in_code) {
-        this.messageRepository.clearSignInCode(message.id);
-        // Answered only now: a code cancelled or failed before this leaves the
-        // harness still waiting, so the next one must be held as well.
-        this.signInState.setSignInPending(false);
-      }
+      if (message.sign_in_code) this.messageRepository.clearSignInCode(message.id);
       for (const { event } of userMessages) {
         this.messenger.broadcast({ type: "sandbox_event", event });
       }
@@ -1123,7 +1135,8 @@ export class SessionMessageQueue {
       // mutable model/auth policy is consulted: it is not new work.
       const duplicate = this.findDuplicatePrompt(data, requestFingerprint);
       if (duplicate) return duplicate;
-      const ownerError = this.ownerSubscriptionPromptError(
+      const ownerError = await this.ownerSubscriptionPromptError(
+        harness,
         data.promptAccountUserId !== undefined
           ? data.promptAccountUserId
           : (data.canonicalUserId ?? data.participant.canonical_user_id ?? null)
@@ -1200,11 +1213,7 @@ export class SessionMessageQueue {
     );
     // A code answering a pending in-session sign-in never enters the transcript.
     // The harness reads only the text, so an attachment does not change that.
-    // One code answers the wait, so nothing behind a queued one is taken for another.
-    const holdsSignInCode =
-      looksLikeSignInCode(data.content) &&
-      this.signInState.isSignInPending() &&
-      !this.messageRepository.hasHeldSignInCode();
+    const holdsSignInCode = looksLikeSignInCode(data.content) && this.signInState.isSignInPending();
     try {
       // A failed insert rejects the prompt, so it must not keep the identity either.
       this.repository.transaction(() => {
@@ -1269,24 +1278,26 @@ export class SessionMessageQueue {
   }
 
   /**
-   * Store an admitted prompt's identity snapshot on its author and return the stored row.
-   * Called in the insert's transaction, after the request's last await: a deduplicated
-   * or conflicting retry may carry an older snapshot than a later request already stored.
-   */
-  /**
    * On a harness that runs on its owner's personal subscription (Antigravity),
    * only the session owner may prompt; anyone else would spend the owner's
    * individual entitlement. Null when the prompt may proceed.
    */
-  private ownerSubscriptionPromptError(authorCanonicalUserId: string | null): string | null {
-    const harness = getValidHarnessOrDefault(this.repository.getSession()?.harness);
+  private async ownerSubscriptionPromptError(
+    harness: HarnessId,
+    authorCanonicalUserId: string | null
+  ): Promise<string | null> {
     if (!harnessRunsOnOwnerSubscription(harness)) return null;
-    const owner = this.participantRepository
-      .listParticipants()
-      .find((participant) => participant.role === "owner")?.canonical_user_id;
+    // The index follows the owner through a user merge; the session's own participants do not.
+    const sessionId = this.publicSessionId();
+    const owner = sessionId ? (await this.sessionIndex.get(sessionId))?.userId : null;
     return owner && authorCanonicalUserId === owner ? null : OWNER_SUBSCRIPTION_PROMPT_MESSAGE;
   }
 
+  /**
+   * Store an admitted prompt's identity snapshot on its author and return the stored row.
+   * Called in the insert's transaction, after the request's last await: a deduplicated
+   * or conflicting retry may carry an older snapshot than a later request already stored.
+   */
   private storeAdmittedIdentity(data: EnqueuePromptCoreData): ParticipantRow {
     const { participant, canonicalUserId, scmEnrichment } = data;
     if (!canonicalUserId && scmEnrichment === undefined) return participant;
@@ -1309,10 +1320,14 @@ export class SessionMessageQueue {
     return this.participantRepository.getParticipantById(participant.id) ?? participant;
   }
 
+  private publicSessionId(): string | undefined {
+    const session = this.repository.getSession();
+    return session?.session_name || session?.id;
+  }
+
   /** Refresh the session index's activity timestamp in the background. */
   private touchSessionActivity(): void {
-    const session = this.repository.getSession();
-    const sessionId = session?.session_name || session?.id;
+    const sessionId = this.publicSessionId();
     if (!sessionId) return;
     this.backgroundTasks.submit(() => this.sessionIndex.touchUpdatedAt(sessionId), {
       name: "session_index.touch_updated_at",

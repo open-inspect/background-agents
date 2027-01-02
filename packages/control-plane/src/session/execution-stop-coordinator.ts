@@ -6,6 +6,7 @@ import type { MessageRepository } from "./message-repository";
 import type { MessageFailureService, RecordedMessageFailure } from "./message-failure-service";
 import { STOP_CONFIRMATION_TIMEOUT_MS } from "./message-repository";
 import type { SessionMessenger } from "./messenger";
+import type { SandboxSignInState } from "./sandbox-ports";
 import type { SessionCoreRepository } from "./session-core-repository";
 import type { SessionStatusService } from "./session-status-service";
 import type { SessionWebSocketManager } from "./websocket-manager";
@@ -27,6 +28,7 @@ export class ExecutionStopCoordinator {
     private readonly sandboxLifecycle: SandboxLifecycle,
     private readonly alarmScheduler: AlarmScheduler,
     private readonly alarmDeadlines: AlarmDeadlineStore,
+    private readonly signInState: SandboxSignInState,
     private readonly broadcastPromptQueue: () => void,
     private readonly processMessageQueue: () => Promise<void>
   ) {}
@@ -35,9 +37,20 @@ export class ExecutionStopCoordinator {
     const preparation = this.repository.transaction(() => this.prepare(reason, Date.now()));
     if (!preparation) {
       this.messenger.broadcast({ type: "processing_status", isProcessing: false });
+      this.stopPendingSignIn();
       return;
     }
     await this.deliver(preparation);
+  }
+
+  /**
+   * The turn that posted a sign-in link has ended, but the harness still holds its request for the
+   * code. Stopping the session drops both; the harness then reports the sign-in as over.
+   */
+  private stopPendingSignIn(): void {
+    if (!this.signInState.isSignInPending()) return;
+    const sandboxWs = this.wsManager.getSandboxSocket();
+    if (sandboxWs) this.wsManager.send(sandboxWs, { type: "stop" });
   }
 
   prepare(reason: string, now: number): ExecutionStopPreparation | null {

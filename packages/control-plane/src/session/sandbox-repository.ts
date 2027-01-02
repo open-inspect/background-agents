@@ -271,8 +271,8 @@ export class SandboxRepository {
   }
 
   /**
-   * Whether the harness in this sandbox waits for an in-session sign-in code.
-   * The login it belongs to dies with the sandbox, so a spawn or resume clears it.
+   * Whether the session waits for an in-session sign-in code. A spawn or resume keeps it: the
+   * login dies with the old sandbox, but a code for it may still arrive and must stay hidden.
    */
   isSignInPending(): boolean {
     return this.getSandbox()?.sign_in_pending === 1;
@@ -328,8 +328,7 @@ export class SandboxRepository {
          active_socket_id = '',
          boot_phase = NULL,
          boot_seq = NULL,
-         fenced = 0, startup_rejected = 0,
-         sign_in_pending = 0
+         fenced = 0, startup_rejected = 0
        WHERE id = (SELECT id FROM sandbox LIMIT 1)`,
       data.status,
       data.createdAt,
@@ -384,8 +383,7 @@ export class SandboxRepository {
          last_heartbeat = NULL,
          boot_phase = NULL,
          boot_seq = NULL,
-         fenced = 0, startup_rejected = 0,
-         sign_in_pending = 0
+         fenced = 0, startup_rejected = 0
        WHERE id = (SELECT id FROM sandbox LIMIT 1)`,
       data.status,
       data.createdAt

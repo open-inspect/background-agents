@@ -242,7 +242,7 @@ export const sandboxRowSchema = z.object({
    */
   fenced: z.number(),
   startup_rejected: z.number().default(0),
-  /** 1 while this sandbox's harness waits for an in-session sign-in code (Antigravity). */
+  /** 1 from the harness posting a sign-in link until it reports the sign-in over (Antigravity). */
   sign_in_pending: z.number().optional(),
   created_at: z.number(),
 });
@@ -265,6 +265,8 @@ interface PromptCommand {
   content: string;
   /** Set when `content` is an in-session sign-in code, which must never reach the model. */
   signInCode?: true;
+  /** Set when nobody is watching this prompt run, so the harness must not wait for a person. */
+  unattended?: true;
   model?: string; // LLM model for per-message override
   reasoningEffort?: string; // Reasoning effort level
   author: {

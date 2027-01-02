@@ -55,10 +55,15 @@ export interface PlannedBatch extends BatchPrompt {
 
 const CHAT_SOURCES: ReadonlySet<MessageRow["source"]> = new Set(["web", "extension"]);
 
+/** Whether a person sent the message from the session itself, where they can answer the agent. */
+export function isChatSource(source: MessageRow["source"]): boolean {
+  return CHAT_SOURCES.has(source);
+}
+
 export function batchKindOf(message: MessageRow): BatchKind | null {
   // A held sign-in code is redeemed by the harness, not read by the model, so it runs alone.
   if (message.sign_in_code) return null;
-  if (CHAT_SOURCES.has(message.source) && message.callback_context === null) return "chat";
+  if (isChatSource(message.source) && message.callback_context === null) return "chat";
   if (message.source === "github" && message.autofix_pr_key !== null) return "autofix";
   return null;
 }

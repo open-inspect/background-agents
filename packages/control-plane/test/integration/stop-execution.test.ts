@@ -54,6 +54,38 @@ describe("POST /internal/stop", () => {
     expect(messages[0].stop_confirmation_deadline).toBeNull();
   });
 
+  it.each([true, false])(
+    "reaches an idle sandbox only when a sign-in waits there (waiting: %s)",
+    async (waiting) => {
+      const name = `stop-sign-in-${waiting}-${Date.now()}`;
+      const sandboxAuth = { authToken: "stop-sign-in-token", sandboxId: "sb-sign-in" };
+      const { stub } = await initNamedSession(name);
+      await seedSandboxAuth(stub, sandboxAuth);
+      const { ws: sandboxWs } = await openSandboxWs(name, sandboxAuth);
+      sandboxWs!.accept();
+      await stub.fetch("http://internal/internal/sandbox-event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "sign_in_pending",
+          pending: waiting,
+          sandboxId: sandboxAuth.sandboxId,
+          timestamp: Date.now() / 1000,
+        }),
+      });
+
+      const received = collectMessages(sandboxWs!, {
+        until: (message) => message.type === "stop",
+        timeoutMs: 1000,
+      });
+      const response = await stub.fetch("http://internal/internal/stop", { method: "POST" });
+
+      expect(response.status).toBe(200);
+      expect((await received).some((message) => message.type === "stop")).toBe(waiting);
+      await closeWebSocket(sandboxWs!);
+    }
+  );
+
   it("is idempotent with no processing message", async () => {
     const { stub } = await initSession();
 

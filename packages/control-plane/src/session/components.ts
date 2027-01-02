@@ -540,6 +540,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     lifecycleManager,
     alarmScheduler,
     alarmDeadlines,
+    sandboxRepository,
     (): void => messageQueue.broadcastPromptQueue(),
     (): Promise<void> => messageQueue.processMessageQueue()
   );
