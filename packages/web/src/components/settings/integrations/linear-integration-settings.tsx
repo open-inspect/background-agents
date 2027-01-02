@@ -15,15 +15,12 @@ import {
   type LinearBotSettings,
   type LinearGlobalConfig,
 } from "@open-inspect/shared/types/integrations";
-import {
-  getValidModelOrDefault,
-  isValidModel,
-  type ModelCategory,
-} from "@open-inspect/shared/models";
+import { getValidModelOrDefault, type ModelCategory } from "@open-inspect/shared/models";
 import {
   DEFAULT_HARNESS,
   checkHarnessCompatibility,
   getHarnessCapabilities,
+  isRecognizedReasoningEffort,
   getHarnessLabel,
   getValidHarnessOrDefault,
   type HarnessId,
@@ -36,7 +33,7 @@ import {
   type AgentConfigContext,
   type AgentSelection,
 } from "@/lib/auth-connections";
-import { shouldClearModelForHarness } from "@/lib/session-harness";
+import { isUnusableDefaultModel } from "@/lib/session-harness";
 import type { ProviderConnection } from "@open-inspect/shared/model-providers";
 import { browserApiFetch } from "@/lib/browser-api-fetch";
 import { IntegrationSettingsSkeleton } from "./integration-settings-skeleton";
@@ -276,8 +273,7 @@ function GlobalSettingsSection({
   const isConfigured = settings !== null && settings !== undefined;
   const harnessNeedsModel = getHarnessCapabilities(harness).modelFamilies !== "any";
   const invalidModelSelection =
-    (harnessNeedsModel && !model) ||
-    (model !== "" && (!isValidModel(model) || shouldClearModelForHarness(harness, model)));
+    (harnessNeedsModel && !model) || isUnusableDefaultModel(harness, model);
   const resetNotice =
     "Reset all Linear settings to defaults? New sessions run on OpenCode, both label/user model overrides are enabled, and the default policy for unbound Linear teams is restored. The saved classification model is kept.";
 
@@ -769,16 +765,16 @@ function RepoOverrideRow({
   const harnessNeedsModel =
     harness !== undefined && getHarnessCapabilities(harness).modelFamilies !== "any";
   const invalidModelSelection =
-    (harnessNeedsModel && !model) ||
-    (model !== "" &&
-      (!isValidModel(model) ||
-        (harness !== undefined && shouldClearModelForHarness(harness, model))));
+    (harnessNeedsModel && !model) || isUnusableDefaultModel(harness, model);
+  const runnableModel = getValidModelOrDefault(effectiveModel);
   const mismatch = effectiveModel
     ? checkHarnessCompatibility(
         effectiveHarness,
-        getValidModelOrDefault(effectiveModel),
+        runnableModel,
         undefined,
-        effectiveEffort,
+        effectiveEffort && isRecognizedReasoningEffort(runnableModel, effectiveEffort)
+          ? effectiveEffort
+          : undefined,
         providerConnections
       )
     : null;

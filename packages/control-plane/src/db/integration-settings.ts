@@ -31,6 +31,7 @@ import {
   getHarnessCapabilities,
   getHarnessLabel,
   HARNESS_IDS,
+  isRecognizedReasoningEffort,
   isValidHarnessReasoningEffort,
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
@@ -541,7 +542,7 @@ export class IntegrationSettingsStore {
     ) {
       const notConnected = checkModelProviderConnected(
         await effectiveHarness(),
-        next.model!,
+        getValidModelOrReplacement(next.model) ?? next.model!,
         options.providerConnections
       );
       if (notConnected) {
@@ -633,6 +634,10 @@ export class IntegrationSettingsStore {
    * together. A harness and model saved at the same level must be compatible,
    * like an automation on save. Sparse values merged from other levels can
    * still disagree; launchers refuse incompatible resolved pairs.
+   *
+   * A retired model is checked as its replacement, which launches run, and stored
+   * as given. Launches drop a saved effort no harness supports for the replacement,
+   * so such an effort does not block saving the other settings.
    */
   private validateAgentSelection(
     settings: {
@@ -642,9 +647,15 @@ export class IntegrationSettingsStore {
     },
     level: SettingsLevel
   ): void {
-    if (settings.model !== undefined && !isValidModel(settings.model)) {
+    const model = getValidModelOrReplacement(settings.model);
+    if (settings.model !== undefined && !model) {
       throw new IntegrationSettingsValidationError(`Invalid model ID: ${settings.model}`);
     }
+    const isRetired = model !== undefined && !isValidModel(settings.model!);
+    const reasoningEffort =
+      isRetired && !isRecognizedReasoningEffort(model, settings.reasoningEffort ?? "")
+        ? undefined
+        : settings.reasoningEffort;
 
     // Deployment defaults are not visible here, so a restricted harness needs
     // an explicit compatible default model at the same settings level.
@@ -659,19 +670,13 @@ export class IntegrationSettingsStore {
     }
 
     const harnessIncompatibility =
-      settings.harness !== undefined && settings.model !== undefined
-        ? checkHarnessCompatibility(
-            settings.harness,
-            settings.model,
-            undefined,
-            settings.reasoningEffort
-          )
+      settings.harness !== undefined && model !== undefined
+        ? checkHarnessCompatibility(settings.harness, model, undefined, reasoningEffort)
         : null;
     if (harnessIncompatibility) {
       throw new IntegrationSettingsValidationError(harnessIncompatibility.message);
     }
 
-    const { model, reasoningEffort } = settings;
     if (model !== undefined && reasoningEffort !== undefined && settings.harness === undefined) {
       const possibleHarnesses = level === "global" ? [DEFAULT_HARNESS] : HARNESS_IDS;
       if (

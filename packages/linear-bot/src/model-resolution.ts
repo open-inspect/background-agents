@@ -8,7 +8,7 @@ import {
   DEFAULT_HARNESS,
   getHarnessLabel,
   getHarnessReasoningConfig,
-  HARNESS_IDS,
+  isRecognizedReasoningEffort,
   isValidHarnessReasoningEffort,
   resolveSelectableModel,
   type HarnessId,
@@ -198,9 +198,7 @@ function resolveReasoningEffort(
     modelSource !== "user" &&
     modelSource !== "label" &&
     configuredEffort &&
-    HARNESS_IDS.some((candidate) =>
-      isValidHarnessReasoningEffort(candidate, model, configuredEffort)
-    )
+    isRecognizedReasoningEffort(model, configuredEffort)
   ) {
     return configuredEffort;
   }

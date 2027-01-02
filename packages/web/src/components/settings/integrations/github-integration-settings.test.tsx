@@ -928,6 +928,47 @@ describe("GitHubIntegrationSettings", () => {
     );
   });
 
+  it("does not warn about a retired repo model's effort that launches drop", () => {
+    const settings = { model: "deepseek/deepseek-v4-flash", reasoningEffort: "high" };
+    setupSWR({
+      repos: [{ repo: "acme/web", settings }],
+      availableRepos: [repo("acme/web")],
+    });
+
+    render(<GitHubIntegrationSettings />);
+
+    expect(repoOverrideRow("acme/web")).not.toHaveTextContent("will be refused");
+  });
+
+  it("saves other settings while the global and repo models are retired", async () => {
+    const user = userEvent.setup();
+    const retired = { model: "openai/gpt-5.3-codex", reasoningEffort: "high" };
+    setupSWR({
+      global: { defaults: { autoReviewOnOpen: true, ...retired } },
+      repos: [{ repo: "acme/web", settings: { ...retired, autoReviewOnOpen: true } }],
+      availableRepos: [repo("acme/web")],
+    });
+    fetchMock.mockImplementation(async () => okJson({}));
+
+    render(<GitHubIntegrationSettings />);
+
+    expect(authProviderSelect()).toHaveTextContent("OpenAI");
+    expect(screen.getByRole("combobox", { name: "Default model" })).toHaveTextContent(/5\.3/);
+    expect(screen.getByRole("combobox", { name: "Default reasoning effort" })).toBeEnabled();
+
+    await user.click(screen.getByRole("switch", { name: /auto-review new prs/i }));
+    await user.click(screen.getAllByRole("button", { name: /^save$/i })[0]);
+    const row = repoOverrideRow("acme/web");
+    await user.click(within(autoReviewControls(row)).getByRole("switch"));
+    await user.click(within(row).getByRole("button", { name: /^save$/i }));
+
+    const [global, repository] = fetchMock.mock.calls.map(([, init]) =>
+      JSON.parse(String(init?.body))
+    );
+    expect(global.settings.defaults).toMatchObject({ ...retired, autoReviewOnOpen: false });
+    expect(repository.settings).toMatchObject({ ...retired, autoReviewOnOpen: false });
+  });
+
   it("preserves sparse Autofix overrides when saving an unrelated repo setting", async () => {
     const user = userEvent.setup();
     setupSWR({

@@ -449,3 +449,11 @@ export function isValidHarnessReasoningEffort(
     getHarnessReasoningConfig(harness, model)?.efforts.some((value) => value === effort) ?? false
   );
 }
+
+/**
+ * Whether some harness supports the effort for the model. Integration launches keep a configured
+ * effort that one does, for admission to check against the session's harness, and drop any other.
+ */
+export function isRecognizedReasoningEffort(model: string, effort: string): boolean {
+  return HARNESS_IDS.some((harness) => isValidHarnessReasoningEffort(harness, model, effort));
+}

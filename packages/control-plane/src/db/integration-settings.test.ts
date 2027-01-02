@@ -898,6 +898,60 @@ describe("IntegrationSettingsStore", () => {
       ).rejects.toThrow("Invalid model ID");
     });
 
+    it("accepts a retired model and stores it as given", async () => {
+      const defaults = { model: "openai/gpt-5.3-codex", reasoningEffort: "high" };
+
+      await store.setGlobal("github", { defaults: { ...defaults, autoReviewOnOpen: false } });
+      await store.setRepoSettings("linear", "acme/widgets", { ...defaults, harness: "codex" });
+
+      expect((await store.getGlobal("github"))?.defaults).toMatchObject(defaults);
+      expect(await store.getRepoSettings("linear", "acme/widgets")).toMatchObject(defaults);
+    });
+
+    it("accepts a retired model's effort that its replacement does not support", async () => {
+      // Launches drop an effort no harness supports, so it must not block the other settings.
+      await expect(
+        store.setGlobal("github", {
+          defaults: { model: "deepseek/deepseek-v4-flash", reasoningEffort: "high" },
+        })
+      ).resolves.toBeUndefined();
+      await expect(
+        store.setGlobal("github", {
+          defaults: { model: "deepseek/deepseek-flash", reasoningEffort: "high" },
+        })
+      ).rejects.toThrow("Invalid reasoning effort");
+    });
+
+    it("rejects a retired model's effort that the harness set beside it cannot run", async () => {
+      // OpenCode runs the replacement at "none", so launches keep it and Codex refuses it.
+      await expect(
+        store.setGlobal("github", {
+          defaults: { model: "openai/gpt-5.3-codex", harness: "codex", reasoningEffort: "none" },
+        })
+      ).rejects.toThrow('Reasoning effort "none" cannot run');
+    });
+
+    it("rejects a retired model whose replacement the harness cannot run", async () => {
+      await expect(
+        store.setGlobal("github", {
+          defaults: { model: "openai/gpt-5.3-codex", harness: "claude" },
+        })
+      ).rejects.toThrow("cannot run on the Claude Agent harness");
+    });
+
+    it("checks the replacement's provider only when a retired model is newly chosen", async () => {
+      const settings = { defaults: { model: "openai/gpt-5.3-codex" } };
+      const anthropicOnly = {
+        providerConnections: [{ id: "anthropic" as const, apiKey: true, subscription: false }],
+      };
+      await expect(store.setGlobal("github", settings, anthropicOnly)).rejects.toMatchObject({
+        code: "provider_not_connected",
+      });
+
+      await store.setGlobal("github", settings);
+      await expect(store.setGlobal("github", settings, anthropicOnly)).resolves.toBeUndefined();
+    });
+
     it("allows setting effort without model (inherited)", async () => {
       await expect(
         store.setRepoSettings("github", "acme/widgets", {

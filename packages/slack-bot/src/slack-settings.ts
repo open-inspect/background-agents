@@ -1,6 +1,6 @@
 import type { SlackGlobalConfig } from "@open-inspect/shared/types/integrations";
 import { DEFAULT_HARNESS, harnessIdSchema, type HarnessId } from "@open-inspect/shared/harnesses";
-import { isValidModel } from "@open-inspect/shared/models";
+import { getValidModelOrReplacement, isValidModel } from "@open-inspect/shared/models";
 import { z } from "zod";
 import { signedControlPlaneFetch } from "./internal-auth";
 import { createLogger } from "./logger";
@@ -26,11 +26,28 @@ export interface SlackSettings {
   /** Harness for new sessions; incompatible models are refused. */
   harness: HarnessId;
   defaultModel?: string;
+  /** Set instead of `defaultModel` when that model is retired; see `resolveSlackDefaultModel`. */
+  retiredDefaultReplacement?: string;
   sessionInstructions?: string;
 }
 
 // Shared by absent settings and App Home's display fallback.
 const DEFAULT_SLACK_SETTINGS: SlackSettings = Object.freeze({ harness: DEFAULT_HARNESS });
+
+/**
+ * The workspace's default model, or undefined when the deployment default applies. A retired
+ * default runs as its replacement only while that model is enabled: retiring a model does not
+ * enable its replacement, and launches refuse a disabled default.
+ */
+export function resolveSlackDefaultModel(
+  { defaultModel, retiredDefaultReplacement }: SlackSettings,
+  enabledModels: readonly string[] | undefined
+): string | undefined {
+  if (defaultModel) return defaultModel;
+  return retiredDefaultReplacement && enabledModels?.includes(retiredDefaultReplacement)
+    ? retiredDefaultReplacement
+    : undefined;
+}
 
 /** Fetch and normalize workspace Slack settings without blocking callers on failure. */
 export async function getSlackSettings(env: Env, traceId?: string): Promise<SlackSettings> {
@@ -66,7 +83,9 @@ export async function getAuthoritativeSlackSettings(
     const { harness, model, sessionInstructions: instructions } = defaults;
     return {
       harness,
-      defaultModel: model && isValidModel(model) ? model : undefined,
+      ...(model && isValidModel(model)
+        ? { defaultModel: model }
+        : { retiredDefaultReplacement: getValidModelOrReplacement(model) }),
       sessionInstructions: instructions?.trim() ? instructions : undefined,
     };
   } catch (error) {

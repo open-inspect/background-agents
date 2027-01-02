@@ -117,6 +117,16 @@ export function shouldClearModelForHarness(harness: HarnessId | undefined, model
 }
 
 /**
+ * Whether a saved default model blocks saving: it is unknown, or the harness set beside it cannot
+ * run it. A retired model is judged as its replacement, as the settings API and launches do.
+ */
+export function isUnusableDefaultModel(harness: HarnessId | undefined, model: string): boolean {
+  if (model === "") return false;
+  const resolved = getValidModelOrReplacement(model);
+  return !resolved || (harness !== undefined && shouldClearModelForHarness(harness, resolved));
+}
+
+/**
  * Why nothing may be submitted: `harness` when the harness can run none of the enabled models,
  * `provider_not_connected` when it can run some, but none of their providers is connected.
  */

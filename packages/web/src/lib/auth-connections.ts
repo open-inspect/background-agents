@@ -18,7 +18,12 @@ import {
   type ModelProviderId,
   type ProviderConnection,
 } from "@open-inspect/shared/model-providers";
-import { DEFAULT_MODEL, getModelProviderId, type ModelCategory } from "@open-inspect/shared/models";
+import {
+  DEFAULT_MODEL,
+  getModelProviderId,
+  getValidModelOrReplacement,
+  type ModelCategory,
+} from "@open-inspect/shared/models";
 import {
   SUBSCRIPTION_PROVIDER_IDS,
   type ModelProviderAccount,
@@ -284,14 +289,18 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
   }));
 }
 
-/** The provider a configuration authenticates with: its model's, else the one it pins. */
+/**
+ * The provider a configuration authenticates with: its model's, else the one it pins. A retired
+ * model uses its replacement's.
+ */
 export function authProviderOf(
   model: string,
   harness: HarnessId,
   selections: ModelProviderSelections,
   ignoredProviders: readonly ModelProviderId[] = []
 ): ModelProviderId | undefined {
-  const fromModel = model ? getModelProviderId(model) : undefined;
+  const runnable = getValidModelOrReplacement(model);
+  const fromModel = runnable && getModelProviderId(runnable);
   if (fromModel) return fromModel;
   return SUBSCRIPTION_PROVIDER_IDS.find(
     (provider) =>
@@ -532,7 +541,10 @@ export function chooseAuthConnection(
   };
 }
 
-/** Run on another harness: the model stays when it can run there, else the provider's first does. */
+/**
+ * Run on another harness: the model stays when it can run there, a retired one as its replacement,
+ * else the provider's first does.
+ */
 export function chooseAgentHarness(
   selection: AgentSelection,
   harness: HarnessId | undefined,
@@ -549,8 +561,9 @@ export function chooseAgentHarness(
   const ids = modelIds(providerModelOptions(provider, effectiveHarness, context));
   let model = "";
   if (selection.model) {
+    const runnable = getValidModelOrReplacement(selection.model);
     if (ids.includes(selection.model)) model = selection.model;
-    else if (provider) model = ids[0] ?? "";
+    else if (provider) model = ids.find((id) => id === runnable) ?? ids[0] ?? "";
     else if (harnessSupportsModel(effectiveHarness, selection.model)) model = selection.model;
   }
   return {

@@ -4,7 +4,7 @@ import { getUserRepoBranchPreferences } from "../branch-preferences";
 import { getAvailableRepos } from "../classifier/repos";
 import { createLogger } from "../logger";
 import type { Env } from "../types";
-import { getSlackSettings } from "../slack-settings";
+import { getSlackSettings, resolveSlackDefaultModel } from "../slack-settings";
 import { getUserPreferences, resolveUserPreferences } from "../user-preferences";
 import { checkModelProviderConnected } from "@open-inspect/shared/harnesses";
 import {
@@ -26,7 +26,7 @@ export async function publishAppHome(env: Env, userId: string): Promise<void> {
   ]);
   const current = resolveUserPreferences(
     prefs,
-    slackConfig.defaultModel ?? env.DEFAULT_MODEL,
+    resolveSlackDefaultModel(slackConfig, availability?.enabledModels) ?? env.DEFAULT_MODEL,
     slackConfig.harness
   );
   // Connection status depends on the harness the user's launches run on.

@@ -1106,6 +1106,36 @@ describe("LinearIntegrationSettings authentication provider (repository override
     expect(sentBody(0).settings).not.toHaveProperty("providerSelections");
   });
 
+  it("does not warn about a retired repo model's effort that launches drop", () => {
+    const settings = { model: "deepseek/deepseek-v4-flash", reasoningEffort: "high" };
+    setupSWR({ settings: {}, overrides: [{ repo: "acme/web", settings }] });
+
+    render(<LinearIntegrationSettings />);
+
+    expect(repoRow("acme/web")).not.toHaveTextContent("will be refused");
+  });
+
+  it("saves other settings while the global and repo models are retired", async () => {
+    const retired = { model: "openai/gpt-5.3-codex", reasoningEffort: "high" };
+    setupSWR({
+      settings: { defaults: retired },
+      overrides: [{ repo: "acme/web", settings: retired }],
+    });
+    vi.mocked(browserApiFetch).mockImplementation(async () => Response.json({ ok: true }));
+    render(<LinearIntegrationSettings />);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Emit tool progress activities" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(browserApiFetch).toHaveBeenCalledTimes(1));
+    expect(sentBody(0).settings.defaults).toMatchObject(retired);
+
+    const row = repoRow("acme/web");
+    fireEvent.click(within(row).getByRole("checkbox", { name: "Tool updates" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(browserApiFetch).toHaveBeenCalledTimes(2));
+    expect(sentBody(1).settings).toMatchObject(retired);
+  });
+
   it.each([undefined, "anthropic/claude-sonnet-4-6", "openai/gpt-6-sol"])(
     "saves a repo model with an explicit Claude harness despite global model=%s",
     async (inheritedModel) => {

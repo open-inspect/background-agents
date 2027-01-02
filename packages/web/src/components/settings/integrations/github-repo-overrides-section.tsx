@@ -11,20 +11,17 @@ import {
   type GitHubBotSettings,
   type ResolvedGitHubAutofixSettings,
 } from "@open-inspect/shared";
-import {
-  getValidModelOrDefault,
-  isValidModel,
-  type ModelCategory,
-} from "@open-inspect/shared/models";
+import { getValidModelOrDefault, type ModelCategory } from "@open-inspect/shared/models";
 import {
   DEFAULT_HARNESS,
   checkHarnessCompatibility,
   getHarnessCapabilities,
+  isRecognizedReasoningEffort,
   getHarnessLabel,
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
-import { shouldClearModelForHarness } from "@/lib/session-harness";
+import { isUnusableDefaultModel } from "@/lib/session-harness";
 import type { ProviderConnection } from "@open-inspect/shared/model-providers";
 import { useAgentConfigContext } from "@/hooks/use-auth-connections";
 import { AgentConfigFields, type AgentConfigChange } from "@/components/agent-config-fields";
@@ -231,16 +228,16 @@ function RepoOverrideRow({
   const harnessNeedsModel =
     harness !== undefined && getHarnessCapabilities(harness).modelFamilies !== "any";
   const invalidModelSelection =
-    (harnessNeedsModel && !model) ||
-    (model !== "" &&
-      (!isValidModel(model) ||
-        (harness !== undefined && shouldClearModelForHarness(harness, model))));
+    (harnessNeedsModel && !model) || isUnusableDefaultModel(harness, model);
+  const runnableModel = getValidModelOrDefault(effectiveModel);
   const mismatch = effectiveModel
     ? checkHarnessCompatibility(
         effectiveHarness,
-        getValidModelOrDefault(effectiveModel),
+        runnableModel,
         undefined,
-        effectiveEffort,
+        effectiveEffort && isRecognizedReasoningEffort(runnableModel, effectiveEffort)
+          ? effectiveEffort
+          : undefined,
         providerConnections
       )
     : null;

@@ -26,6 +26,7 @@ import {
 } from "./constants";
 import { decodeRepoBranchModalMetadata } from "./metadata";
 import { openBranchPreferenceModal, openRepoBranchPreferenceModal } from "./modals";
+import { getAuthoritativeModelAvailability } from "./models";
 import { publishAppHome } from "./publisher";
 import type {
   AppHomeInteractionLogContext,
@@ -39,7 +40,7 @@ import {
   updateUserPreferences,
   type UserPreferenceResolutionOptions,
 } from "../user-preferences";
-import { getSlackSettings } from "../slack-settings";
+import { getSlackSettings, resolveSlackDefaultModel } from "../slack-settings";
 
 const log = createLogger("app-home");
 
@@ -113,8 +114,12 @@ async function getPreferenceResolutionOptions(
   traceId: string | undefined
 ): Promise<UserPreferenceResolutionOptions> {
   const slackConfig = await getSlackSettings(env, traceId);
+  const availability = slackConfig.retiredDefaultReplacement
+    ? await getAuthoritativeModelAvailability(env, traceId)
+    : null;
   return {
-    defaultModel: slackConfig.defaultModel ?? env.DEFAULT_MODEL,
+    defaultModel:
+      resolveSlackDefaultModel(slackConfig, availability?.enabledModels) ?? env.DEFAULT_MODEL,
     defaultHarness: slackConfig.harness,
   };
 }

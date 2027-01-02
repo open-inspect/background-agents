@@ -2,7 +2,11 @@ import { TEST_MODELS } from "@open-inspect/shared/models";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_HARNESS } from "@open-inspect/shared/harnesses";
 import type { Env } from "./types";
-import { getAuthoritativeSlackSettings, getSlackSettings } from "./slack-settings";
+import {
+  getAuthoritativeSlackSettings,
+  getSlackSettings,
+  resolveSlackDefaultModel,
+} from "./slack-settings";
 
 function makeEnv(fetch: ReturnType<typeof vi.fn>): Env {
   return {
@@ -19,6 +23,24 @@ function captureWarnings() {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   return () => warn.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
 }
+
+describe("resolveSlackDefaultModel", () => {
+  const retired = {
+    harness: DEFAULT_HARNESS,
+    retiredDefaultReplacement: "openai/gpt-6-sol",
+  } as const;
+
+  it("uses a retired default's replacement only when it is known to be enabled", () => {
+    expect(resolveSlackDefaultModel(retired, ["openai/gpt-6-sol"])).toBe("openai/gpt-6-sol");
+    expect(resolveSlackDefaultModel(retired, [TEST_MODELS.default])).toBeUndefined();
+    expect(resolveSlackDefaultModel(retired, undefined)).toBeUndefined();
+  });
+
+  it("returns a current default even when it is disabled, so launches can refuse it", () => {
+    const settings = { harness: DEFAULT_HARNESS, defaultModel: TEST_MODELS.reasoning };
+    expect(resolveSlackDefaultModel(settings, [TEST_MODELS.default])).toBe(TEST_MODELS.reasoning);
+  });
+});
 
 describe("getSlackSettings", () => {
   afterEach(() => {
@@ -60,6 +82,16 @@ describe("getSlackSettings", () => {
 
     const config = await getSlackSettings(makeEnv(fetch));
     expect(config.defaultModel).toBeUndefined();
+  });
+
+  it("keeps a retired default model apart as its replacement, without a second request", async () => {
+    const fetch = vi.fn().mockResolvedValue(settingsResponse({ model: "openai/gpt-5.3-codex" }));
+
+    await expect(getSlackSettings(makeEnv(fetch))).resolves.toEqual({
+      harness: DEFAULT_HARNESS,
+      retiredDefaultReplacement: "openai/gpt-6-sol",
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("returns no instructions when unset", async () => {

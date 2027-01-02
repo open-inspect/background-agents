@@ -1153,8 +1153,11 @@ export class SessionMessageQueue {
       }
     }
 
-    const effectiveModelForEffort =
-      messageModel || this.repository.getSession()?.model || DEFAULT_MODEL;
+    // The model dispatch will run, so a retired session model is checked as its replacement.
+    const effectiveModelForEffort = resolveHarnessModel(
+      harness,
+      messageModel || this.repository.getSession()?.model || DEFAULT_MODEL
+    );
     const incompatibility = checkHarnessPromptCompatibility(
       harness,
       effectiveModelForEffort,

@@ -3,7 +3,6 @@ import {
   getDefaultReasoningEffort,
   getValidModelOrDefault,
   getValidModelOrReplacement,
-  isValidModel,
   isValidReasoningEffort,
   normalizeModelId,
   resolveEnabledModel,
@@ -82,12 +81,9 @@ function normalizeResolvedPreferences(
   };
 }
 
-function getNormalizedValidModel(model: string | undefined | null): string | undefined {
-  if (model && isValidModel(model)) {
-    return normalizeModelId(model);
-  }
-
-  return undefined;
+/** A retired model is kept as saved; reading the preference resolves its replacement. */
+function getStorableModel(model: string | undefined | null): string | undefined {
+  return model && getValidModelOrReplacement(model) ? normalizeModelId(model) : undefined;
 }
 
 function mergeUserPreferencesPatch(
@@ -97,8 +93,8 @@ function mergeUserPreferencesPatch(
   options: UserPreferenceResolutionOptions
 ): UserPreferences | null {
   const model = hasPreferenceField(patch, "model")
-    ? getNormalizedValidModel(patch.model)
-    : getNormalizedValidModel(current?.model);
+    ? getStorableModel(patch.model)
+    : getStorableModel(current?.model);
   let reasoningEffort = hasPreferenceField(patch, "reasoningEffort")
     ? patch.reasoningEffort
     : hasPreferenceField(patch, "model")
@@ -117,12 +113,14 @@ function mergeUserPreferencesPatch(
     return null;
   }
 
-  const resolvedModel = resolveEnabledModel({
-    model,
-    fallbackModel: options.defaultModel ?? DEFAULT_MODEL,
-  });
-  if (reasoningEffort && !isValidReasoningEffort(resolvedModel, reasoningEffort)) {
-    reasoningEffort = undefined;
+  // Only a newly chosen effort is checked. A stored one is checked when it is read, so a change to
+  // something else keeps it even if the default model could not be resolved.
+  if (patch.reasoningEffort) {
+    const resolvedModel = resolveEnabledModel({
+      model,
+      fallbackModel: options.defaultModel ?? DEFAULT_MODEL,
+    });
+    if (!isValidReasoningEffort(resolvedModel, patch.reasoningEffort)) reasoningEffort = undefined;
   }
 
   const prefs: UserPreferences = { userId, updatedAt: Date.now() };
@@ -196,12 +194,11 @@ export async function getResolvedUserPreferences(
 async function saveUserPreferences(
   env: Env,
   userId: string,
-  preferences: UserPreferences,
-  options: UserPreferenceResolutionOptions = {}
+  preferences: UserPreferences
 ): Promise<boolean> {
   try {
-    const model = getNormalizedValidModel(preferences.model);
-    let reasoningEffort = preferences.reasoningEffort;
+    const model = getStorableModel(preferences.model);
+    const { reasoningEffort } = preferences;
     const branch = normalizeBranchPreference(preferences.branch);
     if (branch && !isValidBranchName(branch)) {
       log.warn("slack.branch_pref.invalid", {
@@ -209,13 +206,6 @@ async function saveUserPreferences(
         branch,
       });
       return false;
-    }
-    const resolvedModel = resolveEnabledModel({
-      model,
-      fallbackModel: options.defaultModel ?? env.DEFAULT_MODEL,
-    });
-    if (reasoningEffort && !isValidReasoningEffort(resolvedModel, reasoningEffort)) {
-      reasoningEffort = undefined;
     }
 
     const prefs: UserPreferences = { userId, updatedAt: Date.now() };
@@ -260,5 +250,5 @@ export async function updateUserPreferences(
   const merged = mergeUserPreferencesPatch(userId, current, patch, {
     defaultModel: options.defaultModel ?? env.DEFAULT_MODEL,
   });
-  return merged ? saveUserPreferences(env, userId, merged, options) : false;
+  return merged ? saveUserPreferences(env, userId, merged) : false;
 }
