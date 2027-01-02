@@ -241,7 +241,15 @@ class BufferedEventForwarder:
             return False
         finally:
             self._clear_in_flight(ack_id, event)
+        if buffered and ack_id is not None and self._ws is not ws:
+            await self._replay_stale_success(ack_id, event)
         return True
+
+    async def _replay_stale_success(self, ack_id: str, event: dict[str, Any]) -> None:
+        # bind() skipped this in-flight write. A local success on the old socket
+        # says nothing about receipt, but an ACK or a newer attempt wins.
+        if self._pending_acks.get(ack_id) is event:
+            await self._resend_pending([ack_id])
 
     def _clear_in_flight(self, ack_id: str | None, event: dict[str, Any]) -> None:
         if ack_id is not None and self._in_flight_acks.get(ack_id) is event:
@@ -401,6 +409,13 @@ class BufferedEventForwarder:
             if self._event_buffer and self._event_buffer[0] is event:
                 self._event_buffer.pop(0)
             flushed += 1
+            if ack_id is not None and self._ws is not ws:
+                replacement = self._ws
+                try:
+                    await self._replay_stale_success(ack_id, event)
+                except asyncio.CancelledError:
+                    self._cancelled_write_ws = replacement
+                    raise
 
         self._log.info(
             "bridge.flush_buffer_complete",
@@ -411,10 +426,10 @@ class BufferedEventForwarder:
     async def _resend_pending(self, ack_ids: list[str]) -> None:
         """Re-send unacknowledged critical events on a new WS connection.
 
-        Must run under ``_recovery_lock``. Only the given ackIds are
-        considered (the ones pending before the buffer flush), and only if
-        they are still pending. Events stay pending until the DO sends an
-        ACK command.
+        bind() replays its snapshot under the recovery lock. A direct send
+        can replay its own ID outside the lock: it was excluded from that
+        snapshot and no buffer walk is involved. Events stay pending until
+        the DO sends an ACK command.
         """
         to_resend = [ack_id for ack_id in ack_ids if ack_id in self._pending_acks]
         if not to_resend:
