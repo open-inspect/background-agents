@@ -986,13 +986,14 @@ describe("HTTP session access by enforcement mode", () => {
           sessions: Array<{ id: string; capabilities: { canSandbox: boolean } }>;
         }>();
         return {
-          route: access.status !== 403,
+          route: access.status,
           snapshot: shown.capabilities.canSandbox,
           list: sessions.find((row) => row.id === sessionName)?.capabilities.canSandbox,
         };
       };
-      const open = { route: true, snapshot: true, list: true };
-      const closed = { route: false, snapshot: false, list: false };
+      // Admitted: this session has no sandbox running, which the route reports as a conflict.
+      const open = { route: 409, snapshot: true, list: true };
+      const closed = { route: 403, snapshot: false, list: false };
 
       expect(await canSandbox(CREATOR, "member")).toEqual(open);
       expect(await canSandbox(MEMBER, "member")).toEqual(closed);
