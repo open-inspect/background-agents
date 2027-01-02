@@ -825,6 +825,7 @@ class AgentBridge:
                     reasoning_effort=reasoning_effort,
                     attachments=tuple(attachments or ()),
                     author=author_data if isinstance(author_data, dict) else {},
+                    sign_in_code=cmd.get("signInCode") is True,
                     max_duration_seconds=max(
                         turn_deadline - asyncio.get_running_loop().time(), 0.0
                     ),

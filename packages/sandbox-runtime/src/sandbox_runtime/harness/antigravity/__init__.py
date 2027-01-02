@@ -63,9 +63,20 @@ SIGN_IN_PROMPT = (
     "1. Open this link: {url}\n"
     "2. Approve access, then copy the code the Antigravity page shows.\n"
     "3. Paste the code here as your next message.\n\n"
-    "Your request runs as soon as you are signed in. The sign-in is saved to your "
+    "{request} The sign-in is saved to your "
     "account. Confirm it under Settings > Model Providers, and later Antigravity sessions "
     "start without asking."
+)
+REQUEST_HELD = "Your request runs as soon as you are signed in."
+REQUEST_NOT_HELD = "Send your request again once you are signed in."
+LATE_CODE_EXPIRED = "That sign-in link expired. Try again with a new link.\n\n"
+LATE_CODE_UNUSED = (
+    "You are already signed in to Antigravity, so that code was not used. "
+    "Send your request again if it has not run."
+)
+SIGN_IN_NOT_STOPPED = (
+    "The previous Antigravity sign-in could not be stopped, so a new one was not started; "
+    "retry shortly"
 )
 CREDENTIAL_UNAVAILABLE = "Antigravity could not load your Google sign-in right now; retry shortly"
 CONTEXT_LOST_NOTICE = (
@@ -142,6 +153,9 @@ class AntigravityHarness:
         # What the control plane was last told about sign-in; None until this
         # process tells it anything, since a stale flag can outlive a sandbox.
         self._announced_pending: bool | None = None
+        # Where the wait was announced, so a Stop that arrives after that turn
+        # ended can still report it is over.
+        self._signin_emit: EventSink | None = None
         self.tier: str | None = None
 
     # -- connection -------------------------------------------------------
@@ -330,12 +344,22 @@ class AntigravityHarness:
                     model = self._model(prompt.model)
                     events.model = model
                     started = True
+                elif prompt.sign_in_code:
+                    next_prompt = await self._discard_late_code(prompt, events, emit)
+                    if next_prompt is None:
+                        return TurnOutcome.ok()
+                    prompt = next_prompt
+                    model = self._model(prompt.model)
+                    events.model = model
+                    started = True
                 async with self._lock:
                     try:
                         await self._open_locked()
                     except _SignInRequired:
                         await self._start_sign_in(prompt, events, emit, started=started)
                         return TurnOutcome.ok()
+                    # This prompt runs, so it replaces any request still held for a code.
+                    self._stashed = None
                     if self.session_id and self._session_client is not self._client:
                         # The connection was replaced since the session last ran.
                         if not await self._resume_locked(self.session_id):
@@ -355,7 +379,7 @@ class AntigravityHarness:
                         await emit(event)
                 return await self._prompt(prompt, events, emit, deadline)
         except asyncio.CancelledError:
-            if not await asyncio.shield(self.stop_execution(STOP_TIMEOUT_SECONDS)):
+            if not await asyncio.shield(self._stop_turn(emit)):
                 self.log.error("antigravity.turn.cancel_containment_unconfirmed")
             raise
         except SignInError as error:
@@ -365,19 +389,21 @@ class AntigravityHarness:
         except _InactivityTimeout:
             seconds = self.limits.inactivity_timeout_seconds
             self.log.error("antigravity.turn.inactivity_timeout", timeout_s=seconds)
-            stopped = await self.stop_execution(STOP_TIMEOUT_SECONDS)
+            stopped = await self._stop_turn(emit)
             return TurnOutcome.failed(
                 f"Antigravity produced no output for {seconds:.0f}s."
                 if stopped
                 else "Antigravity process containment could not be confirmed"
             )
         except (AcpTransportError, TimeoutError, OSError, KeyError, TypeError, ValueError):
-            stopped = await self.stop_execution(STOP_TIMEOUT_SECONDS)
+            # The prompt RPC's own timeout never ends before the turn's deadline,
+            # so either expiring means the turn ran out of time. Read before the
+            # cleanup, which can itself outlast what was left of the turn.
+            timed_out = turn_deadline.expired() or asyncio.get_running_loop().time() >= deadline
+            stopped = await self._stop_turn(emit)
             if not stopped:
                 return TurnOutcome.failed("Antigravity process containment could not be confirmed")
-            # The prompt RPC's own timeout never ends before the turn's deadline,
-            # so either expiring means the turn ran out of time.
-            if turn_deadline.expired() or asyncio.get_running_loop().time() >= deadline:
+            if timed_out:
                 self.log.error("antigravity.turn.deadline_exceeded", timeout_s=duration)
                 return TurnOutcome.failed(
                     f"Antigravity did not finish within the turn's {duration:g}s time limit."
@@ -386,7 +412,7 @@ class AntigravityHarness:
                 "Antigravity transport failed; retry to resume the conversation"
             )
         except (AcpRpcError, HarnessStartError) as error:
-            stopped = await self.stop_execution(STOP_TIMEOUT_SECONDS)
+            stopped = await self._stop_turn(emit)
             if not stopped:
                 return TurnOutcome.failed("Antigravity process containment could not be confirmed")
             return TurnOutcome.failed(
@@ -395,7 +421,7 @@ class AntigravityHarness:
                 else "Antigravity rejected the request; retry, or start a new session"
             )
         except Exception:
-            if not await self.stop_execution(STOP_TIMEOUT_SECONDS):
+            if not await self._stop_turn(emit):
                 self.log.error("antigravity.turn.containment_unconfirmed")
             raise
 
@@ -507,24 +533,36 @@ class AntigravityHarness:
     # -- in-session sign-in -------------------------------------------------
 
     async def _start_sign_in(
-        self, prompt: HarnessPrompt, events: AcpTurnEvents, emit: EventSink, *, started: bool
+        self,
+        request: HarnessPrompt | None,
+        events: AcpTurnEvents,
+        emit: EventSink,
+        *,
+        started: bool,
+        preface: str = "",
     ) -> None:
+        """Show a sign-in link, holding ``request`` (if there is one) to run after it."""
         if self._signin is None or not self._signin.waiting:
-            await self._stop_sign_in()
+            # agy saves every login to the same file, so two must never run at once.
+            if not await self._stop_sign_in():
+                raise SignInError(SIGN_IN_NOT_STOPPED)
             self._signin = self._signin_factory(
                 (str(self.config.binary), *login_arguments(self.config.state_dir)),
                 clean_agy_env(self._environ),
                 self.config.workdir,
             )
             self._signin_url = await self._signin.start()
-        self._stashed = prompt
+        self._stashed = request
         self.log.info("antigravity.signin.started")
         if not started:
             await emit(events.start())
         # Sent before the link, so the control plane keeps the owner's code
         # out of the transcript however soon it arrives.
         await self._announce_sign_in(emit, pending=True)
-        for event in events.append_notice(SIGN_IN_PROMPT.format(url=self._signin_url)):
+        link = SIGN_IN_PROMPT.format(
+            url=self._signin_url, request=REQUEST_NOT_HELD if request is None else REQUEST_HELD
+        )
+        for event in events.append_notice(f"{preface}{link}"):
             await emit(event)
         for event in events.finish(None):
             await emit(event)
@@ -535,6 +573,43 @@ class AntigravityHarness:
         if pending or self._announced_pending is not False:
             await emit({"type": "sign_in_pending", "pending": pending})
             self._announced_pending = pending
+            self._signin_emit = emit if pending else None
+
+    async def _discard_late_code(
+        self, prompt: HarnessPrompt, events: AcpTurnEvents, emit: EventSink
+    ) -> HarnessPrompt | None:
+        """A code arrived with no sign-in waiting; returns the held request if it can run.
+
+        The login can end, or its sandbox be replaced, after the owner copied the
+        code. The code is worthless by then but is still not for the model.
+        """
+        await emit(events.start())
+        request = self._stashed
+        async with self._lock:
+            try:
+                await self._open_locked()
+            except _SignInRequired:
+                await self._start_sign_in(
+                    request, events, emit, started=True, preface=LATE_CODE_EXPIRED
+                )
+                return None
+        self._stashed = None
+        if request is None:
+            for event in events.append_notice(LATE_CODE_UNUSED):
+                await emit(event)
+            for event in events.finish(None):
+                await emit(event)
+            return None
+        return self._resume_request(request, prompt)
+
+    @staticmethod
+    def _resume_request(request: HarnessPrompt, prompt: HarnessPrompt) -> HarnessPrompt:
+        """The held request, run in this turn and under this turn's message."""
+        return dataclasses.replace(
+            request,
+            message_id=prompt.message_id,
+            max_duration_seconds=prompt.max_duration_seconds,
+        )
 
     async def _continue_sign_in(
         self, prompt: HarnessPrompt, events: AcpTurnEvents, emit: EventSink
@@ -546,18 +621,22 @@ class AntigravityHarness:
             # Anything else replaces the stashed request and shows the link again.
             await self._start_sign_in(prompt, events, emit, started=True)
             return None
+        # The wait ends here, before the exchange, so an unacknowledged report of
+        # it cannot be replayed once the code is spent. A new link reports anew.
+        await self._announce_sign_in(emit, pending=False)
         try:
             email = await self._signin.complete(prompt.text)
         except SignInError as error:
             self.log.warn("antigravity.signin.failed")
-            await self._stop_sign_in()
-            retry = self._stashed or prompt
-            for event in events.append_notice(f"{error}. Try again with a new link.\n\n"):
-                await emit(event)
-            await self._start_sign_in(retry, events, emit, started=True)
+            await self._start_sign_in(
+                self._stashed,
+                events,
+                emit,
+                started=True,
+                preface=f"{error}. Try again with a new link.\n\n",
+            )
             return None
         await self._stop_sign_in()
-        await self._announce_sign_in(emit, pending=False)
         self.log.info("antigravity.signin.completed")
         saved = await self._save_credential()
         who = f" as {email}" if email else ""
@@ -571,12 +650,7 @@ class AntigravityHarness:
             return None
         for event in events.append_notice(f"{notice}\n\n"):
             await emit(event)
-        # Run the original request in this turn, under this message.
-        return dataclasses.replace(
-            stashed,
-            message_id=prompt.message_id,
-            max_duration_seconds=prompt.max_duration_seconds,
-        )
+        return self._resume_request(stashed, prompt)
 
     async def _save_credential(self) -> str:
         """Save the sign-in to the owner's account; returns a user-facing note on what happened.
@@ -612,7 +686,9 @@ class AntigravityHarness:
         if signin is not None:
             self._unstopped_signins.append(signin)
         for handle in list(self._unstopped_signins):
-            if await handle.stop(timeout_seconds=max(0.0, deadline - loop.time())):
+            stopped = await handle.stop(timeout_seconds=max(0.0, deadline - loop.time()))
+            # A concurrent stop (a Stop during a cancelled turn) may have confirmed it first.
+            if stopped and handle in self._unstopped_signins:
                 self._unstopped_signins.remove(handle)
         if self._unstopped_signins:
             self.log.error(
@@ -625,6 +701,15 @@ class AntigravityHarness:
     # -- stopping -----------------------------------------------------------
 
     async def abort(self) -> bool:
+        if self._signin is not None or self._stashed is not None:
+            # The turn that showed the link has usually ended, so nothing else
+            # would end its login or drop the request it holds.
+            self._stashed = None
+            stopped = await self._stop_sign_in()
+            if self._signin_emit is not None:
+                await self._announce_sign_in(self._signin_emit, pending=False)
+            if not self._turn_active:
+                return stopped
         client = self._client
         if not (client and self.session_id and self._turn_active):
             return False
@@ -650,6 +735,13 @@ class AntigravityHarness:
         if stopped and self._client is client:
             self._client = None
         return stopped and signin_stopped
+
+    async def _stop_turn(self, emit: EventSink) -> bool:
+        """``stop_execution`` for a turn that is ending early, which also ends any wait for a code."""
+        stopped = await self.stop_execution(STOP_TIMEOUT_SECONDS)
+        if self._announced_pending:
+            await self._announce_sign_in(emit, pending=False)
+        return stopped
 
     async def close(self) -> None:
         if not await self.stop_execution(STOP_TIMEOUT_SECONDS):

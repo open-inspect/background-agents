@@ -23,7 +23,7 @@ from sandbox_runtime.harness.antigravity import (
     AntigravityHarnessConfig,
     CredentialUnavailable,
 )
-from sandbox_runtime.harness.antigravity.client import AcpClient
+from sandbox_runtime.harness.antigravity.client import AcpClient, AcpTransportError
 from sandbox_runtime.harness.antigravity.env import (
     clean_agy_env,
     credential_path,
@@ -34,6 +34,7 @@ from sandbox_runtime.harness.antigravity.events import AcpTurnEvents, canonical_
 from sandbox_runtime.harness.antigravity.signin import looks_like_code
 from sandbox_runtime.harness.base import HarnessPrompt, HarnessStartError, PromptLimits
 from sandbox_runtime.managed_mcp import MANAGED_MCP_VERSION
+from sandbox_runtime.process_output import wait_for_process_exit
 
 FAKE_AGY = Path(__file__).with_name("fake_agy.py")
 SECRET = json.dumps({"token": {"refresh_token": "stored"}, "id_token_email": "user@example.com"})
@@ -124,6 +125,25 @@ async def _run(harness, text, message_id="m1", **kwargs):
     return outcome, events
 
 
+def _pending(events):
+    return [event["pending"] for event in events if event["type"] == "sign_in_pending"]
+
+
+def _prompted(frames):
+    """The text of every prompt that reached agy's model."""
+    return [
+        frame["params"]["prompt"][0]["text"]
+        for frame in frames()
+        if frame["method"] == "session/prompt"
+    ]
+
+
+async def _kill_login(harness):
+    process = harness._signin._process
+    process.kill()
+    await wait_for_process_exit(process)
+
+
 def _text(events):
     tokens = [event["content"] for event in events if event["type"] == "token"]
     return tokens[-1] if tokens else ""
@@ -189,8 +209,12 @@ async def test_first_session_signs_in_then_runs_the_stashed_request(tmp_path, ag
         assert first_events[-1]["type"] == "step_finish"
         assert credentials.fetched == []
         # The control plane hears a code is coming before the link is shown.
-        types = [event["type"] for event in first_events]
-        assert types.index("sign_in_pending") < types.index("token")
+        link = next(
+            index
+            for index, event in enumerate(first_events)
+            if event["type"] == "token" and "https://accounts.google.com/" in event["content"]
+        )
+        assert {"type": "sign_in_pending", "pending": True} in first_events[:link]
 
         second, events = await _run(harness, "4/0AfakeAuthorizationCode123", "m2")
     finally:
@@ -233,8 +257,8 @@ async def test_rejected_code_shows_a_new_link_and_keeps_the_request(tmp_path, ag
         assert outcome.success
         assert "Google did not accept that code. Try again with a new link." in _text(events)
         assert "https://accounts.google.com/" in _text(events)
-        # A new link means another code to keep out of the transcript.
-        assert [event["type"] for event in events].count("sign_in_pending") == 1
+        # The spent code ends one wait, and the new link starts another.
+        assert _pending(events) == [False, True]
         outcome, events = await _run(harness, "4/0AsecondAttemptCode1234", "m3")
     finally:
         await harness.close()
@@ -672,3 +696,214 @@ def test_sparse_tool_updates_keep_status_and_output():
         {"sessionUpdate": "tool_call_update", "toolCallId": "c1", "content": replaced}
     )
     assert changed["output"] == "bye"
+
+
+async def test_a_code_for_an_ended_login_is_dropped_and_the_request_kept(tmp_path, agy, frames):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "original request", "m1")
+        await _kill_login(harness)
+        late, events = await _run(harness, "4/0AcodeForTheEndedLogin", "m2", sign_in_code=True)
+        assert late.success
+        assert "That sign-in link expired. Try again with a new link." in _text(events)
+        assert "Open this link" in _text(events)
+        assert _pending(events)[-1] is True
+        done, _ = await _run(harness, "4/0AsecondAttemptCode1234", "m3", sign_in_code=True)
+    finally:
+        await harness.close()
+    assert done.success
+    assert _prompted(frames) == ["original request"]
+
+
+async def test_a_code_reaching_a_new_sandbox_is_dropped_and_asks_for_the_request_again(
+    tmp_path, agy, frames
+):
+    # The sandbox that showed the link, and held the request, is gone.
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        _, events = await _run(harness, "4/0AcodeForTheOldSandbox", "m1", sign_in_code=True)
+        assert "That sign-in link expired. Try again with a new link." in _text(events)
+        assert "Send your request again once you are signed in." in _text(events)
+        assert "Your request runs as soon as" not in _text(events)
+        rejected, _ = await _run(harness, "bad-code-not-accepted-by-google", "m2")
+        assert rejected.success
+        done, events = await _run(harness, "4/0AsecondAttemptCode1234", "m3", sign_in_code=True)
+    finally:
+        await harness.close()
+    assert done.success
+    assert "Signed in to Antigravity as user@example.com." in _text(events)
+    assert _prompted(frames) == []
+
+
+async def test_a_code_sent_once_signed_in_never_reaches_the_model(tmp_path, agy, frames):
+    harness = _harness(tmp_path, agy)
+    try:
+        outcome, events = await _run(harness, "4/0AcodeNobodyNeedsNow", "m1", sign_in_code=True)
+    finally:
+        await harness.close()
+    assert outcome.success
+    assert "already signed in" in _text(events)
+    assert events[-1]["type"] == "step_finish"
+    assert _prompted(frames) == []
+
+
+async def test_receiving_the_code_ends_the_wait_before_the_exchange(tmp_path, agy):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "original request", "m1")
+        seen = []
+        complete = harness._signin.complete
+
+        async def exchange(code):
+            seen.append(list(events))
+            return await complete(code)
+
+        harness._signin.complete = exchange
+        events: list[dict] = []
+
+        async def emit(event):
+            events.append(event)
+
+        await harness.run_prompt(HarnessPrompt("m2", "4/0AfakeAuthorizationCode123"), emit)
+    finally:
+        await harness.close()
+    assert _pending(seen[0]) == [False]
+
+
+async def test_stop_after_the_link_ends_the_login_and_drops_the_request(tmp_path, agy, frames):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        _, events = await _run(harness, "original request", "m1")
+        process = harness._signin._process
+        # The reply finished without a Stop, so the login still waits.
+        assert harness._signin.waiting and _pending(events)[-1] is True
+        assert await harness.abort()
+        assert process.returncode is not None
+        # Told at once, so the next code-shaped message is an ordinary prompt.
+        assert _pending(events)[-1] is False
+        _, later = await _run(harness, "4/0AfakeAuthorizationCode123", "m2", sign_in_code=True)
+        assert "Send your request again once you are signed in." in _text(later)
+    finally:
+        await harness.close()
+    assert _prompted(frames) == []
+
+
+async def test_a_newer_prompt_that_runs_replaces_the_held_request(tmp_path, agy, frames):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "original request", "m1")
+        await _kill_login(harness)
+        # The account became usable some other way, so this prompt needs no link.
+        harness._credential_file.parent.mkdir(parents=True, exist_ok=True)
+        harness._credential_file.write_text("{}")
+        newer = asyncio.create_task(_run(harness, "slow newer request", "m2"))
+        while not harness._turn_active:
+            await asyncio.sleep(0.01)
+        # Stop reaches the running turn, not the sign-in that is long over.
+        assert await harness.abort()
+        outcome, _ = await asyncio.wait_for(newer, 3)
+        assert outcome.cancelled
+        _, events = await _run(harness, "4/0AcodeForTheEndedLogin", "m3", sign_in_code=True)
+        assert "already signed in" in _text(events)
+    finally:
+        await harness.close()
+    assert _prompted(frames) == ["slow newer request"]
+
+
+async def test_stop_with_nothing_running_is_a_no_op(tmp_path, agy):
+    harness = _harness(tmp_path, agy)
+    try:
+        assert not await harness.abort()
+        await _run(harness, "hello")
+        assert not await harness.abort()
+    finally:
+        await harness.close()
+
+
+async def test_cancelling_a_sign_in_turn_reports_the_wait_is_over(tmp_path, agy):
+    harness = _harness(tmp_path, agy, managed=False)
+    events: list[dict] = []
+    reached = asyncio.Event()
+
+    async def emit(event):
+        events.append(event)
+        if event["type"] == "token" and "Open this link" in event["content"]:
+            reached.set()
+            await asyncio.sleep(60)
+
+    try:
+        turn = asyncio.create_task(harness.run_prompt(HarnessPrompt("m1", "request"), emit))
+        await asyncio.wait_for(reached.wait(), 10)
+        turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+    finally:
+        await harness.close()
+    assert _pending(events)[-1] is False
+
+
+async def test_no_second_login_starts_while_the_first_cannot_be_stopped(tmp_path, agy):
+    harness = _harness(tmp_path, agy, managed=False)
+    started = []
+    factory = harness._signin_factory
+
+    def counting_factory(*args):
+        started.append(args)
+        return factory(*args)
+
+    harness._signin_factory = counting_factory
+    try:
+        await _run(harness, "original request", "m1")
+        signin = harness._signin
+        real_stop = signin.stop
+
+        async def stuck_stop(timeout_seconds):
+            return False
+
+        signin.stop = stuck_stop
+        outcome, _ = await _run(harness, "bad-code-not-accepted-by-google", "m2")
+        assert not outcome.success
+        assert "could not be stopped" in outcome.error
+        assert len(started) == 1 and harness._unstopped_signins == [signin]
+
+        signin.stop = real_stop
+        outcome, events = await _run(harness, "try again", "m3")
+        assert outcome.success and "Open this link" in _text(events)
+        assert len(started) == 2 and harness._unstopped_signins == []
+    finally:
+        await harness.close()
+
+
+async def test_concurrent_stops_of_one_login_both_succeed(tmp_path, agy):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "original request", "m1")
+        assert await asyncio.gather(harness.stop_execution(5), harness.stop_execution(5)) == [
+            True,
+            True,
+        ]
+        assert harness._unstopped_signins == []
+    finally:
+        await harness.close()
+
+
+async def test_a_transport_failure_is_not_a_timeout_because_cleanup_ran_late(tmp_path, agy):
+    harness = _harness(tmp_path, agy)
+    real_stop = harness.stop_execution
+    budget = 1.5
+
+    async def late_stop(timeout_seconds):
+        await asyncio.sleep(budget)
+        return await real_stop(timeout_seconds)
+
+    async def broken_prompt(*args):
+        raise AcpTransportError("agy went away")
+
+    try:
+        harness._prompt = broken_prompt
+        harness.stop_execution = late_stop
+        outcome, _ = await _run(harness, "hello", max_duration_seconds=budget)
+    finally:
+        harness.stop_execution = real_stop
+        await harness.close()
+    assert outcome.error == "Antigravity transport failed; retry to resume the conversation"
