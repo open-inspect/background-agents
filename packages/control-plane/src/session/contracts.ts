@@ -75,8 +75,8 @@ export const sessionTraceExportSchema = z.discriminatedUnion("ok", [
 ]);
 export type SessionTraceExport = z.infer<typeof sessionTraceExportSchema>;
 
-/** `GET /internal/prompt-request?clientRequestId=…` response. */
-export const promptRequestLookupSchema = z.object({ queued: z.boolean() });
+/** `prompt-request?clientRequestId=…` response: the message that request queued, or null. */
+export const promptRequestLookupSchema = z.object({ messageId: z.string().nullable() });
 export type PromptRequestLookup = z.infer<typeof promptRequestLookupSchema>;
 
 /** The outcome set of `/internal/expire-sandbox`; see `SandboxExpiryOutcome`. */

@@ -173,6 +173,7 @@ separate accounts remain possible and require an administrator to merge them.
 | `/sessions/:id/artifacts`       | GET       | List artifacts                       |
 | `/sessions/:id/participants`    | GET       | List runtime participants            |
 | `/sessions/:id/messages`        | GET       | List messages                        |
+| `/sessions/:id/prompt-request`  | GET       | Find a prompt by its request ID      |
 | `/sessions/:id/pr`              | POST      | Create pull request                  |
 | `/sessions/:id/scm-credentials` | POST      | Broker sandbox git credentials       |
 | `/sessions/:id/ws-token`        | POST      | Generate WebSocket token             |
@@ -197,6 +198,20 @@ callers may send `web`, `slack`, `linear`, `extension`, or `github`. `automation
 minted only on internal paths and are rejected with 400, because a prompt's source decides who opens
 its pull request: the GitHub App for an `automation` prompt, otherwise the prompting user's OAuth
 identity when available, falling back to the App.
+
+`clientRequestId` (1 to 128 characters, unique within the session) makes a prompt safe to send again
+when its response was lost. The first request queues the prompt. A repeat, however late, queues
+nothing and answers 200 with the original `messageId` and `deduplicated: true`, even once the
+session is archived or refuses new prompts. The repeat must come from the same author with the same
+content, model, reasoning effort, and attachments; otherwise it is refused with 409 and
+`PROMPT_REQUEST_CONFLICT`. An ID is forgotten if a person cancels its prompt before it starts, so a
+repeat then queues it again. Prompts waiting together can be delivered in one turn: the `messageId`
+stays the one first returned, and `GET /sessions/:id/messages` lists it under `batchedMessages` of
+the message that delivers it.
+
+`GET /sessions/:id/prompt-request?clientRequestId=…` answers `{ "messageId": … }`, null when the
+session holds no prompt under that ID. An older deployment ignores `clientRequestId` and would queue
+a repeat twice; it answers 404 on this route, so call it before relying on a repeat.
 
 ### Create PR Payload
 
@@ -884,7 +899,7 @@ Two independent checks bound what a token can do, and both must pass:
 Most routes that accept tokens today are the ones the MCP server's tools use.
 `router.policy.test.ts` pins the full list, so adding to it is a visible change:
 
-- reading sessions: `GET /sessions` and `/sessions/:id{,/events,/messages,/diff}`
+- reading sessions: `GET /sessions` and `/sessions/:id{,/events,/messages,/prompt-request,/diff}`
 - downloading a session's screenshots and recordings: `GET /sessions/:id/media/:artifactId`, which
   no MCP tool uses
 - creating a session (`POST /sessions`) and prompting one (`POST /sessions/:id/prompt`)

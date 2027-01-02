@@ -139,9 +139,9 @@ export class MessageService {
     return this.deps.messageQueue.enqueuePromptFromApi(request);
   }
 
-  /** Whether the session queued a prompt under this clientRequestId. */
-  hasPromptRequest(clientRequestId: string): boolean {
-    return this.deps.repository.findPromptRequest(clientRequestId) !== null;
+  /** The message ID first returned for the prompt queued under this clientRequestId, or null. */
+  findPromptRequestMessageId(clientRequestId: string): string | null {
+    return this.deps.repository.findPromptRequest(clientRequestId)?.messageId ?? null;
   }
 
   async stop(): Promise<{ status: "stopping" }> {

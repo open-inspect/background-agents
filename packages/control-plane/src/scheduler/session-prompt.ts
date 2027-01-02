@@ -83,7 +83,7 @@ export async function isSessionPromptRequestQueued(
     `?clientRequestId=${encodeURIComponent(clientRequestId)}`
   );
   if (!response.ok) throw new Error(`Prompt request lookup failed with status ${response.status}`);
-  return promptRequestLookupSchema.parse(await response.json()).queued;
+  return promptRequestLookupSchema.parse(await response.json()).messageId !== null;
 }
 
 async function rejectionCode(response: Response): Promise<string | null> {

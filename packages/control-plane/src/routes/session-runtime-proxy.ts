@@ -470,6 +470,19 @@ sessionRuntimeProxyRoutes.get(
       simpleProxy({ internalPath: SessionInternalPaths.messages, forwardSearch: true })
     )
 );
+sessionRuntimeProxyRoutes.get(
+  "/sessions/:id/prompt-request",
+  admit({
+    ...GITHUB_USER_OR_SERVICE_ROUTE,
+    authorization: requireSession("read"),
+    personalAccessTokens: "accept",
+  }),
+  (c) =>
+    dispatchSession(
+      c,
+      simpleProxy({ internalPath: SessionInternalPaths.promptRequest, forwardSearch: true })
+    )
+);
 sessionRuntimeProxyRoutes.post(
   "/sessions/:id/pr",
   admit({

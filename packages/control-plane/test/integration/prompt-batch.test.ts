@@ -16,6 +16,7 @@ import {
   openSandboxWs,
   queryDO,
   seedSandboxAuth,
+  serviceFetch,
 } from "./helpers";
 import { runInSessionDO } from "./session-do-access";
 
@@ -100,7 +101,7 @@ async function busySession() {
   const firstDispatch = collectMessages(sandboxWs, { until: (m) => m.type === "prompt" });
   const first = await prompt("First prompt");
   await firstDispatch;
-  return { stub, sandboxWs, prompt, autofix, completeAndTakeNext, firstId: first.messageId };
+  return { name, stub, sandboxWs, prompt, autofix, completeAndTakeNext, firstId: first.messageId };
 }
 
 function feedback(
@@ -198,28 +199,37 @@ describe("auto-merge", () => {
     await closeWebSocket(s.sandboxWs);
   });
 
-  it("resolves a retried request absorbed into a batch to the batch's lead", async () => {
+  it("keeps a request's message ID stable once its prompt is absorbed into a batch", async () => {
     const s = await busySession();
-    const b = await s.prompt("Second", { clientRequestId: "req-b" });
-    await s.prompt("Third", { clientRequestId: "req-c" });
-    await s.completeAndTakeNext(s.firstId);
+    const request = (path: string, body?: Record<string, unknown>) =>
+      serviceFetch(`https://test.local/sessions/${s.name}/${path}`, {
+        as: { userId: OWNER, role: "member" },
+        ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+      });
+    const send = async (content: string, clientRequestId: string) => {
+      const response = await request("prompt", { content, clientRequestId });
+      expect(response.status).toBe(200);
+      return response.json<{ messageId: string; deduplicated: boolean }>();
+    };
+    const b = await send("Second", "req-b");
+    const c = await send("Third", "req-c");
+    const batch = await s.completeAndTakeNext(s.firstId);
+    expect(batch?.messageId).toBe(b.messageId);
+    expect(batch?.content).toMatch(/Second[\s\S]*Third/);
 
-    const retried = await s.prompt("Third", { clientRequestId: "req-c" });
-    expect(retried).toMatchObject({ messageId: b.messageId, deduplicated: true });
+    expect(await send("Third", "req-c")).toMatchObject({
+      messageId: c.messageId,
+      deduplicated: true,
+    });
+    const lookup = await request("prompt-request?clientRequestId=req-c");
+    expect(await lookup.json()).toEqual({ messageId: c.messageId });
     expect(
       await queryDO<{ count: number }>(s.stub, `SELECT COUNT(*) AS count FROM messages`)
     ).toEqual([{ count: 2 }]);
 
-    const conflicting = await s.stub.fetch("http://internal/internal/prompt", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        content: "Something else",
-        authorId: OWNER,
-        canonicalUserId: OWNER,
-        source: "web",
-        clientRequestId: "req-c",
-      }),
+    const conflicting = await request("prompt", {
+      content: "Something else",
+      clientRequestId: "req-c",
     });
     expect(conflicting.status).toBe(409);
     await closeWebSocket(s.sandboxWs);
@@ -382,7 +392,8 @@ describe("batch claim storage", () => {
         { message_id: "lead" },
       ]);
       expect(messages.findPromptRequest("req-follower")).toEqual({
-        messageId: "lead",
+        messageId: "follower",
+        deliveringMessageId: "lead",
         authorId,
         requestFingerprint: "fp-follower",
       });

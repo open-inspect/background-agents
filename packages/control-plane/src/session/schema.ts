@@ -59,7 +59,7 @@ const TERMINAL_MESSAGE_PROJECTION_TABLE_SQL = `CREATE TABLE IF NOT EXISTS termin
 /**
  * The original messages a batched turn delivers, the lead's included (position 0). The lead's
  * `messages` row carries the merged prompt; absorbed rows are deleted, and their identities stay
- * here so a retried request or webhook resolves to the lead instead of queueing twice. Only
+ * here so a retried request or webhook is recognized instead of queueing twice. Only
  * absorbed members carry dedupe and attempt-limit keys: the lead's live on its own row.
  */
 const MESSAGE_BATCH_MEMBERS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS message_batch_members (
