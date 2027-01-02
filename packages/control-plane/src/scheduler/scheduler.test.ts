@@ -354,7 +354,8 @@ function createMockSessionStub({ firstPromptQueued = false } = {}): SessionStub 
       if (path === "/internal/init") return Response.json({ status: "ok" });
       if (path === "/internal/prompt")
         return Response.json({ messageId: "msg-1", status: "queued" });
-      if (path === "/internal/prompt-request") return Response.json({ queued: firstPromptQueued });
+      if (path === "/internal/prompt-request")
+        return Response.json({ messageId: firstPromptQueued ? "msg-first" : null });
       return new Response("Not Found", { status: 404 });
     }),
   } as never;

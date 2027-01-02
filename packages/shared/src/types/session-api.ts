@@ -5,7 +5,7 @@ import { sessionSkillSelectionSchema } from "./skills";
 import { artifactTypeSchema, type AgentResponse, type StoredFileArtifactType } from "./artifacts";
 import { sessionRepositoriesInputSchema } from "./repositories";
 import type { EventResponse } from "./sandbox-events";
-import { MAX_WEB_PROMPT_CHARS, promptContentSchema } from "./prompts";
+import { clientRequestIdSchema, MAX_WEB_PROMPT_CHARS, promptContentSchema } from "./prompts";
 import { modelProviderSelectionsSchema } from "./provider-accounts";
 import { sessionVisibilitySchema } from "./teams";
 import {
@@ -161,6 +161,8 @@ export const sendPromptRequestSchema = z
     reasoningEffort: z.string().optional(),
     attachments: z.unknown().optional(),
     callbackContext: z.unknown().optional(),
+    /** Names this prompt within its session, so repeating the request queues it only once. */
+    clientRequestId: clientRequestIdSchema.optional(),
   })
   .refine(
     (prompt) =>

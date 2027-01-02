@@ -91,7 +91,7 @@ export class MessagesHandler {
       return Response.json({ error: "clientRequestId is required" }, { status: 400 });
     }
     return Response.json({
-      queued: this.messageService.hasPromptRequest(clientRequestId),
+      messageId: this.messageService.findPromptRequestMessageId(clientRequestId),
     } satisfies PromptRequestLookup);
   }
 

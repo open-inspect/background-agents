@@ -991,15 +991,16 @@ export class SessionMessageQueue {
   async enqueuePromptFromApi(
     data: EnqueuePromptRequest
   ): Promise<{ messageId: string; status: "queued"; deduplicated: boolean }> {
-    this.assertPromptableSession();
-    this.assertSandboxAcceptingPrompts();
     // A request id naming a prompt already queued is answered by enqueuePromptCore's
-    // idempotency lookup, whatever the budget or capacity is now. New work is refused
-    // here, before any participant changes.
+    // idempotency lookup, whatever the session, budget, or capacity is now: a refusal would
+    // tell the caller that the prompt never arrived. New work is refused here, before any
+    // participant changes.
     const requested = data.clientRequestId
       ? this.messageRepository.findPromptRequest(data.clientRequestId)
       : null;
     if (!requested) {
+      this.assertPromptableSession();
+      this.assertSandboxAcceptingPrompts();
       this.assertBudgetAvailable();
       this.assertQueueCapacity();
     }
@@ -1067,7 +1068,7 @@ export class SessionMessageQueue {
       });
       return {
         messageId: existing.messageId,
-        position: this.messageRepository.getUnfinishedMessagePosition(existing.messageId),
+        position: this.messageRepository.getUnfinishedMessagePosition(existing.deliveringMessageId),
         deduplicated: true,
       };
     }
@@ -1124,13 +1125,13 @@ export class SessionMessageQueue {
     // race between them. The fingerprint hash above is a non-storage await: a
     // cancel or archive can land while this request is suspended, so the
     // session is read after it, not before.
-    this.assertPromptableSession();
-    this.assertSandboxAcceptingPrompts();
     const queueDepthBefore = this.messageRepository.getPendingOrProcessingCount();
     // Also rechecked after the policy await: a concurrent identical request may
     // have been inserted while this one was suspended.
     const raced = this.findDuplicatePrompt(data, requestFingerprint);
     if (raced) return raced;
+    this.assertPromptableSession();
+    this.assertSandboxAcceptingPrompts();
     this.assertBudgetAvailable();
     this.assertQueueCapacity(queueDepthBefore);
     const resolvedAttachments = resolveSessionAttachments(
