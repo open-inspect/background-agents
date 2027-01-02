@@ -1,40 +1,43 @@
 /**
  * The Daytona resources one environment image build owns: the temporary
- * source sandbox its setup hook runs in, and the snapshot captured from it.
+ * source sandbox its setup hook runs in, and the image captured from it.
  *
- * Daytona's container capture preserves the container's configuration —
- * environment included — so nothing the build needs may ride the source's
- * create request. The source is created dormant instead, its id is bound, and
- * only then is the build launched over the toolbox's stdin channel.
+ * Nothing the build needs may ride the source's create request, because the
+ * build must not run before its sandbox id is bound, and its secrets must not
+ * reach the image. The source is created dormant instead, its id is bound,
+ * and only then is the build launched over the toolbox's stdin channel.
  *
  * Every read a destructive call depends on verifies ownership from the build's
- * labels first: a provider-side name can be reused, and a resource recovered
- * by name is only ever acted on when its labels name this framework and this
- * build.
+ * labels first: a resource recovered by a search is only ever acted on when
+ * its labels name this framework and this build.
  */
 
+import type { SandboxResources } from "@open-inspect/shared/types/integrations";
 import { createLogger } from "../logger";
 import type { SourceControlProviderName } from "../source-control";
 import {
   classifyDaytonaError,
-  getDaytonaSnapshot,
+  createDaytonaSandbox,
+  DAYTONA_START_BUDGET_MS,
+  DAYTONA_START_TIMEOUT_SECONDS,
+  daytonaResources,
+  isDaytonaUnavailable,
+  isLostDaytonaResponse,
   LIFECYCLE_POLL_INTERVAL_MS,
+  waitUntilDaytonaSandboxRuns,
 } from "../sandbox/daytona-lifecycle";
 import type {
-  DaytonaCreateSandboxParams,
+  DaytonaImageResponse,
   DaytonaRestClient,
   DaytonaSandboxResponse,
-  DaytonaSandboxState,
-  DaytonaSnapshotResponse,
-  DaytonaToolboxTarget,
 } from "../sandbox/daytona-rest-client";
 import {
   DaytonaApiError,
   DaytonaNotFoundError,
   daytonaBuildResourceName,
+  daytonaToolboxTarget,
   delayUnlessCancelled,
-  parseDaytonaSandboxState,
-  parseDaytonaSnapshotState,
+  isDaytonaV0Id,
 } from "../sandbox/daytona-rest-client";
 import {
   DEFERRED_START_ENV_VAR,
@@ -51,47 +54,23 @@ const log = createLogger("image-builds:daytona");
 // Constants
 // ---------------------------------------------------------------------------
 
-const SECONDS_PER_MINUTE = 60;
-const MS_PER_MINUTE = 60_000;
-
-/** The one process session a build source ever opens. */
-const BUILD_PROCESS_SESSION_ID = "oi-build";
-
 /**
  * The launch command. Static and secret-free by construction: everything the
- * build needs arrives on the command's stdin, which Daytona is asked not to
- * echo into its command log.
+ * build needs arrives on the command's stdin. Its output goes to `/run`, which
+ * is in memory: Daytona keeps the output of a process on the sandbox's disk
+ * otherwise, and a capture would copy a setup hook's output into the image.
  */
-const IMAGE_BUILD_LAUNCH_COMMAND = `python -m sandbox_runtime.entrypoint ${IMAGE_BUILD_CONTEXT_START_ARGUMENT}`;
+const IMAGE_BUILD_LAUNCH_COMMAND = `exec python -m sandbox_runtime.entrypoint ${IMAGE_BUILD_CONTEXT_START_ARGUMENT} > /run/oi-image-build.log 2>&1`;
 
 /** Wire version of the launch context (sandbox_runtime/image_build_context_start.py). */
 const IMAGE_BUILD_CONTEXT_VERSION = 1;
 
-/**
- * Wall-clock end of a build source's hard TTL, recorded as a label so
- * finalization can bound its capture deadline by the lifetime of the sandbox
- * it must capture — without depending on a create response it may never have
- * seen.
- */
-export const BUILD_EXPIRES_AT_LABEL = "openinspect_expires_at";
-
-/** Daytona reads 0 as "the maximum interval", which is what a build source wants. */
-const MAX_AUTO_ARCHIVE_INTERVAL = 0;
-
-const BUILD_START_TIMEOUT_MS = 120_000;
 /** Long enough for the launcher to reject an unusable context and exit. */
 const BUILD_LAUNCH_SETTLE_MS = 3_000;
-const BUILD_STOP_TIMEOUT_MS = 60_000;
+/** How long a capture is asked for before its request counts as failed or lost. */
+const CAPTURE_REQUEST_TIMEOUT_MS = 60_000;
 /** Deletion is asynchronous; this is how long one cleanup attempt watches it. */
 const CLEANUP_POLL_TIMEOUT_MS = 30_000;
-
-/** States a sandbox never leaves for a state anything can be done from. */
-const TERMINAL_SANDBOX_STATES = new Set<DaytonaSandboxState>([
-  "destroyed",
-  "destroying",
-  "error",
-  "build_failed",
-]);
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -99,6 +78,11 @@ const TERMINAL_SANDBOX_STATES = new Set<DaytonaSandboxState>([
 
 export interface DaytonaImageBuildResourcesConfig {
   scmProvider: SourceControlProviderName;
+}
+
+/** A build trigger with the scope's resource request, which sizes the build sandbox. */
+export interface DaytonaImageBuildTriggerConfig extends ImageBuildProviderTriggerConfig {
+  resources?: SandboxResources;
 }
 
 // ---------------------------------------------------------------------------
@@ -114,81 +98,71 @@ export class DaytonaImageBuildResources {
   /**
    * Start a Daytona image build.
    *
-   * Daytona's container capture preserves the container's configuration —
-   * environment included — so nothing secret may ride the create request.
-   * The source is created dormant instead (`OI_DEFERRED_START`), which makes
-   * the create safe to issue before anything is bound; its id is bound; and
-   * only then is the build launched, over the toolbox's stdin channel, with
-   * the whole build context in one line the provider is asked not to echo.
+   * The source is created dormant (`OI_DEFERRED_START`), which makes the
+   * create safe to issue before anything is bound; its id is bound; and only
+   * then is the build launched, with the whole build context in one line on
+   * the launcher's stdin.
    *
    * Ordering is the contract: nothing repository-shaped runs before the bind,
    * so a build that reports completion is always a build whose row names the
    * sandbox that reported it.
    */
-  async triggerImageBuild(config: ImageBuildProviderTriggerConfig): Promise<void> {
+  async triggerImageBuild(config: DaytonaImageBuildTriggerConfig): Promise<void> {
     const identity = imageBuildSandboxIdentity(config, Date.now());
     const sourceName = await daytonaBuildResourceName("source", config.buildId);
-    const ttlMinutes = Math.ceil(config.providerSessionTimeoutSeconds / SECONDS_PER_MINUTE);
-    const expiresAt = Date.now() + ttlMinutes * MS_PER_MINUTE;
+    const deadlineAtMs = Date.now() + DAYTONA_START_BUDGET_MS;
 
     try {
-      const params: DaytonaCreateSandboxParams = {
+      const created = await createDaytonaSandbox(this.client, deadlineAtMs, {
         name: sourceName,
-        snapshot: this.client.requireBaseSnapshot(),
-        // The only two values a capture may inherit: neither is secret, and
-        // the launcher clears the dormant marker before the build composes.
+        image: this.client.requireBaseSnapshot(),
+        idempotency_key: sourceName,
+        // Neither value is secret, and the launcher clears the dormant marker
+        // before the build composes.
         env: { [DEFERRED_START_ENV_VAR]: "true", PYTHONUNBUFFERED: "1" },
-        labels: { ...identity.labels, [BUILD_EXPIRES_AT_LABEL]: String(expiresAt) },
-        // A long quiet setup hook must not look idle, and a stopped source
-        // must survive until finalization captures it: no auto-stop, and the
-        // longest archive interval the deployment allows. The hard TTL is
-        // what ends this sandbox.
-        autoStopInterval: 0,
-        autoArchiveInterval: MAX_AUTO_ARCHIVE_INTERVAL,
-        ttlMinutes,
-        public: false,
-      };
-      if (this.client.config.target) {
-        params.target = this.client.config.target;
-      }
-
-      const created = await this.client.createSandbox(params);
+        labels: identity.labels,
+        ...daytonaResources(config.resources),
+        ...(this.client.config.target ? { region_id: this.client.config.target } : {}),
+        // Captured while it runs and never started again. A long quiet setup
+        // hook must not look idle, so its lifetime is all that ends it.
+        persistent: false,
+        lifecycle_policy: {
+          timeout_seconds: config.providerSessionTimeoutSeconds,
+          on_timeout: "delete",
+          idle_expiry_seconds: -1,
+          wake_on_request: false,
+        },
+        create_timeout_seconds: DAYTONA_START_TIMEOUT_SECONDS,
+      });
       // Reject a hostile or empty id BEFORE binding it: the id is persisted
       // as the build's provider session and addressed in toolbox paths.
       assertSafeProviderSessionId(created.id);
       await config.onProviderSessionCreated(created.id);
 
-      const started = await this.awaitSandboxState(created.id, "started", BUILD_START_TIMEOUT_MS);
-      const target: DaytonaToolboxTarget = {
-        sandboxId: created.id,
-        baseUrl: await this.client.resolveToolboxBaseUrl(created.id, { sandbox: started }),
-      };
-      await this.client.createProcessSession(target, BUILD_PROCESS_SESSION_ID);
-      const command = await this.client.executeSessionCommand(
+      const running =
+        created.status === "running"
+          ? created
+          : await waitUntilDaytonaSandboxRuns(this.client, created.id, deadlineAtMs);
+      const target = daytonaToolboxTarget(running);
+      const launcher = await this.client.startProcess(target, IMAGE_BUILD_LAUNCH_COMMAND);
+      await this.client.writeProcessInput(
         target,
-        BUILD_PROCESS_SESSION_ID,
-        IMAGE_BUILD_LAUNCH_COMMAND
-      );
-      await this.client.sendSessionCommandInput(
-        target,
-        BUILD_PROCESS_SESSION_ID,
-        command.cmdId,
+        launcher.id,
         buildLaunchContextLine(config, created.id, identity.sandboxId, this.cloneIdentity())
       );
 
       // The launcher rejects an unusable context before it composes anything,
-      // and exits. Give it a moment, then read the exit status: a build that
-      // already refused its own launch must fail the trigger rather than be
-      // waited on until the callback times out.
-      await delayUnlessCancelled(BUILD_LAUNCH_SETTLE_MS);
-      const launched = await this.client.getSessionCommand(
+      // and exits. Watch it for a moment: a build that already refused its own
+      // launch must fail the trigger rather than be waited on until the
+      // callback times out.
+      const { exitCode } = await this.client.waitForProcess(
         target,
-        BUILD_PROCESS_SESSION_ID,
-        command.cmdId
+        launcher.id,
+        BUILD_LAUNCH_SETTLE_MS
       );
-      if (typeof launched.exitCode === "number" && launched.exitCode !== 0) {
+      if (typeof exitCode === "number" && exitCode !== 0) {
         throw new SandboxProviderError(
-          `Daytona image-build launcher exited ${launched.exitCode}`,
+          `Daytona image-build launcher exited ${exitCode}`,
           "permanent"
         );
       }
@@ -206,75 +180,70 @@ export class DaytonaImageBuildResources {
       // before deleting the source. A fast build may already be finalizing when
       // this probe fails, or when a delivered stdin request loses its response.
       // Unbound creates remain recoverable through the durable create intent.
-      if (error instanceof SandboxProviderError) throw error;
       throw classifyDaytonaError("Failed to trigger Daytona image build", error);
     }
   }
 
   /**
-   * Bring a build source to `stopped`, the only state Daytona captures from.
+   * Ask Daytona to capture a running source's disk as `imageName`.
    *
-   * Reports back rather than throwing when the sandbox is merely still
-   * stopping: that is a pending finalization, not a failure. A source that
-   * has reached a terminal state can never be captured, and says so.
+   * Acceptance is not an artifact: only an image lookup can say whether the
+   * capture completed. Image names are unique and only this build ever asks
+   * for this one, so a lost request is safe to repeat, and a name that is
+   * taken says that an earlier one got through.
    */
-  async stopBuildSandboxForCapture(
+  async captureBuildImage(
     providerSessionId: string,
+    imageName: string,
     signal?: AbortSignal
-  ): Promise<"stopped" | "stopping"> {
-    const sandbox = await this.client.getSandbox(providerSessionId, signal);
-    const state = parseDaytonaSandboxState(sandbox.state);
-    if (state === "stopped") return "stopped";
-    if (TERMINAL_SANDBOX_STATES.has(state)) {
-      throw new SandboxProviderError(
-        `Daytona build sandbox is ${state} and can no longer be captured`,
-        "permanent"
-      );
+  ): Promise<void> {
+    const deadline = Date.now() + CAPTURE_REQUEST_TIMEOUT_MS;
+    let lost: unknown;
+    for (;;) {
+      try {
+        await this.client.captureImage(providerSessionId, imageName, signal);
+        return;
+      } catch (error) {
+        const code = error instanceof DaytonaApiError ? error.code : undefined;
+        if (code === "IMAGE_NAME_TAKEN") return;
+        if (isLostDaytonaResponse(error)) lost ??= error;
+        const repeatable =
+          isDaytonaUnavailable(error) ||
+          code === "DISK_NOT_READY" ||
+          code === "SANDBOX_TRANSITION_IN_PROGRESS";
+        // A refusal says nothing about an earlier request whose answer got lost.
+        if (!repeatable || Date.now() >= deadline) throw lost ?? error;
+      }
+      await delayUnlessCancelled(LIFECYCLE_POLL_INTERVAL_MS, signal);
     }
-    if (state !== "stopping") {
-      await this.client.stopSandbox(providerSessionId, signal);
-    }
-    return (await this.pollSandboxState(
-      providerSessionId,
-      "stopped",
-      BUILD_STOP_TIMEOUT_MS,
-      signal
-    ))
-      ? "stopped"
-      : "stopping";
   }
 
   /**
-   * Ask Daytona to capture a stopped source's filesystem under `snapshotName`.
-   *
-   * Acceptance is not an artifact: the response is the source sandbox, and
-   * only a snapshot lookup can say whether the capture produced anything. A
-   * name that already exists is accepted too — the caller reserved it, so
-   * reconciling it is exactly the right next step.
+   * The image a build captured as `imageName`, or null when there is none.
+   * Naming the source too is what proves that the image is this build's.
    */
-  async captureBuildSnapshot(
+  async findBuildImage(
+    imageName: string,
     providerSessionId: string,
-    snapshotName: string,
     signal?: AbortSignal
-  ): Promise<void> {
-    try {
-      await this.client.createSandboxSnapshot(
-        providerSessionId,
-        { name: snapshotName, includeMemory: false },
-        signal
-      );
-    } catch (error) {
-      if (error instanceof DaytonaApiError && error.status === 409) return;
-      throw error;
-    }
+  ): Promise<DaytonaImageResponse | null> {
+    // Nothing was ever captured on v2 from a build that ran on Daytona v0.
+    if (isDaytonaV0Id(providerSessionId)) return null;
+    const [image] = await this.client.searchImages(
+      { name: imageName, sandbox_id: providerSessionId },
+      signal
+    );
+    return image ?? null;
   }
 
-  /** The snapshot under `nameOrId`, or null when the provider has none. */
-  async getBuildSnapshot(
-    nameOrId: string,
-    signal?: AbortSignal
-  ): Promise<DaytonaSnapshotResponse | null> {
-    return await getDaytonaSnapshot(this.client, nameOrId, signal);
+  /** The image under `nameOrId`, or null when the provider has none. */
+  async getImage(nameOrId: string, signal?: AbortSignal): Promise<DaytonaImageResponse | null> {
+    try {
+      return await this.client.getImage(nameOrId, signal);
+    } catch (error) {
+      if (error instanceof DaytonaNotFoundError) return null;
+      throw error;
+    }
   }
 
   /**
@@ -293,6 +262,8 @@ export class DaytonaImageBuildResources {
       if (error instanceof DaytonaNotFoundError) return null;
       throw error;
     }
+    // A deleted sandbox stays readable for a while.
+    if (sandbox.status === "deleted") return null;
     if (!ownsBuildSource(sandbox, expectedBuildId)) {
       throw new SandboxProviderError(
         "Daytona sandbox does not carry this build's ownership labels",
@@ -303,24 +274,16 @@ export class DaytonaImageBuildResources {
   }
 
   /**
-   * Find a build's source sandbox by the name reserved for it, for a create
-   * whose response never arrived. Ownership is checked before the caller is
-   * told anything: a name collision must never hand back someone else's
-   * sandbox for deletion.
+   * Find a build's source sandbox by its ownership labels, for a create whose
+   * response never arrived. The index can still list a sandbox that is gone,
+   * so a match is read again before the caller is told anything.
    */
-  async findBuildSandboxByName(
+  async findBuildSandbox(
     buildId: string,
     signal?: AbortSignal
   ): Promise<DaytonaSandboxResponse | null> {
-    const name = await daytonaBuildResourceName("source", buildId);
-    let sandbox: DaytonaSandboxResponse;
-    try {
-      sandbox = await this.client.getSandbox(name, signal);
-    } catch (error) {
-      if (error instanceof DaytonaNotFoundError) return null;
-      throw error;
-    }
-    return ownsBuildSource(sandbox, buildId) ? sandbox : null;
+    const [match] = await this.client.findSandboxesByLabels(ownershipLabels(buildId), signal);
+    return match ? await this.getBuildSandbox(match.id, buildId, signal) : null;
   }
 
   /**
@@ -329,7 +292,7 @@ export class DaytonaImageBuildResources {
    * Ownership is verified against the build labels before anything
    * destructive happens, and deletion is observed to completion: Daytona's
    * delete is asynchronous, so HTTP acceptance is not reclamation. A source
-   * still destroying when the budget runs out leaves the obligation pending
+   * still being deleted when the budget runs out leaves the obligation pending
    * rather than reporting a teardown that has not happened.
    */
   async deleteBuildSandbox(
@@ -337,150 +300,68 @@ export class DaytonaImageBuildResources {
     expectedBuildId: string,
     signal?: AbortSignal
   ): Promise<void> {
-    const sandbox = await this.getBuildSandbox(providerSessionId, expectedBuildId, signal);
-    if (!sandbox) return;
-
-    const state = parseDaytonaSandboxState(sandbox.state);
-    if (state === "destroyed") return;
-    if (state !== "destroying") {
-      try {
-        await this.client.deleteSandbox(providerSessionId, signal);
-      } catch (error) {
-        if (!(error instanceof DaytonaNotFoundError)) throw error;
-        return;
-      }
+    if (!(await this.getBuildSandbox(providerSessionId, expectedBuildId, signal))) return;
+    try {
+      await this.client.deleteSandbox(providerSessionId, signal);
+    } catch (error) {
+      if (error instanceof DaytonaNotFoundError) return;
+      throw error;
     }
-    if (await this.pollSandboxAbsent(providerSessionId, CLEANUP_POLL_TIMEOUT_MS, signal)) return;
-    throw new SandboxProviderError("Daytona build sandbox is still being destroyed", "transient");
+
+    const deadline = Date.now() + CLEANUP_POLL_TIMEOUT_MS;
+    while (!(await this.isDeleted(providerSessionId, signal))) {
+      if (Date.now() >= deadline) {
+        throw new SandboxProviderError("Daytona build sandbox is still being deleted", "transient");
+      }
+      await delayUnlessCancelled(LIFECYCLE_POLL_INTERVAL_MS, signal);
+    }
   }
 
   /**
-   * Delete one captured snapshot by its immutable id, confirming it is gone.
+   * Delete one captured image by its immutable id.
    *
-   * Refuses the configured base snapshot outright: an artifact reference that
+   * Refuses the configured base image outright: an artifact reference that
    * somehow names the base image would otherwise take the deployment's
    * ability to start any sandbox with it.
    */
   async deleteProviderImage(providerImageId: string, signal?: AbortSignal): Promise<void> {
+    const image = await this.getImage(providerImageId, signal);
+    if (!image) return;
     const baseSnapshot = this.client.config.baseSnapshot;
-    if (baseSnapshot && providerImageId === baseSnapshot) {
+    if (baseSnapshot && (image.id === baseSnapshot || image.name === baseSnapshot)) {
       throw new SandboxProviderError(
-        "Refusing to delete the configured Daytona base snapshot",
+        "Refusing to delete the configured Daytona base image",
         "permanent"
       );
     }
-
-    const snapshot = await this.getBuildSnapshot(providerImageId, signal);
-    if (!snapshot) return;
-    if (baseSnapshot && snapshot.name === baseSnapshot) {
-      throw new SandboxProviderError(
-        "Refusing to delete the configured Daytona base snapshot",
-        "permanent"
-      );
-    }
-    // Already being reclaimed: acceptance is not reclamation, so the
-    // obligation stays until a lookup says it is gone.
-    if (parseDaytonaSnapshotState(snapshot.state) !== "removing") {
-      try {
-        await this.client.deleteSnapshot(snapshot.id, signal);
-      } catch (error) {
-        if (error instanceof DaytonaNotFoundError) return;
-        throw error;
+    try {
+      await this.client.deleteImage(image.id, signal);
+    } catch (error) {
+      if (error instanceof DaytonaNotFoundError) return;
+      if (error instanceof DaytonaApiError && error.status === 409) {
+        // Daytona keeps an image for as long as a sandbox created from it
+        // exists, even a stopped one, so the image waits for its sessions.
+        throw new SandboxProviderError(
+          "Daytona image is still used by a sandbox",
+          "transient",
+          error
+        );
       }
+      throw error;
     }
-    if (await this.pollSnapshotAbsent(snapshot.id, CLEANUP_POLL_TIMEOUT_MS, signal)) return;
-    throw new SandboxProviderError("Daytona snapshot is still being removed", "transient");
   }
 
-  // -----------------------------------------------------------------------
-  // Build lifecycle internals
-  // -----------------------------------------------------------------------
+  private async isDeleted(providerSessionId: string, signal?: AbortSignal): Promise<boolean> {
+    try {
+      return (await this.client.getSandbox(providerSessionId, signal)).status === "deleted";
+    } catch (error) {
+      if (error instanceof DaytonaNotFoundError) return true;
+      throw error;
+    }
+  }
 
   private cloneIdentity(): ScmCloneIdentity {
     return scmCloneIdentity(this.providerConfig.scmProvider);
-  }
-
-  /** Wait for one expected state, failing fast on a terminal one. */
-  private async awaitSandboxState(
-    providerSessionId: string,
-    expected: DaytonaSandboxState,
-    timeoutMs: number,
-    signal?: AbortSignal
-  ): Promise<DaytonaSandboxResponse> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const sandbox = await this.client.getSandbox(providerSessionId, signal);
-      const state = parseDaytonaSandboxState(sandbox.state);
-      if (state === expected) return sandbox;
-      if (TERMINAL_SANDBOX_STATES.has(state)) {
-        throw new SandboxProviderError(
-          `Daytona sandbox entered ${state} while waiting for ${expected}`,
-          "permanent"
-        );
-      }
-      if (Date.now() >= deadline) {
-        throw new SandboxProviderError(
-          `Daytona sandbox did not reach ${expected} in time (last state ${state})`,
-          "transient"
-        );
-      }
-      await delayUnlessCancelled(LIFECYCLE_POLL_INTERVAL_MS, signal);
-    }
-  }
-
-  /** Whether the sandbox reached `expected` within the budget. */
-  private async pollSandboxState(
-    providerSessionId: string,
-    expected: DaytonaSandboxState,
-    timeoutMs: number,
-    signal?: AbortSignal
-  ): Promise<boolean> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const sandbox = await this.client.getSandbox(providerSessionId, signal);
-      const state = parseDaytonaSandboxState(sandbox.state);
-      if (state === expected) return true;
-      if (TERMINAL_SANDBOX_STATES.has(state)) {
-        throw new SandboxProviderError(
-          `Daytona sandbox entered ${state} while waiting for ${expected}`,
-          "permanent"
-        );
-      }
-      if (Date.now() >= deadline) return false;
-      await delayUnlessCancelled(LIFECYCLE_POLL_INTERVAL_MS, signal);
-    }
-  }
-
-  private async pollSandboxAbsent(
-    providerSessionId: string,
-    timeoutMs: number,
-    signal?: AbortSignal
-  ): Promise<boolean> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      try {
-        const sandbox = await this.client.getSandbox(providerSessionId, signal);
-        if (parseDaytonaSandboxState(sandbox.state) === "destroyed") return true;
-      } catch (error) {
-        if (error instanceof DaytonaNotFoundError) return true;
-        throw error;
-      }
-      if (Date.now() >= deadline) return false;
-      await delayUnlessCancelled(LIFECYCLE_POLL_INTERVAL_MS, signal);
-    }
-  }
-
-  private async pollSnapshotAbsent(
-    snapshotId: string,
-    timeoutMs: number,
-    signal?: AbortSignal
-  ): Promise<boolean> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      if (!(await this.getBuildSnapshot(snapshotId, signal))) return true;
-      if (Date.now() >= deadline) return false;
-      await delayUnlessCancelled(LIFECYCLE_POLL_INTERVAL_MS, signal);
-    }
   }
 }
 
@@ -499,19 +380,18 @@ function assertSafeProviderSessionId(providerSessionId: string): void {
   }
 }
 
-/**
- * Whether a sandbox found under a build's reserved name is that build's.
- *
- * A name is not ownership: it can be reused, and a resource recovered by name
- * is only ever acted on destructively when its labels say this framework and
- * this build id created it.
- */
+/** The labels that say this framework and this build id created a sandbox. */
+function ownershipLabels(buildId: string): Record<string, string> {
+  return {
+    openinspect_framework: "open-inspect",
+    openinspect_kind: "environment-image-build",
+    openinspect_build_id: buildId,
+  };
+}
+
 function ownsBuildSource(sandbox: DaytonaSandboxResponse, buildId: string): boolean {
-  const labels = sandbox.labels ?? undefined;
-  return (
-    labels?.openinspect_framework === "open-inspect" &&
-    labels.openinspect_kind === "environment-image-build" &&
-    labels.openinspect_build_id === buildId
+  return Object.entries(ownershipLabels(buildId)).every(
+    ([name, value]) => sandbox.labels?.[name] === value
   );
 }
 

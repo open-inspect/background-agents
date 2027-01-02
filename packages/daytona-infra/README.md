@@ -1,23 +1,22 @@
-# OpenInspect Daytona Snapshot Tooling
+# OpenInspect Daytona Base Image
 
-Standalone scripts for seeding and managing Daytona base snapshots used by Open-Inspect sandboxes.
+Builds the base image for Open-Inspect sandboxes on Daytona v2.
 
-The control plane communicates with the Daytona REST API directly — these scripts are for one-time
-snapshot setup, not runtime operations.
+The control plane calls the Daytona API directly. These scripts only build the image and are not
+used at runtime.
 
 ## Scripts
 
-- **`src/bootstrap.py`** — Seeds the named Daytona base snapshot from the repo-local sandbox runtime
-- **`src/toolchain.py`** — Thin transport for the [shared image bundle](../sandbox-images/README.md)
+- **`src/bootstrap.py`**: builds the named base image, starts a sandbox from it and checks its
+  services
+- **`src/toolchain.py`**: thin transport for the [shared image bundle](../sandbox-images/README.md)
 
 ## Environment
 
-- `DAYTONA_API_KEY` (required) — must have **Snapshots: Read, Write, Delete** permissions
-- `DAYTONA_API_URL`
-- `DAYTONA_TARGET`
-- `DAYTONA_BASE_SNAPSHOT` (required)
-- `DAYTONA_BASE_SNAPSHOT_MEMORY_GIB` (required) — memory reserved by sandboxes created from the
-  snapshot
+- `DAYTONA_API_KEY` (required): needs the permissions `write:sandboxes`, `delete:sandboxes`,
+  `write:images` and `delete:images`
+- `DAYTONA_BASE_SNAPSHOT` (required): name prefix of the base image
+- `DAYTONA_TARGET`: region in which the image is checked, such as `eu`
 
 ## Usage
 
@@ -26,11 +25,13 @@ cd packages/daytona-infra
 uv run --frozen python -m src.bootstrap
 ```
 
-Re-run `bootstrap` whenever `packages/sandbox-runtime` or the sandbox toolchain changes. The script
-creates a uniquely named candidate and verifies a fresh restore. It never deletes the selected
-snapshot. The command returns a verified reference; deployment selects it through the existing
-provider settings. See the [shared build workflow](../sandbox-images/README.md).
+Run it again whenever `packages/sandbox-runtime` or the sandbox toolchain changes. The script builds
+a new image under a unique name and checks a fresh sandbox from it. It never deletes an image that
+is in use: only a build that failed under the same name is replaced. The command returns a verified
+reference; deployment selects it through the existing provider settings. See the
+[shared build workflow](../sandbox-images/README.md) and the
+[Daytona provider guide](../../docs/DAYTONA_SANDBOX_PROVIDER.md#base-image).
 
-> **Note**: Snapshot builds are automated via Terraform when `sandbox_provider = "daytona"`. The
-> `daytona-infra` Terraform module triggers a rebuild whenever source files change. Manual runs are
-> only needed for initial setup or debugging.
+> **Note**: Terraform builds the image when `sandbox_provider = "daytona"`. The `daytona-infra`
+> Terraform module starts a new build whenever source files change. Manual runs are only needed for
+> a control plane on a Node host, or for debugging.

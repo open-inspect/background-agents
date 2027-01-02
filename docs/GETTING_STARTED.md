@@ -104,7 +104,7 @@ the matching optional section:
 | [Vercel](https://vercel.com) _(optional)_           | Web application hosting (only if `web_platform = "vercel"`)    |
 | [Modal](https://modal.com)                          | Sandbox infrastructure (default `sandbox_provider = "modal"`)  |
 | [GitHub](https://github.com/settings/developers)    | OAuth + repository access                                      |
-| [Daytona](https://app.daytona.io) _(optional)_      | Sandbox infrastructure when `sandbox_provider = "daytona"`     |
+| [Daytona](https://app.daytona.com) _(optional)_     | Sandbox infrastructure when `sandbox_provider = "daytona"`     |
 | [Vercel Sandboxes](https://vercel.com) _(optional)_ | Sandbox infrastructure when `sandbox_provider = "vercel"`      |
 | [E2B](https://e2b.dev) _(optional)_                 | Sandbox infrastructure when `sandbox_provider = "e2b"`         |
 | [Boat](https://boat.dev) _(optional)_               | Sandbox infrastructure when `sandbox_provider = "boat"`        |
@@ -410,10 +410,9 @@ modal_environment_web_suffix = "your-modal-web-suffix" # Lowercase letters, digi
 # sandbox_provider          = "modal"
 
 # Daytona (only required when sandbox_provider = "daytona")
-# daytona_api_url           = "https://app.daytona.io/api"
 # daytona_api_key           = "your-daytona-api-key"
-# daytona_base_snapshot     = "your-snapshot-name"
-# daytona_base_snapshot_memory_gib = 2
+# daytona_base_snapshot     = "open-inspect"           # prefix of the Terraform-managed base image
+# daytona_target            = "eu"                     # Optional region for new sandboxes
 
 # Vercel Sandboxes (only required when sandbox_provider = "vercel")
 # vercel_sandbox_token      = "your-vercel-token"
@@ -807,29 +806,30 @@ under their uppercase names (for example `DAYTONA_API_KEY`, `E2B_TEMPLATE_ID`, `
 
 > Only required when `sandbox_provider = "daytona"`.
 
-1. Create a [Daytona](https://app.daytona.io) account and generate an **API key** with the following
-   permissions:
-   - **Sandboxes**: Read, Write (runtime sandbox management and preview URLs)
-   - **Snapshots**: Read, Write, Delete (automated snapshot builds via Terraform)
-2. Note the **API URL** (e.g., `https://app.daytona.io/api`) and optional **target**
-3. Terraform builds and verifies a new base snapshot before switching the Worker to it. See the
-   [sandbox image workflow](../packages/sandbox-images/README.md) for dependency updates and manual
-   builds.
-4. Set `sandbox_provider = "daytona"` in `terraform.tfvars`
-5. Set `daytona_api_url`, `daytona_api_key`, and `daytona_base_snapshot` in `terraform.tfvars`.
-   `daytona_base_snapshot_memory_gib` controls the memory inherited by sandboxes created from the
-   snapshot and defaults to `2`.
+Daytona needs a single credential, the **API key** (`daytona_api_key`). The control plane uses it at
+runtime for the Daytona v2 API, and the `daytona-infra` module uses it to build the base image.
 
-The control plane calls the Daytona REST API directly — no shim service to deploy.
+1. Create the key in the [Daytona dashboard](https://app.daytona.com/dashboard/keys) with the
+   permissions `write:sandboxes`, `delete:sandboxes`, `write:images` and `delete:images`.
+2. Set `sandbox_provider = "daytona"` in `terraform.tfvars`.
+3. Set `daytona_api_key` and `daytona_base_snapshot` (a name prefix such as `open-inspect`), and
+   optionally `daytona_target`, the region for new sandboxes.
+4. `terraform apply` builds and verifies the base image, and builds a new one when
+   `packages/daytona-infra`, `packages/sandbox-images` or `packages/sandbox-runtime` change.
 
-Two optional settings:
+The control plane calls the Daytona API directly, so there is no shim service to deploy. Each
+session runs in one sandbox: an idle sandbox is **stopped**, and the next prompt starts it again
+with its files intact.
 
-- `DAYTONA_TOOLBOX_API_URL` (deploy setting) overrides the per-sandbox toolbox proxy. Leave it empty
-  on a deployment whose sandboxes report their own.
-- `DAYTONA_PREBUILDS_ENABLED` (deploy setting) admits new Daytona prebuilt-image builds and lets
-  fresh sessions boot from one. It defaults to `false`; see
-  [Daytona prebuilds](IMAGE_PREBUILD.md#daytona-prebuilds) for the gates an operator should clear
-  against their own organization and target before turning it on.
+`DAYTONA_PREBUILDS_ENABLED` (deploy setting, default `false`) admits new prebuilt-image builds and
+lets fresh sessions start from one; see [Daytona prebuilds](IMAGE_PREBUILD.md#daytona-prebuilds).
+
+Daytona v2 is available on Daytona Cloud only, so a self-hosted Daytona or a custom API URL is not
+supported. If your deployment ran on Daytona v0, follow the
+[upgrade steps](DAYTONA_SANDBOX_PROVIDER.md#upgrade-from-daytona-v0) before you update it.
+
+For the full runtime, lifecycle, and configuration model, see
+[Daytona Sandbox Provider](DAYTONA_SANDBOX_PROVIDER.md).
 
 > **Important**: model credentials are not tied to the sandbox provider. After deploying, connect
 > the providers you plan to use under **Settings > Model Providers**. See
@@ -1343,11 +1343,8 @@ APP_NAME
 APP_ICON_URL
 
 # Daytona
-DAYTONA_API_URL
 DAYTONA_BASE_SNAPSHOT
-DAYTONA_BASE_SNAPSHOT_MEMORY_GIB
 DAYTONA_TARGET
-DAYTONA_TOOLBOX_API_URL
 DAYTONA_PREBUILDS_ENABLED
 
 # Vercel Sandbox
@@ -1415,12 +1412,9 @@ Secrets for credentials:
 | `SANDBOX_INACTIVITY_TIMEOUT_MS`            | Regular sandbox idle timeout in milliseconds for user, Slack, and Linear sessions (defaults to `600000`)                          |
 | `SANDBOX_UNATTENDED_INACTIVITY_TIMEOUT_MS` | Sandbox idle timeout in milliseconds for automation, GitHub bot, and agent child sessions (defaults to `120000`, minimum `60000`) |
 | `SANDBOX_BOOT_TIMEOUT_MS`                  | Milliseconds a connected sandbox may keep booting before it fails (defaults to `1800000`)                                         |
-| `DAYTONA_API_URL`                          | Daytona API URL _(only if `sandbox_provider = "daytona"`)_                                                                        |
 | `DAYTONA_API_KEY`                          | Daytona API key _(only if `sandbox_provider = "daytona"`)_                                                                        |
-| `DAYTONA_BASE_SNAPSHOT`                    | Daytona base snapshot name prefix _(only if `sandbox_provider = "daytona"`)_                                                      |
-| `DAYTONA_BASE_SNAPSHOT_MEMORY_GIB`         | Base snapshot memory in GiB (defaults to `2`)                                                                                     |
-| `DAYTONA_TARGET`                           | Optional Daytona target name                                                                                                      |
-| `DAYTONA_TOOLBOX_API_URL`                  | Optional Daytona toolbox proxy override; empty uses the proxy each sandbox reports                                                |
+| `DAYTONA_BASE_SNAPSHOT`                    | Name prefix of the Daytona base image _(only if `sandbox_provider = "daytona"`)_                                                  |
+| `DAYTONA_TARGET`                           | Optional Daytona region for new sandboxes                                                                                         |
 | `DAYTONA_PREBUILDS_ENABLED`                | `true` to admit new Daytona prebuilt-image builds and boot from them (default: `false`)                                           |
 | `VERCEL_SANDBOX_TOKEN`                     | Vercel API token _(only if `sandbox_provider = "vercel"`)_                                                                        |
 | `VERCEL_SANDBOX_PROJECT_ID`                | Vercel project ID for sandbox sessions _(only if `sandbox_provider = "vercel"`)_                                                  |

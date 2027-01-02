@@ -238,7 +238,7 @@ describe("sandbox provider settings capabilities", () => {
   it.each([
     { provider: "modal", resources: true, resourceLimits: true, timeout: true },
     { provider: "modal-vm", resources: true, resourceLimits: true, timeout: true },
-    { provider: "daytona", resources: false, resourceLimits: false, timeout: false },
+    { provider: "daytona", resources: true, resourceLimits: false, timeout: false },
     { provider: "vercel", resources: true, resourceLimits: false, timeout: true },
     { provider: "e2b", resources: false, resourceLimits: false, timeout: true },
     { provider: "boat", resources: true, resourceLimits: false, timeout: true },
@@ -268,12 +268,15 @@ describe("sandbox provider settings capabilities", () => {
       ).toEqual({ terminalEnabled: true });
     }
   );
-  it.each(["modal", "vercel", "boat"])("allows resource overrides for %s", (provider) => {
-    expect(supportsConfigurableSandboxResources(provider)).toBe(true);
-  });
+  it.each(["modal", "daytona", "vercel", "boat"])(
+    "allows resource overrides for %s",
+    (provider) => {
+      expect(supportsConfigurableSandboxResources(provider)).toBe(true);
+    }
+  );
 
-  it.each(["daytona", "e2b"])("does not expose resource overrides for %s", (provider) => {
-    expect(supportsConfigurableSandboxResources(provider)).toBe(false);
+  it("does not expose resource overrides for E2B", () => {
+    expect(supportsConfigurableSandboxResources("e2b")).toBe(false);
   });
 
   it("does not expose session timeout overrides for Daytona", () => {
@@ -298,13 +301,19 @@ describe("sandbox provider settings capabilities", () => {
         {
           cpuCores: 2,
           memoryMib: 4096,
+          cpuLimitCores: 4,
           sandboxTimeoutMs: 14_400_000,
           buildTimeoutSeconds: 2400,
           terminalEnabled: true,
         },
         "daytona"
       )
-    ).toEqual({ buildTimeoutSeconds: 2400, terminalEnabled: true });
+    ).toEqual({
+      cpuCores: 2,
+      memoryMib: 4096,
+      buildTimeoutSeconds: 2400,
+      terminalEnabled: true,
+    });
   });
 });
 

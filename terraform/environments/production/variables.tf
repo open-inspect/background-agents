@@ -145,27 +145,22 @@ variable "modal_api_secret" {
   }
 }
 
+# Older releases needed the URL of the Daytona v0 API. It is kept to stop an
+# upgrade that still sets one: the image build talks to Daytona Cloud only, and
+# must not send it the key of another Daytona.
 variable "daytona_api_url" {
-  description = "Base URL for the Daytona REST API (e.g. https://app.daytona.io/api)"
+  description = "Must be unset: Open-Inspect uses Daytona v2 only"
   type        = string
   default     = ""
 
   validation {
-    condition     = var.sandbox_provider != "daytona" || length(var.daytona_api_url) > 0
-    error_message = "daytona_api_url must be set when sandbox_provider = 'daytona'."
-  }
-
-  # Daytona credentials outlive the backend that used them: the control plane
-  # keeps reclaiming sandboxes and snapshots after a provider switch, and it
-  # refuses to build a Daytona client unless both the URL and the key are set.
-  validation {
-    condition     = trimspace(var.daytona_api_key) == "" || length(trimspace(var.daytona_api_url)) > 0
-    error_message = "daytona_api_url must be set whenever daytona_api_key is set, so the control plane can still reclaim existing Daytona sandboxes after switching sandbox_provider."
+    condition     = trimspace(var.daytona_api_key) == "" || contains(["", "https://api.daytona.com", "https://api.daytona.com/"], trimspace(var.daytona_api_url))
+    error_message = "daytona_api_url must be unset, because Open-Inspect uses Daytona v2 only. See docs/DAYTONA_SANDBOX_PROVIDER.md#upgrade-from-daytona-v0."
   }
 }
 
 variable "daytona_api_key" {
-  description = "API key for Daytona REST API (Bearer auth)"
+  description = "API key for the Daytona v2 API (Bearer auth)"
   type        = string
   sensitive   = true
   default     = ""
@@ -177,7 +172,7 @@ variable "daytona_api_key" {
 }
 
 variable "daytona_base_snapshot" {
-  description = "Name prefix for the Terraform-managed Daytona base snapshot"
+  description = "Name prefix for the Terraform-managed Daytona base image"
   type        = string
   default     = ""
 
@@ -187,19 +182,8 @@ variable "daytona_base_snapshot" {
   }
 }
 
-variable "daytona_base_snapshot_memory_gib" {
-  description = "Memory in GiB reserved by sandboxes created from the Daytona base snapshot"
-  type        = number
-  default     = 2
-
-  validation {
-    condition     = var.daytona_base_snapshot_memory_gib >= 1 && var.daytona_base_snapshot_memory_gib == floor(var.daytona_base_snapshot_memory_gib)
-    error_message = "daytona_base_snapshot_memory_gib must be a positive integer."
-  }
-}
-
 variable "daytona_target" {
-  description = "Optional Daytona target name"
+  description = "Optional Daytona region for new sandboxes, such as 'us' or 'eu'"
   type        = string
   default     = ""
 }

@@ -9,8 +9,6 @@
 // plane itself resolves the artifact with at runtime.
 
 const REQUEST_TIMEOUT_MS = 30000;
-const PAGE_SIZE = 100;
-const MAX_PAGES = 100;
 
 export class ArtifactMissingError extends Error {
   constructor(provider, name, detail) {
@@ -40,18 +38,13 @@ function trimSlash(url) {
 }
 
 async function daytona(s, name, fetchImpl) {
-  const headers = { Authorization: `Bearer ${s.daytonaApiKey}` };
-  for (let page = 1; page <= MAX_PAGES; page++) {
-    const body = await getJson(
-      fetchImpl,
-      `${trimSlash(s.daytonaApiUrl)}/snapshots?page=${page}&limit=${PAGE_SIZE}&sort=createdAt&order=asc`,
-      headers
-    );
-    const match = body?.items?.find((item) => item.name === name);
-    if (match) return match.state === "active" ? null : `is ${match.state}, not active`;
-    if (!body || page >= body.totalPages) break;
-  }
-  return "was not found";
+  const image = await getJson(
+    fetchImpl,
+    `${trimSlash(s.daytonaApiUrl)}/images/${encodeURIComponent(name)}`,
+    { Authorization: `Bearer ${s.daytonaApiKey}` }
+  );
+  if (!image) return "was not found";
+  return image.status === "ready" ? null : `is ${image.status}, not ready`;
 }
 
 async function e2b(s, name, fetchImpl) {

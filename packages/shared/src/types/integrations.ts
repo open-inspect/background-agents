@@ -373,7 +373,7 @@ const DEFAULT_SANDBOX_SETTING_CAPABILITIES = {
 const SANDBOX_SETTING_CAPABILITIES = {
   modal: { ...DEFAULT_SANDBOX_SETTING_CAPABILITIES, resourceLimits: true },
   "modal-vm": { ...DEFAULT_SANDBOX_SETTING_CAPABILITIES, resourceLimits: true },
-  daytona: { resources: false, resourceLimits: false, timeout: false },
+  daytona: { resources: true, resourceLimits: false, timeout: false },
   vercel: DEFAULT_SANDBOX_SETTING_CAPABILITIES,
   e2b: { resources: false, resourceLimits: false, timeout: true },
   // Resource requests select the smallest Boat machine type that fits them.

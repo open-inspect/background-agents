@@ -12,7 +12,7 @@ if [[ -z "${DAYTONA_BASE_SNAPSHOT:-}" ]]; then
     exit 1
 fi
 
-echo "Building Daytona snapshot: ${DAYTONA_BASE_SNAPSHOT}"
+echo "Building Daytona base image: ${DAYTONA_BASE_SNAPSHOT}"
 echo "Deploy path: ${DEPLOY_PATH}"
 
 cd "${DEPLOY_PATH}" || {
@@ -22,4 +22,4 @@ cd "${DEPLOY_PATH}" || {
 
 uv run --frozen python -m src.bootstrap
 
-echo "Daytona snapshot ${DAYTONA_BASE_SNAPSHOT} built successfully"
+echo "Daytona base image ${DAYTONA_BASE_SNAPSHOT} built successfully"

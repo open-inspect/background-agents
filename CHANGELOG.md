@@ -2,6 +2,16 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## January 1, 2027
+
+**Daytona sandboxes run on Daytona v2 (breaking for Daytona deployments).** Open-Inspect now uses
+the Daytona v2 API and no longer supports Daytona v0, a self-hosted Daytona or a custom API URL.
+Existing deployments remove `DAYTONA_API_URL` and build a new base image; sandboxes and prebuilt
+images on v0 do not move. On v2, per-session CPU and memory settings take effect, idle sessions
+resume with their files, and a session says when Daytona has no free capacity. Other sandbox
+providers are not affected. See
+[Upgrade from Daytona v0](docs/DAYTONA_SANDBOX_PROVIDER.md#upgrade-from-daytona-v0).
+
 ## December 28, 2026
 
 **Kimi K3.2 Flash and Claude Sonnet 5.6 default.** Adds `opencode-go/kimi-k3.2-flash` and

@@ -1,33 +1,45 @@
 /**
- * Daytona sandbox provider — calls the Daytona REST API directly.
+ * Daytona sandbox provider — calls the Daytona v2 REST API directly.
  *
- * Ports env-var assembly, label construction, tunnel-URL generation, and
- * code-server password derivation that previously lived in the Python shim.
+ * A session's sandbox is persistent: a stop keeps its disk, and a start boots
+ * it again with the environment it was created with. Without free capacity
+ * both a create and a start wait in Daytona's queue, so the two are followed
+ * until the sandbox runs, and withdrawn when the session gives up on them.
  *
- * Prebuilt images (snapshots): a spawn creates from the snapshot the control
- * plane selected for it in place of the base one, once this provider has made
- * that snapshot usable or said why it cannot be. A Daytona capture preserves
- * the image's environment, so the boot markers below are set explicitly on
- * every create: a value baked into an image can never decide how a session
- * boots.
+ * Prebuilt images: a spawn creates from the image the control plane selected
+ * for it in place of the base one. A Daytona capture preserves the image's
+ * environment, so the boot markers below are set explicitly on every create:
+ * a value baked into an image can never decide how a session boots.
  */
 
+import { bytesToHex } from "@open-inspect/shared/auth";
 import { supportsConfigurableSandboxTimeout } from "@open-inspect/shared/types/integrations";
 import { resolveSandboxPortPlan, type SandboxPortPlan } from "./port-resolution";
 import { createLogger } from "../../logger";
 import type { SourceControlProviderName } from "../../source-control";
 import {
   classifyDaytonaError,
-  getDaytonaSnapshot,
+  createDaytonaSandbox,
+  DAYTONA_START_BUDGET_MS,
+  DAYTONA_START_TIMEOUT_SECONDS,
+  daytonaResources,
+  DaytonaSandboxGoneError,
+  isGoneStatus,
   LIFECYCLE_POLL_INTERVAL_MS,
+  startDaytonaSandbox,
+  waitUntilDaytonaSandboxRuns,
+  withdrawDaytonaSandbox,
 } from "../daytona-lifecycle";
-import type { DaytonaRestClient, DaytonaCreateSandboxParams } from "../daytona-rest-client";
+import type {
+  DaytonaLifecyclePolicy,
+  DaytonaRestClient,
+  DaytonaSandboxResponse,
+} from "../daytona-rest-client";
 import {
   DaytonaApiError,
-  DaytonaCancelledError,
   DaytonaNotFoundError,
   delayUnlessCancelled,
-  parseDaytonaSnapshotState,
+  isDaytonaV0Id,
 } from "../daytona-rest-client";
 import {
   buildSandboxEnvVars,
@@ -39,14 +51,14 @@ import {
   type ScmCloneIdentity,
 } from "../sandbox-env";
 import {
-  PrebuiltImageActivationPendingError,
   PrebuiltImageUnavailableError,
-  SandboxProviderError,
+  SandboxSnapshotNotDeliveredError,
   signalUntilDeadline,
   type CreateSandboxConfig,
   type CreateSandboxResult,
   type ResumeConfig,
   type ResumeResult,
+  type SandboxLifetime,
   type SandboxProvider,
   type SandboxProviderCapabilities,
   type StopConfig,
@@ -57,13 +69,36 @@ import {
 const log = createLogger("daytona-provider");
 
 // ---------------------------------------------------------------------------
-// Constants (ported from packages/daytona-infra/src/config.py)
+// Constants
 // ---------------------------------------------------------------------------
 
 export const DEFAULT_PREVIEW_EXPIRY_SECONDS = 3900;
 
-/** How long a spawn waits for a cold prebuilt image before falling back to base. */
-const PREBUILT_ACTIVATION_TIMEOUT_MS = 45_000;
+/** The longest one run of a sandbox may last on every Daytona plan. */
+const MAX_RUN_SECONDS = 86_400;
+
+/** Budget for a stop when the caller set no deadline of its own. */
+const STOP_BUDGET_MS = 120_000;
+
+/** Longest sandbox name Daytona accepts. */
+const MAX_NAME_CHARS = 128;
+
+/** What makes a logical sandbox id unique: the timestamp at its end. */
+const NAME_SUFFIX_CHARS = 14;
+
+/** Names Daytona sets itself and refuses in a create's environment. */
+const RESERVED_ENV_PATTERN = /^(RLP_|DAYTONA_(?!(API_URL|OTEL_ENDPOINT|DOCKER_START)$))/;
+
+/**
+ * Why Daytona cannot start a sandbox from an image. The session then boots from
+ * the base image, and the prebuilt one is built again in the region in use.
+ */
+const UNUSABLE_IMAGE_CODES: ReadonlySet<string | undefined> = new Set([
+  "IMAGE_NOT_FOUND",
+  "IMAGE_NOT_READY",
+  "IMAGE_BUILD_FAILED",
+  "REGION_UNAVAILABLE",
+]);
 
 // ---------------------------------------------------------------------------
 // Provider config
@@ -74,10 +109,8 @@ export interface DaytonaProviderConfig {
   gitlabAccessToken?: string;
   /** Secret used for domain-separated sandbox access password derivation. */
   sandboxAccessPasswordSecret: string;
-  /** Minutes before Daytona auto-stops an idle session sandbox. */
+  /** Minutes before Daytona stops an idle session sandbox; 0 never. */
   autoStopIntervalMinutes: number;
-  /** Minutes before Daytona auto-archives a stopped session sandbox. */
-  autoArchiveIntervalMinutes: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -105,15 +138,10 @@ export class DaytonaSandboxProvider implements SandboxProvider {
   // -----------------------------------------------------------------------
 
   async createSandbox(config: CreateSandboxConfig): Promise<CreateSandboxResult> {
+    const requestedAtMs = Date.now();
+    const deadlineAtMs = requestedAtMs + DAYTONA_START_BUDGET_MS;
+    let created: DaytonaSandboxResponse | undefined;
     try {
-      // A prebuilt image id is a Daytona snapshot; spawn from it in place of
-      // the base image. Selection is the control plane's (image-selection.ts);
-      // this only has to make the chosen snapshot usable or say why not.
-      const snapshot = config.prebuiltImageId || this.client.requireBaseSnapshot();
-      if (config.prebuiltImageId) {
-        await this.ensurePrebuiltImageUsable(config.prebuiltImageId);
-      }
-
       const portPlan = resolveSandboxPortPlan(
         {
           codeServer: config.codeServerEnabled === true,
@@ -122,29 +150,30 @@ export class DaytonaSandboxProvider implements SandboxProvider {
         },
         config.sandboxSettings
       );
-      const envVars = await this.buildEnvVars(config, portPlan);
-      const labels = this.buildLabels(config);
 
-      const params: DaytonaCreateSandboxParams = {
-        name: config.sandboxId,
-        snapshot,
-        env: envVars,
-        labels,
-        autoStopInterval: this.providerConfig.autoStopIntervalMinutes,
-        autoArchiveInterval: this.providerConfig.autoArchiveIntervalMinutes,
-        public: false,
-      };
-      if (this.client.config.target) {
-        params.target = this.client.config.target;
+      created = await createDaytonaSandbox(this.client, deadlineAtMs, {
+        name: sandboxName(config.sandboxId),
+        // A prebuilt image id is a Daytona image; spawn from it in place of
+        // the base image. Selection is the control plane's (image-selection.ts).
+        image: config.prebuiltImageId || this.client.requireBaseSnapshot(),
+        idempotency_key: await idempotencyKey(config),
+        env: await this.buildEnvVars(config, portPlan),
+        labels: this.buildLabels(config),
+        ...daytonaResources(config.sandboxSettings),
+        ...(this.client.config.target ? { region_id: this.client.config.target } : {}),
+        persistent: true,
+        lifecycle_policy: this.lifecyclePolicy(),
+        create_timeout_seconds: DAYTONA_START_TIMEOUT_SECONDS,
+      });
+      if (created.status !== "running") {
+        await waitUntilDaytonaSandboxRuns(this.client, created.id, deadlineAtMs);
       }
-
-      const sandbox = await this.client.createSandbox(params);
 
       // Preview URLs are user-facing extras, not how a session runs: resolve
       // each independently so one unavailable service cannot hide the live
       // sandbox or other access that succeeded.
       const access = await this.buildTunnelUrls(
-        sandbox.id,
+        created.id,
         config.sandboxId,
         config.timeoutSeconds,
         portPlan
@@ -152,20 +181,27 @@ export class DaytonaSandboxProvider implements SandboxProvider {
 
       return {
         sandboxId: config.sandboxId,
-        providerObjectId: sandbox.id,
+        providerObjectId: created.id,
         createdAt: Date.now(),
-        lifetime: { kind: "none", observedAtMs: Date.now() },
+        lifetime: newRunLifetime(requestedAtMs),
         ...access,
       };
     } catch (error) {
-      // Already classified (the prebuilt-image guards) — rethrow so the
-      // manager can tell a cold image from a broken one.
-      if (error instanceof SandboxProviderError) throw error;
+      // Left in the queue, the sandbox could start and cost money long after
+      // the session has given up on it.
+      if (created) await withdrawDaytonaSandbox(this.client, created.id, "delete");
+      if (config.prebuiltImageId && isUnusableImageError(error)) {
+        throw new PrebuiltImageUnavailableError(
+          `Daytona prebuilt image is unavailable (${error.code})`,
+          error
+        );
+      }
       throw classifyDaytonaError("Failed to create Daytona sandbox", error);
     }
   }
 
   async resumeSandbox(config: ResumeConfig): Promise<ResumeResult> {
+    const requestedAtMs = Date.now();
     try {
       const portPlan = resolveSandboxPortPlan(
         {
@@ -175,28 +211,10 @@ export class DaytonaSandboxProvider implements SandboxProvider {
         },
         config.sandboxSettings
       );
-      let sandbox;
-      try {
-        sandbox = await this.client.getSandbox(config.providerObjectId);
-      } catch (error) {
-        if (error instanceof DaytonaNotFoundError) {
-          return {
-            success: false,
-            error: "Sandbox no longer exists in Daytona",
-            shouldSpawnFresh: true,
-          };
-        }
-        throw error;
-      }
-
-      const state = sandbox.state;
-      if ((state === "error" || state === "build_failed") && sandbox.recoverable) {
-        await this.client.recoverSandbox(config.providerObjectId);
-      } else if (state !== "started") {
-        // Covers stopped, archived, and non-recoverable error states —
-        // Daytona's start endpoint handles the state transition internally.
-        await this.client.startSandbox(config.providerObjectId);
-      }
+      const { sandbox, wasRunning } = await startDaytonaSandbox(
+        this.client,
+        config.providerObjectId
+      );
 
       // Tunnel URL generation runs after start so a preview-URL failure
       // doesn't mask a successful resume.
@@ -209,56 +227,86 @@ export class DaytonaSandboxProvider implements SandboxProvider {
 
       return {
         success: true,
-        providerObjectId: sandbox.id,
-        lifetime: { kind: "none", observedAtMs: Date.now() },
+        providerObjectId: config.providerObjectId,
+        lifetime: wasRunning ? reportedLifetime(sandbox) : newRunLifetime(requestedAtMs),
         ...access,
       };
     } catch (error) {
-      if (error instanceof SandboxProviderError) throw error;
+      if (error instanceof DaytonaNotFoundError || error instanceof DaytonaSandboxGoneError) {
+        return {
+          success: false,
+          error: isDaytonaV0Id(config.providerObjectId)
+            ? "The sandbox was created on Daytona v0 and cannot be resumed on v2. Its files are still on Daytona v0"
+            : `Sandbox no longer exists in Daytona: ${error.message}`,
+          shouldSpawnFresh: true,
+        };
+      }
       throw classifyDaytonaError("Failed to resume Daytona sandbox", error);
     }
   }
 
   async stopSandbox(config: StopConfig): Promise<StopResult> {
-    const signal = signalUntilDeadline(config.deadlineAtMs, config.signal);
+    const destroy = config.intent === "destroy";
+    if (!destroy && isDaytonaV0Id(config.providerObjectId)) {
+      // It can still be running: a sandbox from before the upgrade reconnects to the control plane.
+      throw new SandboxSnapshotNotDeliveredError(
+        "it was created on Daytona v0, which Open-Inspect no longer uses, and its files are still there"
+      );
+    }
+    const signal = signalUntilDeadline(
+      config.deadlineAtMs ?? Date.now() + STOP_BUDGET_MS,
+      config.signal
+    );
     try {
-      try {
-        const destroy = config.intent === "destroy";
-        if (destroy) {
-          await this.client.deleteSandbox(config.providerObjectId, ...(signal ? [signal] : []));
-        } else {
-          await this.client.stopSandbox(config.providerObjectId, ...(signal ? [signal] : []));
-          if (config.intent === "preserve") {
-            const stopped = await this.client.getSandbox(config.providerObjectId, signal);
-            if (stopped.state !== "stopped" && stopped.state !== "archived") {
-              return { success: false, error: `Sandbox state was ${stopped.state} after stop` };
-            }
-          }
-        }
-      } catch (error) {
-        if (error instanceof DaytonaNotFoundError) {
-          if (config.intent === "preserve") {
-            return {
+      if (!destroy) return await this.stopAndKeepDisk(config.providerObjectId, signal);
+      await this.client.deleteSandbox(config.providerObjectId, signal);
+      return { success: true };
+    } catch (error) {
+      if (error instanceof DaytonaNotFoundError) {
+        return destroy
+          ? { success: true }
+          : {
               success: false,
               error: "Sandbox disappeared before graceful shutdown was verified",
             };
-          }
-          return { success: true };
-        }
-        throw error;
       }
-      return { success: true };
-    } catch (error) {
-      if (error instanceof SandboxProviderError) throw error;
-      throw classifyDaytonaError(
-        `Failed to ${config.intent === "destroy" ? "delete" : "stop"} Daytona sandbox`,
-        error
-      );
+      throw classifyDaytonaError(`Failed to ${destroy ? "delete" : "stop"} Daytona sandbox`, error);
     }
   }
 
+  /** Stop a sandbox, and confirm it only once its disk is saved. */
+  private async stopAndKeepDisk(id: string, signal?: AbortSignal): Promise<StopResult> {
+    try {
+      await this.client.stopSandbox(id, signal);
+    } catch (error) {
+      // Nothing is left to stop; the read below says what became of the sandbox.
+      if (!(error instanceof DaytonaApiError && error.status === 409)) throw error;
+    }
+    for (;;) {
+      const sandbox = await this.client.getSandboxWhenStopped(id, signal);
+      if (sandbox.status === "stopped") return { success: true };
+      if (isGoneStatus(sandbox.status)) {
+        return { success: false, error: `Sandbox state was ${sandbox.status} after stop` };
+      }
+      await delayUnlessCancelled(LIFECYCLE_POLL_INTERVAL_MS, signal);
+    }
+  }
+
+  private lifecyclePolicy(): DaytonaLifecyclePolicy {
+    const idleSeconds = Math.round(this.providerConfig.autoStopIntervalMinutes * 60);
+    return {
+      timeout_seconds: MAX_RUN_SECONDS,
+      on_timeout: "stop",
+      ...(idleSeconds > 0
+        ? { idle_expiry_seconds: idleSeconds, on_idle_timeout: "stop" }
+        : { idle_expiry_seconds: -1 }),
+      // Only the control plane starts a session's sandbox, never an open preview tab.
+      wake_on_request: false,
+    };
+  }
+
   // -----------------------------------------------------------------------
-  // Env var assembly (ported from service.py _build_env)
+  // Env var assembly
   // -----------------------------------------------------------------------
 
   private async buildEnvVars(
@@ -280,9 +328,9 @@ export class DaytonaSandboxProvider implements SandboxProvider {
         : undefined,
     });
 
-    // Every boot marker is stated, never merely omitted: a container capture
-    // preserves the image's environment, so an absent key would leave a value
-    // the image was built with in force. The runtime reads each as
+    // Every boot marker is stated, never merely omitted: a capture preserves
+    // the image's environment, so an absent key would leave a value the image
+    // was built with in force. The runtime reads each as
     // `=== "true"`, so "false" is an explicit no.
     //
     // The callback-contract keys (OI_REPO_IMAGE_*) are deliberately NOT set,
@@ -297,6 +345,14 @@ export class DaytonaSandboxProvider implements SandboxProvider {
     if (config.prebuiltImageId) {
       envVars.REPO_IMAGE_SHA = config.prebuiltImageSha ?? "";
     }
+
+    // Daytona refuses the whole create over one of its own names, so a secret
+    // under one of them can never be delivered.
+    const reserved = Object.keys(envVars).filter((name) => RESERVED_ENV_PATTERN.test(name));
+    for (const name of reserved) delete envVars[name];
+    if (reserved.length > 0) {
+      log.warn("daytona.reserved_env_dropped", { sandbox_id: config.sandboxId, names: reserved });
+    }
     return envVars;
   }
 
@@ -305,7 +361,7 @@ export class DaytonaSandboxProvider implements SandboxProvider {
   }
 
   // -----------------------------------------------------------------------
-  // Label assembly (ported from service.py _build_labels)
+  // Label assembly
   // -----------------------------------------------------------------------
 
   private buildLabels(config: CreateSandboxConfig): Record<string, string> {
@@ -320,7 +376,7 @@ export class DaytonaSandboxProvider implements SandboxProvider {
   }
 
   // -----------------------------------------------------------------------
-  // Tunnel URL generation (ported from service.py _build_tunnel_urls)
+  // Tunnel URL generation
   // -----------------------------------------------------------------------
 
   private async buildTunnelUrls(
@@ -354,7 +410,7 @@ export class DaytonaSandboxProvider implements SandboxProvider {
     }
     const previews = await Promise.allSettled(
       requests.map(async (request) => {
-        const preview = await this.client.getSignedPreviewUrl(
+        const preview = await this.client.createSignedPreviewUrl(
           daytonaSandboxId,
           request.port,
           expirySeconds
@@ -412,110 +468,10 @@ export class DaytonaSandboxProvider implements SandboxProvider {
       tunnelUrls: Object.keys(tunnelUrls).length > 0 ? tunnelUrls : undefined,
     };
   }
-
-  // -----------------------------------------------------------------------
-  // Prebuilt images
-  // -----------------------------------------------------------------------
-
-  /**
-   * Make a selected prebuilt snapshot usable, or say why it cannot be.
-   *
-   * `PREBUILT_ACTIVATION_TIMEOUT_MS` is the budget for the whole flow, not
-   * for one of its requests: the deadline is fixed before the first call, and
-   * the read, the activation, every poll and every wait run under the signal
-   * that expires with it. A spawn therefore waits the advertised time for a
-   * cold image, whatever each individual request costs.
-   *
-   * An inactive snapshot is cold storage, not corruption: it is activated and
-   * waited for. An activation that outlasts the budget is reported as pending,
-   * which fails this spawn WITHOUT retiring the image — unlike a missing or
-   * terminal snapshot, which is reported as unavailable so the row is failed
-   * and the next reconciliation rebuilds it.
-   */
-  private async ensurePrebuiltImageUsable(prebuiltImageId: string): Promise<void> {
-    const deadline = Date.now() + PREBUILT_ACTIVATION_TIMEOUT_MS;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), PREBUILT_ACTIVATION_TIMEOUT_MS);
-    const signal = controller.signal;
-    try {
-      const snapshot = await getDaytonaSnapshot(this.client, prebuiltImageId, signal);
-      if (!snapshot) {
-        throw new PrebuiltImageUnavailableError("Daytona prebuilt snapshot no longer exists");
-      }
-      const state = parseDaytonaSnapshotState(snapshot.state);
-      if (state === "active") return;
-      if (state === "error" || state === "build_failed" || state === "removing") {
-        throw new PrebuiltImageUnavailableError(
-          `Daytona prebuilt snapshot is ${state} and cannot be used`
-        );
-      }
-
-      if (state === "inactive") {
-        await this.client.activateSnapshot(snapshot.id, signal);
-      }
-      for (;;) {
-        const current = await getDaytonaSnapshot(this.client, snapshot.id, signal);
-        // A snapshot that is gone, or on its way out, is gone for the same
-        // reason the pre-activation read gives: waiting it out would spend
-        // the budget and then report an artifact worth keeping.
-        if (!current) {
-          throw new PrebuiltImageUnavailableError("Daytona prebuilt snapshot no longer exists");
-        }
-        const currentState = parseDaytonaSnapshotState(current.state);
-        if (currentState === "active") return;
-        if (
-          currentState === "error" ||
-          currentState === "build_failed" ||
-          currentState === "removing"
-        ) {
-          throw new PrebuiltImageUnavailableError(
-            `Daytona prebuilt snapshot is ${currentState} and cannot be used`
-          );
-        }
-        if (Date.now() >= deadline) {
-          throw new PrebuiltImageActivationPendingError(
-            `Daytona prebuilt snapshot is still ${currentState}`
-          );
-        }
-        await delayUnlessCancelled(LIFECYCLE_POLL_INTERVAL_MS, signal);
-      }
-    } catch (error) {
-      // Only an answer about this artifact may retire it. A classification
-      // already made inside the flow stands; a budget that ran out and a
-      // provider that could not be reached are facts about the transport, so
-      // the spawn fails transiently and the image stays in rotation. An auth
-      // or request error still fails hard as a permanent error that leaves
-      // the image alone: it says the call was wrong, and softening it would
-      // hide a broken deployment behind slow spawns.
-      if (error instanceof SandboxProviderError) throw error;
-      if (signal.aborted) {
-        throw new PrebuiltImageActivationPendingError(
-          "Daytona prebuilt snapshot did not become usable within the activation budget",
-          error instanceof Error ? error : undefined
-        );
-      }
-      if (error instanceof DaytonaNotFoundError) {
-        throw new PrebuiltImageUnavailableError(
-          "Daytona prebuilt snapshot no longer exists",
-          error
-        );
-      }
-      const unreachable = daytonaUnreachableReason(error);
-      if (unreachable) {
-        throw new PrebuiltImageActivationPendingError(
-          `Daytona could not confirm the prebuilt snapshot (${unreachable})`,
-          error instanceof Error ? error : undefined
-        );
-      }
-      throw error;
-    } finally {
-      clearTimeout(timeoutId);
-    }
-  }
 }
 
 // ---------------------------------------------------------------------------
-// Helpers (ported from config.py)
+// Helpers
 // ---------------------------------------------------------------------------
 
 function resolvePreviewExpirySeconds(timeoutSeconds: number | undefined): number {
@@ -524,24 +480,61 @@ function resolvePreviewExpirySeconds(timeoutSeconds: number | undefined): number
 }
 
 /**
- * Why Daytona could not answer for an artifact right now, or null when the
- * failure is an answer.
- *
- * A rate-limited or unavailable API, and a request that never completed, say
- * nothing about the snapshot they were asked about; a rejected or malformed
- * request does. Only the second kind may retire an image, so only the first
- * is named here. The reason carries the status and nothing else: response
- * bodies never travel in it.
+ * The logical sandbox id inside Daytona's name limits. A repository path can
+ * carry a slash (a GitLab subgroup) and can be longer than a name may be.
  */
-function daytonaUnreachableReason(error: unknown): string | null {
-  if (error instanceof DaytonaApiError) {
-    return error.status === 429 || error.status >= 500 ? `HTTP ${error.status}` : null;
-  }
-  if (error instanceof DaytonaCancelledError) return "the request was cancelled";
-  if (error instanceof Error && error.name === "AbortError") return "the request timed out";
-  return SandboxProviderError.isTransientNetworkError(error)
-    ? "the request did not complete"
-    : null;
+function sandboxName(sandboxId: string): string {
+  const name = sandboxId.replace(/[^A-Za-z0-9._-]/g, "-");
+  return name.length <= MAX_NAME_CHARS
+    ? name
+    : name.slice(0, MAX_NAME_CHARS - NAME_SUFFIX_CHARS) + name.slice(-NAME_SUFFIX_CHARS);
+}
+
+/**
+ * One key per spawn attempt. The session is part of it because a logical
+ * sandbox id, a repository plus a timestamp, is not unique on its own.
+ */
+async function idempotencyKey(config: CreateSandboxConfig): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${config.sessionId}:${config.sandboxId}`)
+  );
+  return `openinspect-${bytesToHex(new Uint8Array(digest))}`;
+}
+
+/**
+ * The lifetime of a run this provider has just asked for. It counts from the
+ * request, because the deadline Daytona reports can still be the previous
+ * run's for a moment after a start.
+ */
+function newRunLifetime(requestedAtMs: number): SandboxLifetime {
+  return {
+    kind: "finite",
+    expiresAtMs: requestedAtMs + MAX_RUN_SECONDS * 1000,
+    observedAtMs: Date.now(),
+    source: "conservative_start_bound",
+  };
+}
+
+/** The lifetime of a run that began earlier. */
+function reportedLifetime(sandbox: DaytonaSandboxResponse): SandboxLifetime {
+  const observedAtMs = Date.now();
+  const expiresAtMs = Date.parse(sandbox.lifecycle_policy?.timeout_at ?? "");
+  return Number.isFinite(expiresAtMs)
+    ? { kind: "finite", expiresAtMs, observedAtMs, source: "provider" }
+    : { kind: "unknown", observedAtMs, reason: "Daytona sandbox omitted a valid timeout_at" };
+}
+
+/**
+ * Whether Daytona refused a create because of its image. Only such an answer
+ * may retire a prebuilt image: a full or unreachable Daytona says nothing
+ * about it.
+ */
+function isUnusableImageError(error: unknown): error is DaytonaApiError | DaytonaNotFoundError {
+  return (
+    (error instanceof DaytonaApiError || error instanceof DaytonaNotFoundError) &&
+    UNUSABLE_IMAGE_CODES.has(error.code)
+  );
 }
 
 // ---------------------------------------------------------------------------

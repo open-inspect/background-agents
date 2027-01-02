@@ -6,7 +6,11 @@ import {
   type BoatRestClient,
 } from "./boat-rest-client";
 import { createModalClient } from "./client";
-import { createDaytonaRestClient, type DaytonaRestClient } from "./daytona-rest-client";
+import {
+  createDaytonaRestClient,
+  resolveDaytonaApiUrl,
+  type DaytonaRestClient,
+} from "./daytona-rest-client";
 import { createE2BRestClient } from "./e2b-rest-client";
 import { resolveSandboxBackendName, type SandboxBackendName } from "./provider-name";
 import type { SandboxProvider, StoppedSandboxInventory } from "./provider";
@@ -79,27 +83,24 @@ function createVercelProviderFromEnv(env: Env): VercelSandboxProvider {
  *
  * Only creating a sandbox needs a base image. Finalizing and reclaiming what
  * an earlier configuration created must stay possible after a provider
- * switch, when no Daytona base snapshot is built any more.
+ * switch, when no Daytona base image is built any more.
  */
 export function createDaytonaRestClientFromEnv(
   env: Env,
   options: { requireBaseSnapshot: boolean }
 ): DaytonaRestClient {
-  if (!env.DAYTONA_API_URL || !env.DAYTONA_API_KEY) {
-    throw new Error(
-      "DAYTONA_API_URL and DAYTONA_API_KEY are required when SANDBOX_PROVIDER=daytona"
-    );
+  if (!env.DAYTONA_API_KEY) {
+    throw new Error("DAYTONA_API_KEY is required when SANDBOX_PROVIDER=daytona");
   }
   if (options.requireBaseSnapshot && !env.DAYTONA_BASE_SNAPSHOT) {
     throw new Error("DAYTONA_BASE_SNAPSHOT is required to create Daytona sandboxes");
   }
 
   return createDaytonaRestClient({
-    apiUrl: env.DAYTONA_API_URL,
+    apiUrl: resolveDaytonaApiUrl(env.DAYTONA_API_URL),
     apiKey: env.DAYTONA_API_KEY,
     target: env.DAYTONA_TARGET,
     baseSnapshot: env.DAYTONA_BASE_SNAPSHOT,
-    toolboxApiUrl: env.DAYTONA_TOOLBOX_API_URL,
   });
 }
 
@@ -114,11 +115,6 @@ function createDaytonaProviderFromEnv(env: Env): DaytonaSandboxProvider {
       "DAYTONA_AUTO_STOP_INTERVAL_MINUTES",
       env.DAYTONA_AUTO_STOP_INTERVAL_MINUTES,
       120
-    ),
-    autoArchiveIntervalMinutes: parseNumericEnv(
-      "DAYTONA_AUTO_ARCHIVE_INTERVAL_MINUTES",
-      env.DAYTONA_AUTO_ARCHIVE_INTERVAL_MINUTES,
-      10080
     ),
   });
 }

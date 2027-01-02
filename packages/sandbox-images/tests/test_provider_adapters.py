@@ -91,52 +91,62 @@ def test_e2b_retry_never_overwrites_existing_template(monkeypatch, build_mocks, 
     sandbox.kill.assert_called_once()
 
 
-@pytest.mark.parametrize("failed", [False, True])
-@pytest.mark.parametrize("retained", [False, True])
-def test_daytona_retry_never_recreates_existing_snapshot(
-    monkeypatch, build_mocks, failed, retained
-):
-    client = Mock()
-    if not retained:
-        client.snapshot.get.side_effect = FileNotFoundError("not found")
-    sandbox = Mock()
-    sandbox.process.exec.return_value = SimpleNamespace(exit_code=1 if failed else 0, result="")
-    client.create.return_value = sandbox
-    sandbox_params = Mock()
+class DaytonaConflict(Exception):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def load_daytona_bootstrap(monkeypatch, client, create_base_image, *, base_snapshot="prefix"):
+    """Load bootstrap.py with a stand-in for the Daytona SDK, which CI does not install."""
     monkeypatch.setitem(
         sys.modules,
         "daytona",
         SimpleNamespace(
-            Daytona=Mock(return_value=client),
+            Daytona=Mock(return_value=SimpleNamespace(v2=client)),
             DaytonaConfig=Mock(),
-            CreateSandboxFromSnapshotParams=sandbox_params,
             DaytonaNotFoundError=FileNotFoundError,
         ),
     )
+    monkeypatch.setitem(sys.modules, "daytona.v2", SimpleNamespace(ConflictError=DaytonaConflict))
     package = ModuleType("test_daytona")
     package.__path__ = []
     monkeypatch.setitem(sys.modules, "test_daytona", package)
+    config = SimpleNamespace(
+        repo_root=ROOT, base_snapshot=base_snapshot, api_key="test", target="test-region"
+    )
+    monkeypatch.setitem(
+        sys.modules, "test_daytona.config", SimpleNamespace(load_config=lambda: config)
+    )
     monkeypatch.setitem(
         sys.modules,
-        "test_daytona.config",
-        SimpleNamespace(
-            load_config=lambda: SimpleNamespace(
-                repo_root=ROOT,
-                base_snapshot="prefix",
-                api_key="test",
-                api_url="test",
-                target="test",
-                base_snapshot_memory_gib=2,
-            )
-        ),
+        "test_daytona.toolchain",
+        SimpleNamespace(create_base_image=create_base_image),
     )
-    create = Mock()
-    monkeypatch.setitem(
-        sys.modules, "test_daytona.toolchain", SimpleNamespace(create_base_snapshot=create)
-    )
-    main = runpy.run_path(
+    return runpy.run_path(
         str(ROOT / "packages/daytona-infra/src/bootstrap.py"), run_name="test_daytona.bootstrap"
     )["main"]
+
+
+def daytona_client(*, verified=True):
+    """A v2 client whose images are ready, and whose sandboxes start at once."""
+    client = Mock()
+    client.images.get.return_value = SimpleNamespace(id="img_1", status="ready", error=None)
+    sandbox = client.create.return_value
+    sandbox.state = "started"
+    sandbox.exec.return_value = SimpleNamespace(exit_code=0 if verified else 1, output="")
+    return client
+
+
+@pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.parametrize("retained", [False, True])
+def test_daytona_retry_never_recreates_existing_image(monkeypatch, build_mocks, failed, retained):
+    client = daytona_client(verified=not failed)
+    image = client.images.get.return_value
+    if not retained:
+        client.images.get.side_effect = [FileNotFoundError("not found"), image]
+    create = Mock(return_value=image)
+    main = load_daytona_bootstrap(monkeypatch, client, create)
     if failed:
         with pytest.raises(RuntimeError, match="verification failed"):
             main()
@@ -144,162 +154,163 @@ def test_daytona_retry_never_recreates_existing_snapshot(
     else:
         main()
         build_mocks.assert_called_once_with(EXPECTED_NAME)
-    client.snapshot.get.assert_called_once_with(EXPECTED_NAME)
+    assert client.images.get.call_args_list[0].args == (EXPECTED_NAME,)
+    assert client.images.get.call_args_list[1].args == ("img_1",)
+    assert client.images.get.call_args_list[1].kwargs["wait"] == "ready"
+    client.images.delete.assert_not_called()
     assert create.call_count == (0 if retained else 1)
     if not retained:
-        create.assert_called_once_with(client, bundle.pack_bundle.return_value, EXPECTED_NAME, 2)
+        create.assert_called_once_with(client, bundle.pack_bundle.return_value, EXPECTED_NAME)
     assert not bundle.pack_bundle.return_value.directory.exists()
-    assert sandbox_params.call_args.kwargs["env_vars"] is PLAN["runtimeEnv"]
-    assert sandbox.process.exec.call_args.args[0].endswith("/app/verify/smoke_test.py verify")
+    assert client.create.call_args.args == (EXPECTED_NAME,)
+    assert client.create.call_args.kwargs["region"] == "test-region"
+    sandbox = client.create.return_value
+    assert sandbox.exec.call_args.args[0].endswith("/app/verify/smoke_test.py verify")
     sandbox.delete.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("api_url", "accepted"),
+    [
+        ("", True),
+        ("https://api.daytona.com/", True),
+        ("https://daytona.example.com/api", False),
+        ("/", False),
+    ],
+)
+def test_daytona_key_goes_to_daytona_cloud_only(monkeypatch, api_url, accepted):
+    monkeypatch.setitem(
+        sys.modules, "daytona", SimpleNamespace(DEFAULT_V2_API_URL="https://api.daytona.com")
+    )
+    monkeypatch.setenv("DAYTONA_API_KEY", "test")
+    monkeypatch.setenv("DAYTONA_BASE_SNAPSHOT", "prefix")
+    monkeypatch.setenv("DAYTONA_API_URL", api_url)
+    load_config = runpy.run_path(
+        str(ROOT / "packages/daytona-infra/src/config.py"), run_name="test_daytona_config"
+    )["load_config"]
+
+    if accepted:
+        assert load_config().base_snapshot == "prefix"
+    else:
+        with pytest.raises(RuntimeError, match="upgrade-from-daytona-v0"):
+            load_config()
+
+
+def test_daytona_replaces_an_image_whose_build_failed(monkeypatch, build_mocks):
+    client = daytona_client()
+    ready = client.images.get.return_value
+    client.images.get.side_effect = [SimpleNamespace(id="img_0", status="failed"), ready]
+    create = Mock(return_value=ready)
+
+    load_daytona_bootstrap(monkeypatch, client, create)()
+
+    client.images.delete.assert_called_once_with("img_0")
+    create.assert_called_once()
+    build_mocks.assert_called_once_with(EXPECTED_NAME)
+
+
+def test_daytona_never_publishes_a_failed_build(monkeypatch, build_mocks):
+    client = daytona_client()
+    image = client.images.get.return_value
+    client.images.get.side_effect = [
+        FileNotFoundError("not found"),
+        SimpleNamespace(id="img_1", status="failed", error="install.sh exited 1"),
+    ]
+    main = load_daytona_bootstrap(monkeypatch, client, Mock(return_value=image))
+
+    with pytest.raises(RuntimeError, match=r"ended as failed: install\.sh exited 1"):
+        main()
+    client.create.assert_not_called()
+    build_mocks.assert_not_called()
+
+
+def test_daytona_waits_until_a_new_image_can_start_in_the_region(monkeypatch, build_mocks):
+    client = daytona_client()
+    client.create.side_effect = [
+        DaytonaConflict("REGION_UNAVAILABLE"),
+        DaytonaConflict("IMAGE_NOT_READY"),
+        client.create.return_value,
+    ]
+    monkeypatch.setattr(time, "sleep", Mock())
+    main = load_daytona_bootstrap(monkeypatch, client, Mock())
+
+    main()
+    assert client.create.call_count == 3
+    build_mocks.assert_called_once_with(EXPECTED_NAME)
+
+    # Any other conflict is an answer, and waiting does not change it.
+    bundle.pack_bundle.return_value.directory.mkdir()
+    client.create.side_effect = DaytonaConflict("CONFLICT")
+    with pytest.raises(DaytonaConflict):
+        main()
+    assert client.create.call_count == 4
+
+
+def test_daytona_deletes_a_verification_sandbox_that_is_still_queued(monkeypatch, build_mocks):
+    client = daytona_client()
+    client.create.return_value.state = "queued"
+    main = load_daytona_bootstrap(monkeypatch, client, Mock())
+
+    with pytest.raises(RuntimeError, match="did not start: queued"):
+        main()
+    # Daytona would otherwise start it later, for nobody.
+    client.create.return_value.delete.assert_called_once()
+    assert client.create.call_args.kwargs["create_timeout_seconds"] == 300
+    build_mocks.assert_not_called()
 
 
 def test_daytona_image_uses_packed_bundle_plan(monkeypatch, tmp_path):
     image = Mock()
-    for method in ("add_local_dir", "run_commands", "env", "workdir"):
+    for method in ("add_local_dir", "run_commands", "env", "workdir", "entrypoint"):
         getattr(image, method).return_value = image
-    image_class = Mock()
-    image_class.base.return_value = image
+    image_builder = Mock()
+    image_builder.from_registry.return_value = image
     monkeypatch.setitem(
-        sys.modules,
-        "daytona",
-        SimpleNamespace(
-            CreateSnapshotParams=Mock(), Daytona=Mock(), Image=image_class, Resources=Mock()
-        ),
+        sys.modules, "daytona.v2", SimpleNamespace(Image=Mock(), ImageBuilder=image_builder)
     )
-    build_base_image = runpy.run_path(str(ROOT / "packages/daytona-infra/src/toolchain.py"))[
-        "build_base_image"
-    ]
+    toolchain = runpy.run_path(str(ROOT / "packages/daytona-infra/src/toolchain.py"))
+    client = Mock()
+    client.images.build.return_value = SimpleNamespace(id="img_1")
 
     packed = bundle.PackedBundle(tmp_path, PLAN)
-    assert build_base_image(packed) is image
-    image_class.base.assert_called_once_with("test-base")
+    assert toolchain["create_base_image"](client, packed, "image-name").id == "img_1"
+
+    image_builder.from_registry.assert_called_once_with("test-base")
     image.add_local_dir.assert_called_once_with(str(tmp_path), "/tmp/openinspect-image")
     image.env.assert_called_once_with({"PACKED_PLAN": "true", "SANDBOX_VERSION": "test-runtime"})
+    image.entrypoint.assert_called_once_with("python", "-m", "sandbox_runtime.entrypoint")
+    client.images.build.assert_called_once_with(image, name="image-name")
+    assert client.images.follow_build_logs.call_args.args == ("img_1",)
 
 
-def test_daytona_hash_builds_leave_previous_base_snapshots_for_explicit_retention(
+def test_daytona_hash_builds_leave_previous_base_images_for_explicit_retention(
     monkeypatch, build_mocks
 ):
     """Exercise the real builder: source changes leave provider artifacts behind."""
-    snapshots = {}
-    client = Mock()
+    images = {}
+    client = daytona_client()
 
-    def get_snapshot(name):
-        if name not in snapshots:
-            raise FileNotFoundError(name)
-        return snapshots[name]
+    def get_image(name_or_id, **_wait):
+        if name_or_id not in images:
+            raise FileNotFoundError(name_or_id)
+        return images[name_or_id]
 
-    client.snapshot.get.side_effect = get_snapshot
-    client.create.return_value.process.exec.return_value = SimpleNamespace(exit_code=0)
-    monkeypatch.setitem(
-        sys.modules,
-        "daytona",
-        SimpleNamespace(
-            Daytona=Mock(return_value=client),
-            DaytonaConfig=Mock(),
-            CreateSandboxFromSnapshotParams=Mock(),
-            DaytonaNotFoundError=FileNotFoundError,
-        ),
+    def create_base_image(_client, _bundle, name):
+        images[name] = SimpleNamespace(id=name, status="ready", error=None)
+        return images[name]
+
+    client.images.get.side_effect = get_image
+    main = load_daytona_bootstrap(
+        monkeypatch, client, create_base_image, base_snapshot="openinspect-daytona"
     )
-    package = ModuleType("retention_daytona")
-    package.__path__ = []
-    monkeypatch.setitem(sys.modules, "retention_daytona", package)
-    monkeypatch.setitem(
-        sys.modules,
-        "retention_daytona.config",
-        SimpleNamespace(
-            load_config=lambda: SimpleNamespace(
-                repo_root=ROOT,
-                base_snapshot="openinspect-daytona",
-                api_key="test",
-                api_url="test",
-                target="test",
-                base_snapshot_memory_gib=2,
-            )
-        ),
-    )
-    monkeypatch.setitem(
-        sys.modules,
-        "retention_daytona.toolchain",
-        SimpleNamespace(
-            create_base_snapshot=lambda _client, _bundle, name, _memory: snapshots.update(
-                {name: object()}
-            )
-        ),
-    )
-    main = runpy.run_path(
-        str(ROOT / "packages/daytona-infra/src/bootstrap.py"),
-        run_name="retention_daytona.bootstrap",
-    )["main"]
     for source_hash in range(8):
         bundle.pack_bundle.return_value.directory.mkdir(exist_ok=True)
-        monkeypatch.setenv(
-            "OPENINSPECT_IMAGE_CANDIDATE", f"openinspect-daytona-m2-{source_hash:016x}"
-        )
+        monkeypatch.setenv("OPENINSPECT_IMAGE_CANDIDATE", f"openinspect-daytona-{source_hash:016x}")
         main()
 
-    assert len(snapshots) == 8
+    assert len(images) == 8
     assert build_mocks.call_count == 8
-    client.snapshot.delete.assert_not_called()
-
-
-def test_daytona_snapshot_uses_configured_memory(monkeypatch, tmp_path):
-    image = Mock()
-    for method in ("add_local_dir", "run_commands", "env", "workdir"):
-        getattr(image, method).return_value = image
-    image_class = Mock()
-    image_class.base.return_value = image
-    snapshot_params = Mock()
-    resources = Mock()
-    monkeypatch.setitem(
-        sys.modules,
-        "daytona",
-        SimpleNamespace(
-            CreateSnapshotParams=snapshot_params,
-            Daytona=Mock(),
-            Image=image_class,
-            Resources=resources,
-        ),
-    )
-    create_base_snapshot = runpy.run_path(str(ROOT / "packages/daytona-infra/src/toolchain.py"))[
-        "create_base_snapshot"
-    ]
-    daytona = SimpleNamespace(snapshot=SimpleNamespace(create=Mock()))
-
-    create_base_snapshot(daytona, bundle.PackedBundle(tmp_path, PLAN), "snapshot-name", 4)
-
-    resources.assert_called_once_with(memory=4)
-    snapshot_params.assert_called_once_with(
-        name="snapshot-name",
-        image=image,
-        resources=resources.return_value,
-        entrypoint=["python", "-m", "sandbox_runtime.entrypoint"],
-    )
-    assert daytona.snapshot.create.call_args.args == (snapshot_params.return_value,)
-    assert callable(daytona.snapshot.create.call_args.kwargs["on_logs"])
-
-
-@pytest.mark.parametrize("memory_gib", ["", "0", "-1", "1.5"])
-def test_daytona_config_rejects_invalid_snapshot_memory(monkeypatch, memory_gib):
-    monkeypatch.setenv("DAYTONA_API_KEY", "test")
-    monkeypatch.setenv("DAYTONA_BASE_SNAPSHOT", "snapshot")
-    monkeypatch.setenv("DAYTONA_BASE_SNAPSHOT_MEMORY_GIB", memory_gib)
-    load_config = runpy.run_path(str(ROOT / "packages/daytona-infra/src/config.py"))["load_config"]
-
-    with pytest.raises(
-        RuntimeError, match="DAYTONA_BASE_SNAPSHOT_MEMORY_GIB must be a positive integer"
-    ):
-        load_config()
-
-
-def test_daytona_config_loads_snapshot_memory(monkeypatch):
-    monkeypatch.setenv("DAYTONA_API_KEY", "test")
-    monkeypatch.setenv("DAYTONA_BASE_SNAPSHOT", "snapshot")
-    monkeypatch.setenv("DAYTONA_BASE_SNAPSHOT_MEMORY_GIB", "4")
-    load_config = runpy.run_path(str(ROOT / "packages/daytona-infra/src/config.py"))["load_config"]
-
-    assert load_config().base_snapshot_memory_gib == 4
+    client.images.delete.assert_not_called()
 
 
 class FakeBoatApi:

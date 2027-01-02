@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createTestEnv } from "../router.test-support";
 import type { Env } from "../types";
 import {
+  createDaytonaRestClientFromEnv,
   createSandboxProviderFromEnv,
   createStoppedSandboxInventoryFromEnv,
 } from "./provider-factory";
@@ -27,7 +28,6 @@ describe("createSandboxProviderFromEnv", () => {
 
   it("rejects malformed Daytona auto-stop configuration", () => {
     const env = createEnv({
-      DAYTONA_API_URL: "https://daytona.test",
       DAYTONA_API_KEY: "daytona-key",
       DAYTONA_BASE_SNAPSHOT: "base",
       DAYTONA_AUTO_STOP_INTERVAL_MINUTES: "abc",
@@ -38,25 +38,28 @@ describe("createSandboxProviderFromEnv", () => {
     );
   });
 
-  it("rejects malformed Daytona auto-archive configuration", () => {
+  it("refuses a Daytona API URL left over from an earlier release", () => {
     const env = createEnv({
-      DAYTONA_API_URL: "https://daytona.test",
+      DAYTONA_API_URL: "https://app.daytona.io/api",
       DAYTONA_API_KEY: "daytona-key",
       DAYTONA_BASE_SNAPSHOT: "base",
-      DAYTONA_AUTO_STOP_INTERVAL_MINUTES: "30",
-      DAYTONA_AUTO_ARCHIVE_INTERVAL_MINUTES: "abc",
     });
 
     expect(() => createSandboxProviderFromEnv(env, "daytona")).toThrow(
-      "DAYTONA_AUTO_ARCHIVE_INTERVAL_MINUTES must be a valid number"
+      "DAYTONA_API_URL must be https://api.daytona.com or unset"
+    );
+  });
+
+  it("uses Daytona's v2 API without a URL setting", () => {
+    const env = createEnv({ DAYTONA_API_KEY: "daytona-key" });
+
+    expect(createDaytonaRestClientFromEnv(env, { requireBaseSnapshot: false }).config.apiUrl).toBe(
+      "https://api.daytona.com"
     );
   });
 
   it("needs a base snapshot to create Daytona sandboxes", () => {
-    const env = createEnv({
-      DAYTONA_API_URL: "https://daytona.test",
-      DAYTONA_API_KEY: "daytona-key",
-    });
+    const env = createEnv({ DAYTONA_API_KEY: "daytona-key" });
 
     expect(() => createSandboxProviderFromEnv(env, "daytona")).toThrow(
       "DAYTONA_BASE_SNAPSHOT is required to create Daytona sandboxes"
@@ -64,12 +67,9 @@ describe("createSandboxProviderFromEnv", () => {
   });
 
   it("still requires Daytona credentials", () => {
-    expect(() =>
-      createSandboxProviderFromEnv(
-        createEnv({ DAYTONA_API_URL: "https://daytona.test" }),
-        "daytona"
-      )
-    ).toThrow("DAYTONA_API_URL and DAYTONA_API_KEY are required");
+    expect(() => createSandboxProviderFromEnv(createEnv({}), "daytona")).toThrow(
+      "DAYTONA_API_KEY is required"
+    );
   });
 
   it("requires Boat credentials and a base snapshot", () => {

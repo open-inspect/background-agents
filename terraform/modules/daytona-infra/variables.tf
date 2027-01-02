@@ -1,33 +1,18 @@
 variable "api_key" {
-  description = "Daytona REST API key"
+  description = "Daytona v2 API key"
   type        = string
   sensitive   = true
 }
 
-variable "api_url" {
-  description = "Daytona REST API base URL"
-  type        = string
-}
-
 variable "target" {
-  description = "Optional Daytona target name"
+  description = "Optional Daytona region in which the built image is verified"
   type        = string
   default     = ""
 }
 
 variable "snapshot_name_prefix" {
-  description = "Prefix for the immutable Daytona snapshot name"
+  description = "Prefix for the immutable Daytona base image name"
   type        = string
-}
-
-variable "memory_gib" {
-  description = "Memory in GiB reserved by sandboxes created from the snapshot"
-  type        = number
-
-  validation {
-    condition     = var.memory_gib >= 1 && var.memory_gib == floor(var.memory_gib)
-    error_message = "memory_gib must be a positive integer."
-  }
 }
 
 variable "deploy_path" {

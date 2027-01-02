@@ -11,40 +11,41 @@ import { computeHmacHex } from "@open-inspect/shared/auth";
 import { DEFAULT_TERMINAL_PORT } from "@open-inspect/shared/types/integrations";
 import { deriveVncPassword } from "../sandbox-env";
 import { DaytonaSandboxProvider, type DaytonaProviderConfig } from "./daytona-provider";
-import {
-  PrebuiltImageActivationPendingError,
-  PrebuiltImageUnavailableError,
-  SandboxProviderError,
+import { PrebuiltImageUnavailableError, SandboxProviderError } from "../provider";
+import type {
+  CreateSandboxConfig,
+  CreateSandboxResult,
+  ResumeConfig,
+  StopConfig,
 } from "../provider";
-import type { CreateSandboxConfig, ResumeConfig, StopConfig } from "../provider";
 import {
   DaytonaNotFoundError,
   DaytonaApiError,
-  DaytonaCancelledError,
   type DaytonaRestClient,
   type DaytonaSandboxResponse,
   type DaytonaSignedPreviewUrlResponse,
   type DaytonaCreateSandboxParams,
   type DaytonaRestConfig,
+  type DaytonaStartResponse,
 } from "../daytona-rest-client";
 
 // ==================== Mock Factories ====================
 
 const defaultRestConfig: DaytonaRestConfig = {
-  apiUrl: "https://daytona.test/api",
+  apiUrl: "https://daytona.test",
   apiKey: "test-api-key",
-  baseSnapshot: "base-snapshot-v1",
+  baseSnapshot: "base-image-v1",
 };
 
 function createMockClient(
   overrides: Partial<{
     createSandbox: (params: DaytonaCreateSandboxParams) => Promise<DaytonaSandboxResponse>;
     getSandbox: (id: string) => Promise<DaytonaSandboxResponse>;
-    startSandbox: (id: string) => Promise<void>;
+    getSandboxWhenStopped: (id: string) => Promise<DaytonaSandboxResponse>;
+    startSandbox: (id: string) => Promise<DaytonaStartResponse>;
     stopSandbox: (id: string) => Promise<void>;
     deleteSandbox: (id: string) => Promise<void>;
-    recoverSandbox: (id: string) => Promise<void>;
-    getSignedPreviewUrl: (
+    createSignedPreviewUrl: (
       id: string,
       port: number,
       expiry: number
@@ -61,17 +62,21 @@ function createMockClient(
     }),
     createSandbox: vi.fn(async (): Promise<DaytonaSandboxResponse> => ({
       id: "daytona-sandbox-id",
-      state: "started",
+      status: "running",
     })),
     getSandbox: vi.fn(async (): Promise<DaytonaSandboxResponse> => ({
       id: "daytona-sandbox-id",
-      state: "started",
+      status: "running",
+      version: 9,
     })),
-    startSandbox: vi.fn(async () => {}),
+    getSandboxWhenStopped: vi.fn(async (): Promise<DaytonaSandboxResponse> => ({
+      id: "daytona-sandbox-id",
+      status: "stopped",
+    })),
+    startSandbox: vi.fn(async (): Promise<DaytonaStartResponse> => ({ version: 8 })),
     stopSandbox: vi.fn(async () => {}),
     deleteSandbox: vi.fn(async () => {}),
-    recoverSandbox: vi.fn(async () => {}),
-    getSignedPreviewUrl: vi.fn(async (): Promise<DaytonaSignedPreviewUrlResponse> => ({
+    createSignedPreviewUrl: vi.fn(async (): Promise<DaytonaSignedPreviewUrlResponse> => ({
       url: "https://preview.test/signed",
     })),
     ...overrides,
@@ -82,7 +87,6 @@ const defaultProviderConfig: DaytonaProviderConfig = {
   scmProvider: "github",
   sandboxAccessPasswordSecret: "test-secret-key",
   autoStopIntervalMinutes: 120,
-  autoArchiveIntervalMinutes: 10080,
 };
 
 const baseCreateConfig: CreateSandboxConfig = {
@@ -110,10 +114,25 @@ const baseStopConfig: StopConfig = {
   intent: "preserve",
 };
 
+/**
+ * Settle a create on the fake clock. Its key is derived before the first
+ * request, by real asynchronous work the clock does not drive.
+ */
+async function settleCreate(
+  client: DaytonaRestClient,
+  creating: Promise<CreateSandboxResult>
+): Promise<CreateSandboxResult | SandboxProviderError> {
+  const outcome = creating.catch((error: SandboxProviderError) => error);
+  await vi.waitFor(() => expect(client.createSandbox).toHaveBeenCalled());
+  await vi.runAllTimersAsync();
+  return await outcome;
+}
+
 // ==================== Tests ====================
 
 describe("DaytonaSandboxProvider", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -136,20 +155,188 @@ describe("DaytonaSandboxProvider", () => {
       const client = createMockClient();
       const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
 
+      const requestedAtMs = Date.now();
       const result = await provider.createSandbox(baseCreateConfig);
 
       expect(result.sandboxId).toBe("sandbox-456");
       expect(result.providerObjectId).toBe("daytona-sandbox-id");
       expect(result.createdAt).toBeGreaterThan(0);
-      expect(result.lifetime).toMatchObject({ kind: "none" });
 
       // Verify create was called with correct params
       const createCall = (client.createSandbox as ReturnType<typeof vi.fn>).mock.calls[0][0];
-      expect(createCall.name).toBe("sandbox-456");
-      expect(createCall.snapshot).toBe("base-snapshot-v1");
-      expect(createCall.autoStopInterval).toBe(120);
-      expect(createCall.autoArchiveInterval).toBe(10080);
-      expect(createCall.public).toBe(false);
+      expect(createCall).toMatchObject({
+        name: "sandbox-456",
+        image: "base-image-v1",
+        memory_mib: 2048,
+        persistent: true,
+        create_timeout_seconds: 180,
+        lifecycle_policy: {
+          timeout_seconds: 86_400,
+          on_timeout: "stop",
+          idle_expiry_seconds: 7200,
+          on_idle_timeout: "stop",
+          wake_on_request: false,
+        },
+      });
+      expect(createCall.cpu).toBeUndefined();
+
+      // The control plane has to save the session before Daytona ends the run.
+      expect(result.lifetime).toMatchObject({
+        kind: "finite",
+        source: "conservative_start_bound",
+      });
+      const expiresAtMs = result.lifetime.kind === "finite" ? result.lifetime.expiresAtMs : 0;
+      expect(expiresAtMs - requestedAtMs).toBeGreaterThanOrEqual(86_400_000);
+      expect(expiresAtMs - requestedAtMs).toBeLessThan(86_400_000 + 5_000);
+    });
+
+    it("waits for a queued sandbox to run before it reports one", async () => {
+      vi.useFakeTimers();
+      const getSandbox = vi
+        .fn()
+        .mockResolvedValueOnce({ id: "daytona-sandbox-id", status: "queued" })
+        .mockResolvedValue({ id: "daytona-sandbox-id", status: "running" });
+      const client = createMockClient({
+        createSandbox: vi.fn(async () => ({ id: "daytona-sandbox-id", status: "queued" })),
+        getSandbox,
+      });
+      const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
+
+      const result = await settleCreate(client, provider.createSandbox(baseCreateConfig));
+
+      expect(result).toMatchObject({ providerObjectId: "daytona-sandbox-id" });
+      expect(getSandbox).toHaveBeenCalledTimes(2);
+      expect(client.deleteSandbox).not.toHaveBeenCalled();
+    });
+
+    it("deletes a sandbox that found no capacity, and says so", async () => {
+      const client = createMockClient({
+        createSandbox: vi.fn(async () => ({ id: "daytona-sandbox-id", status: "queued" })),
+        getSandbox: async () => ({
+          id: "daytona-sandbox-id",
+          status: "failed",
+          error: "queue_timed_out",
+        }),
+      });
+      const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
+
+      await expect(provider.createSandbox(baseCreateConfig)).rejects.toMatchObject({
+        errorType: "transient",
+        message: expect.stringContaining("Daytona had no free capacity"),
+      });
+      expect(client.createSandbox).toHaveBeenCalledTimes(1);
+      expect(client.deleteSandbox).toHaveBeenCalledExactlyOnceWith("daytona-sandbox-id");
+    });
+
+    it("deletes a sandbox that is still queued when it gives up", async () => {
+      vi.useFakeTimers();
+      const client = createMockClient({
+        createSandbox: vi.fn(async () => ({ id: "daytona-sandbox-id", status: "queued" })),
+        getSandbox: async () => ({ id: "daytona-sandbox-id", status: "queued" }),
+      });
+      const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
+
+      const result = await settleCreate(client, provider.createSandbox(baseCreateConfig));
+
+      expect(result).toMatchObject({ errorType: "transient" });
+      expect(client.deleteSandbox).toHaveBeenCalledExactlyOnceWith("daytona-sandbox-id");
+    });
+
+    it("gives every spawn attempt its own idempotency key", async () => {
+      const client = createMockClient();
+      const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
+
+      await provider.createSandbox(baseCreateConfig);
+      await provider.createSandbox(baseCreateConfig);
+      await provider.createSandbox({ ...baseCreateConfig, sandboxId: "sandbox-457" });
+      await provider.createSandbox({ ...baseCreateConfig, sessionId: "session-124" });
+
+      const keys = vi.mocked(client.createSandbox).mock.calls.map(([p]) => p.idempotency_key);
+      expect(keys[0]).toMatch(/^openinspect-[0-9a-f]{64}$/);
+      expect(keys[1]).toBe(keys[0]);
+      expect(new Set(keys).size).toBe(3);
+    });
+
+    it("keeps the sandbox name inside Daytona's limits", async () => {
+      const client = createMockClient();
+      const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
+
+      await provider.createSandbox({
+        ...baseCreateConfig,
+        sandboxId: "sandbox-group/sub group-repo-1757000000000",
+      });
+      await provider.createSandbox({
+        ...baseCreateConfig,
+        sandboxId: `sandbox-owner-${"r".repeat(200)}-1757000000001`,
+      });
+
+      const names = vi.mocked(client.createSandbox).mock.calls.map(([p]) => p.name);
+      expect(names[0]).toBe("sandbox-group-sub-group-repo-1757000000000");
+      expect(names[1]).toMatch(/^sandbox-owner-r+-1757000000001$/);
+      expect(names[1]).toHaveLength(128);
+    });
+
+    it("reserves the resources the session asks for", async () => {
+      const client = createMockClient();
+      const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
+
+      await provider.createSandbox({
+        ...baseCreateConfig,
+        sandboxSettings: { cpuCores: 2, memoryMib: 8192 },
+      });
+
+      expect(vi.mocked(client.createSandbox).mock.calls[0][0]).toMatchObject({
+        cpu: 2,
+        memory_mib: 8192,
+      });
+    });
+
+    it("never stops an idle sandbox when the interval is 0", async () => {
+      const client = createMockClient();
+      const provider = new DaytonaSandboxProvider(client, {
+        ...defaultProviderConfig,
+        autoStopIntervalMinutes: 0,
+      });
+
+      await provider.createSandbox(baseCreateConfig);
+
+      // Daytona refuses an idle action without an idle expiry.
+      expect(vi.mocked(client.createSandbox).mock.calls[0][0].lifecycle_policy).toEqual({
+        timeout_seconds: 86_400,
+        on_timeout: "stop",
+        idle_expiry_seconds: -1,
+        wake_on_request: false,
+      });
+    });
+
+    // Daytona refuses the whole create over one of its own names.
+    it("drops user env vars under names Daytona reserves", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const client = createMockClient();
+      const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
+
+      await provider.createSandbox({
+        ...baseCreateConfig,
+        userEnvVars: {
+          DAYTONA_API_KEY: "user-daytona-key",
+          DAYTONA_API_URL: "https://api.daytona.com",
+          DAYTONA_API_URL_OLD: "x",
+          RLP_TOKEN: "x",
+          MY_DAYTONA_KEY: "kept",
+        },
+      });
+
+      const { env } = vi.mocked(client.createSandbox).mock.calls[0][0];
+      expect(env).toMatchObject({
+        DAYTONA_API_URL: "https://api.daytona.com",
+        MY_DAYTONA_KEY: "kept",
+      });
+      expect(Object.keys(env)).not.toContain("DAYTONA_API_KEY");
+      expect(Object.keys(env)).not.toContain("DAYTONA_API_URL_OLD");
+      expect(Object.keys(env)).not.toContain("RLP_TOKEN");
+      const logged = warn.mock.calls.flat().join();
+      expect(logged).toContain("DAYTONA_API_KEY");
+      expect(logged).not.toContain("user-daytona-key");
     });
 
     it("assembles env vars correctly for GitHub, without embedding any token", async () => {
@@ -302,24 +489,24 @@ describe("DaytonaSandboxProvider", () => {
       });
     });
 
-    it("passes target to create params when set", async () => {
-      const client = createMockClient({}, { target: "us-east-1" });
+    it("passes the target as the region when set", async () => {
+      const client = createMockClient({}, { target: "eu" });
       const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
 
       await provider.createSandbox(baseCreateConfig);
 
       const createCall = (client.createSandbox as ReturnType<typeof vi.fn>).mock.calls[0][0];
-      expect(createCall.target).toBe("us-east-1");
+      expect(createCall.region_id).toBe("eu");
     });
 
-    it("omits target from create params when not set", async () => {
+    it("leaves the region to Daytona when no target is set", async () => {
       const client = createMockClient();
       const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
 
       await provider.createSandbox(baseCreateConfig);
 
       const createCall = (client.createSandbox as ReturnType<typeof vi.fn>).mock.calls[0][0];
-      expect(createCall.target).toBeUndefined();
+      expect(createCall).not.toHaveProperty("region_id");
     });
 
     it("never embeds a token in the sandbox environment", async () => {
@@ -367,7 +554,7 @@ describe("DaytonaSandboxProvider", () => {
     it("classifies DaytonaApiError as SandboxProviderError", async () => {
       const client = createMockClient({
         createSandbox: async () => {
-          throw new DaytonaApiError("quota exceeded", 422);
+          throw new DaytonaApiError("sandbox limit reached", 429, "LIMIT_EXCEEDED");
         },
       });
       const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
@@ -378,24 +565,26 @@ describe("DaytonaSandboxProvider", () => {
       } catch (e) {
         expect(e).toBeInstanceOf(SandboxProviderError);
         expect((e as SandboxProviderError).errorType).toBe("permanent");
+        expect((e as SandboxProviderError).message).toBe(
+          "Failed to create Daytona sandbox: sandbox limit reached"
+        );
       }
+      expect(client.deleteSandbox).not.toHaveBeenCalled();
     });
 
     it("classifies 502 as transient error", async () => {
+      vi.useFakeTimers();
       const client = createMockClient({
-        createSandbox: async () => {
+        createSandbox: vi.fn(async () => {
           throw new DaytonaApiError("bad gateway", 502);
-        },
+        }),
       });
       const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
 
-      try {
-        await provider.createSandbox(baseCreateConfig);
-        expect.unreachable("should have thrown");
-      } catch (e) {
-        expect(e).toBeInstanceOf(SandboxProviderError);
-        expect((e as SandboxProviderError).errorType).toBe("transient");
-      }
+      const error = await settleCreate(client, provider.createSandbox(baseCreateConfig));
+
+      expect(error).toBeInstanceOf(SandboxProviderError);
+      expect((error as SandboxProviderError).errorType).toBe("transient");
     });
   });
 
@@ -427,7 +616,7 @@ describe("DaytonaSandboxProvider", () => {
 
     it("injects and returns VNC access without including its port in generic tunnels", async () => {
       const client = createMockClient({
-        getSignedPreviewUrl: async (_id, port) => ({ url: `https://preview.test/${port}` }),
+        createSignedPreviewUrl: async (_id, port) => ({ url: `https://preview.test/${port}` }),
       });
       const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
 
@@ -449,96 +638,108 @@ describe("DaytonaSandboxProvider", () => {
 
   describe("resumeSandbox", () => {
     it("happy path: resumes a stopped sandbox", async () => {
-      const client = createMockClient({
-        getSandbox: async () => ({ id: "daytona-sandbox-id", state: "stopped" }),
-      });
+      const client = createMockClient();
       const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
 
+      const requestedAtMs = Date.now();
       const result = await provider.resumeSandbox(baseResumeConfig);
 
       expect(result.success).toBe(true);
       expect(result.providerObjectId).toBe("daytona-sandbox-id");
-      expect(client.startSandbox).toHaveBeenCalledWith("daytona-sandbox-id");
-      expect(client.getSignedPreviewUrl).not.toHaveBeenCalled();
+      expect(client.startSandbox).toHaveBeenCalledWith("daytona-sandbox-id", 180);
+      expect(client.createSignedPreviewUrl).not.toHaveBeenCalled();
+      // A start begins a new run with a full lifetime.
+      const expiresAtMs = result.lifetime?.kind === "finite" ? result.lifetime.expiresAtMs : 0;
+      expect(expiresAtMs - requestedAtMs).toBeGreaterThanOrEqual(86_400_000);
     });
 
-    it("returns shouldSpawnFresh when sandbox not found", async () => {
+    it("takes the lifetime of a sandbox that ran already from Daytona", async () => {
+      const timeoutAt = "2027-01-02T03:04:05.000Z";
       const client = createMockClient({
-        getSandbox: async () => {
-          throw new DaytonaNotFoundError("not found");
+        startSandbox: async () => {
+          throw new DaytonaApiError("sandbox is running", 409, "CONFLICT");
+        },
+        getSandbox: async () => ({
+          id: "daytona-sandbox-id",
+          status: "running",
+          lifecycle_policy: { timeout_at: timeoutAt },
+        }),
+      });
+      const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
+
+      await expect(provider.resumeSandbox(baseResumeConfig)).resolves.toMatchObject({
+        success: true,
+        lifetime: { kind: "finite", source: "provider", expiresAtMs: Date.parse(timeoutAt) },
+      });
+    });
+
+    it.each([
+      [
+        "is not found",
+        "sbx_4kQ9vXn2LmRt7bYc8HsWdE-us-east-ash-1",
+        /^Sandbox no longer exists in Daytona/,
+      ],
+      [
+        "was created on Daytona v0",
+        "b47eac87-8ed2-43d0-bda9-6ce10bbf6e20",
+        /created on Daytona v0 and cannot be resumed on v2. Its files are still on Daytona v0$/,
+      ],
+    ])("returns shouldSpawnFresh when the sandbox %s", async (_case, providerObjectId, error) => {
+      const client = createMockClient({
+        startSandbox: async () => {
+          throw new DaytonaNotFoundError("not found", "NOT_FOUND");
         },
       });
       const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
 
-      const result = await provider.resumeSandbox(baseResumeConfig);
+      const result = await provider.resumeSandbox({ ...baseResumeConfig, providerObjectId });
 
-      expect(result.success).toBe(false);
-      expect(result.shouldSpawnFresh).toBe(true);
+      expect(result).toEqual({
+        success: false,
+        shouldSpawnFresh: true,
+        error: expect.stringMatching(error),
+      });
     });
 
-    it("recovers sandbox in error state when recoverable", async () => {
+    it("returns shouldSpawnFresh when the sandbox has failed", async () => {
+      const client = createMockClient({
+        startSandbox: async () => {
+          throw new DaytonaApiError("sandbox is failed, not startable", 409, "CONFLICT");
+        },
+        getSandbox: async () => ({ id: "daytona-sandbox-id", status: "failed" }),
+      });
+      const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
+
+      await expect(provider.resumeSandbox(baseResumeConfig)).resolves.toMatchObject({
+        success: false,
+        shouldSpawnFresh: true,
+      });
+    });
+
+    // The session keeps its sandbox: the files are still there, and a later
+    // prompt can start it.
+    it("does not replace a sandbox that only found no capacity", async () => {
       const client = createMockClient({
         getSandbox: async () => ({
           id: "daytona-sandbox-id",
-          state: "error",
-          recoverable: true,
+          status: "stopped",
+          last_error: "QUEUE_TIMEOUT",
+          version: 9,
         }),
       });
       const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
 
-      await provider.resumeSandbox(baseResumeConfig);
-
-      expect(client.recoverSandbox).toHaveBeenCalledWith("daytona-sandbox-id");
-      expect(client.startSandbox).not.toHaveBeenCalled();
-    });
-
-    it("recovers sandbox in build_failed state when recoverable", async () => {
-      const client = createMockClient({
-        getSandbox: async () => ({
-          id: "daytona-sandbox-id",
-          state: "build_failed",
-          recoverable: true,
-        }),
+      await expect(provider.resumeSandbox(baseResumeConfig)).rejects.toMatchObject({
+        errorType: "transient",
+        message: expect.stringContaining("Daytona had no free capacity to start the sandbox"),
       });
-      const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
-
-      await provider.resumeSandbox(baseResumeConfig);
-
-      expect(client.recoverSandbox).toHaveBeenCalledWith("daytona-sandbox-id");
-    });
-
-    it("starts sandbox in error state when not recoverable", async () => {
-      const client = createMockClient({
-        getSandbox: async () => ({
-          id: "daytona-sandbox-id",
-          state: "error",
-          recoverable: false,
-        }),
-      });
-      const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
-
-      await provider.resumeSandbox(baseResumeConfig);
-
-      expect(client.startSandbox).toHaveBeenCalledWith("daytona-sandbox-id");
-      expect(client.recoverSandbox).not.toHaveBeenCalled();
-    });
-
-    it("does not start or recover when already started", async () => {
-      const client = createMockClient({
-        getSandbox: async () => ({ id: "daytona-sandbox-id", state: "started" }),
-      });
-      const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
-
-      const result = await provider.resumeSandbox(baseResumeConfig);
-
-      expect(result.success).toBe(true);
-      expect(client.startSandbox).not.toHaveBeenCalled();
-      expect(client.recoverSandbox).not.toHaveBeenCalled();
+      expect(client.startSandbox).toHaveBeenCalledTimes(1);
+      expect(client.deleteSandbox).not.toHaveBeenCalled();
     });
 
     it("returns VNC access after resume", async () => {
       const client = createMockClient({
-        getSignedPreviewUrl: async (_id, port) => ({ url: `https://preview.test/${port}` }),
+        createSignedPreviewUrl: async (_id, port) => ({ url: `https://preview.test/${port}` }),
       });
       const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
 
@@ -550,8 +751,7 @@ describe("DaytonaSandboxProvider", () => {
 
     it("tunnel URL failure does not fail the resume", async () => {
       const client = createMockClient({
-        getSandbox: async () => ({ id: "daytona-sandbox-id", state: "stopped" }),
-        getSignedPreviewUrl: async () => {
+        createSignedPreviewUrl: async () => {
           throw new Error("tunnel service down");
         },
       });
@@ -566,17 +766,20 @@ describe("DaytonaSandboxProvider", () => {
       expect(result.codeServerUrl).toBeUndefined();
     });
   });
+
   describe("stopSandbox", () => {
     it("happy path: stops sandbox", async () => {
-      const client = createMockClient({
-        getSandbox: async () => ({ id: "daytona-sandbox-id", state: "stopped" }),
-      });
+      const client = createMockClient();
       const provider = new DaytonaSandboxProvider(client, defaultProviderConfig);
 
       const result = await provider.stopSandbox(baseStopConfig);
 
       expect(result.success).toBe(true);
-      expect(client.stopSandbox).toHaveBeenCalledWith("daytona-sandbox-id");
+      expect(client.stopSandbox).toHaveBeenCalledWith(
+        "daytona-sandbox-id",
+        expect.any(AbortSignal)
+      );
+      expect(client.deleteSandbox).not.toHaveBeenCalled();
     });
 
     it("deletes sandbox on replacement", async () => {
@@ -592,7 +795,10 @@ describe("DaytonaSandboxProvider", () => {
       });
 
       expect(result.success).toBe(true);
-      expect(client.deleteSandbox).toHaveBeenCalledWith("daytona-sandbox-id", signal);
+      expect(client.deleteSandbox).toHaveBeenCalledWith(
+        "daytona-sandbox-id",
+        expect.any(AbortSignal)
+      );
       expect(client.stopSandbox).not.toHaveBeenCalled();
     });
 
@@ -630,92 +836,6 @@ describe("DaytonaSandboxProvider", () => {
 
 // ==================== Prebuilt images ====================
 
-/** A client mock with the snapshot surface a prebuilt spawn exercises. */
-function createPrebuiltClient(overrides: Record<string, unknown> = {}) {
-  const config = { ...defaultRestConfig };
-  return {
-    config,
-    requireBaseSnapshot: vi.fn(() => config.baseSnapshot as string),
-    createSandbox: vi.fn(
-      async (_params: DaytonaCreateSandboxParams): Promise<DaytonaSandboxResponse> => ({
-        id: "daytona-session-1",
-        state: "started",
-      })
-    ),
-    deleteSandbox: vi.fn(async () => undefined),
-    getSnapshot: vi.fn(async () => ({
-      id: "snapshot-1",
-      name: "oi-image-abc",
-      state: "active",
-      sourceSandboxId: "daytona-build-1",
-    })),
-    activateSnapshot: vi.fn(async () => ({
-      id: "snapshot-1",
-      name: "oi-image-abc",
-      state: "active",
-    })),
-    ...overrides,
-  };
-}
-
-function prebuiltProvider(client: ReturnType<typeof createPrebuiltClient>) {
-  return new DaytonaSandboxProvider(client as unknown as DaytonaRestClient, defaultProviderConfig);
-}
-
-/** Mirrors PREBUILT_ACTIVATION_TIMEOUT_MS in daytona-provider.ts. */
-const ACTIVATION_BUDGET_MS = 45_000;
-/** Mirrors LIFECYCLE_POLL_INTERVAL_MS in daytona-lifecycle.ts. */
-const ACTIVATION_POLL_INTERVAL_MS = 2_000;
-/** Fine enough that an assertion on elapsed virtual time measures the budget. */
-const CLOCK_STEP_MS = 250;
-
-/**
- * Run `operation` on the fake clock and hand back whatever it settles with.
- *
- * The clock is advanced in fine slices so the elapsed virtual time an
- * assertion reads is the flow's own budget rather than the granularity of
- * the advance, and so a flow that arms its next wait only after a resolved
- * request still gets its timer fired.
- */
-async function settleOnFakeClock(operation: Promise<unknown>, clockBudgetMs: number) {
-  let done = false;
-  let outcome: unknown;
-  const tracked = operation.then(
-    (value) => {
-      done = true;
-      outcome = value;
-    },
-    (error: unknown) => {
-      done = true;
-      outcome = error;
-    }
-  );
-  for (let elapsed = 0; elapsed < clockBudgetMs && !done; elapsed += CLOCK_STEP_MS) {
-    await vi.advanceTimersByTimeAsync(CLOCK_STEP_MS);
-  }
-  await tracked;
-  return outcome;
-}
-
-/**
- * A request that outlasts the activation budget unless the caller's signal
- * ends it — the shape that tells one shared deadline from a per-request one.
- */
-function slowUnlessAborted<T>(value: T, durationMs: number) {
-  return (_id: string, signal?: AbortSignal) =>
-    new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => resolve(value), durationMs);
-      signal?.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(timer);
-          reject(new DOMException("This operation was aborted", "AbortError"));
-        },
-        { once: true }
-      );
-    });
-}
-
 describe("DaytonaSandboxProvider prebuilt images", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -723,24 +843,20 @@ describe("DaytonaSandboxProvider prebuilt images", () => {
 
   const prebuiltConfig = {
     ...baseCreateConfig,
-    prebuiltImageId: "snapshot-1",
+    prebuiltImageId: "img_1",
     prebuiltImageSha: "abc123",
   };
 
-  it("spawns from the selected snapshot and marks the boot as prebuilt", async () => {
-    const client = createPrebuiltClient();
-    client.createSandbox.mockResolvedValue({ id: "daytona-session-1", state: "started" });
-    (client as unknown as Record<string, unknown>).getSignedPreviewUrl = vi.fn(async () => ({
-      url: "https://preview.test/signed",
-    }));
+  it("spawns from the selected image and marks the boot as prebuilt", async () => {
+    const client = createMockClient();
 
-    const result = await prebuiltProvider(client).createSandbox({
+    const result = await new DaytonaSandboxProvider(client, defaultProviderConfig).createSandbox({
       ...prebuiltConfig,
       sandboxSettings: { terminalEnabled: true },
     });
 
-    const params = client.createSandbox.mock.calls[0][0];
-    expect(params.snapshot).toBe("snapshot-1");
+    const params = vi.mocked(client.createSandbox).mock.calls[0][0];
+    expect(params.image).toBe("img_1");
     expect(params.env).toMatchObject({
       FROM_REPO_IMAGE: "true",
       REPO_IMAGE_SHA: "abc123",
@@ -753,247 +869,100 @@ describe("DaytonaSandboxProvider prebuilt images", () => {
     expect(result.ttydUrl).toBe("https://preview.test/signed");
     // Presence of any callback key is what the runtime reads as a build
     // context, so a session create must set none of them.
-    for (const key of Object.keys(params.env ?? {})) {
+    for (const key of Object.keys(params.env)) {
       expect(key.startsWith("OI_REPO_IMAGE_")).toBe(false);
     }
   });
 
   it("states every boot marker on a base-image spawn too", async () => {
-    const client = createPrebuiltClient();
-    client.createSandbox.mockResolvedValue({ id: "daytona-session-1", state: "started" });
-    (client as unknown as Record<string, unknown>).getSignedPreviewUrl = vi.fn(async () => ({
-      url: "https://preview.test/signed",
-    }));
+    const client = createMockClient();
 
-    await prebuiltProvider(client).createSandbox(baseCreateConfig);
+    await new DaytonaSandboxProvider(client, defaultProviderConfig).createSandbox(baseCreateConfig);
 
-    const params = client.createSandbox.mock.calls[0][0];
-    expect(params.snapshot).toBe("base-snapshot-v1");
+    const params = vi.mocked(client.createSandbox).mock.calls[0][0];
+    expect(params.image).toBe("base-image-v1");
     expect(params.env).toMatchObject({
       FROM_REPO_IMAGE: "false",
       IMAGE_BUILD_MODE: "false",
       RESTORED_FROM_SNAPSHOT: "false",
       OI_DEFERRED_START: "false",
     });
-    expect(params.env?.REPO_IMAGE_SHA).toBeUndefined();
-  });
-
-  it("activates a cold prebuilt image before using it", async () => {
-    const client = createPrebuiltClient({
-      getSnapshot: vi
-        .fn()
-        .mockResolvedValueOnce({ id: "snapshot-1", name: "oi-image-abc", state: "inactive" })
-        .mockResolvedValue({ id: "snapshot-1", name: "oi-image-abc", state: "active" }),
-    });
-    client.createSandbox.mockResolvedValue({ id: "daytona-session-1", state: "started" });
-    (client as unknown as Record<string, unknown>).getSignedPreviewUrl = vi.fn(async () => ({
-      url: "https://preview.test/signed",
-    }));
-
-    await prebuiltProvider(client).createSandbox(prebuiltConfig);
-
-    expect(client.activateSnapshot).toHaveBeenCalledWith("snapshot-1", expect.any(AbortSignal));
-    expect(client.createSandbox).toHaveBeenCalled();
-  });
-
-  it("reports a still-waking image as pending rather than broken", async () => {
-    vi.useFakeTimers();
-    try {
-      const client = createPrebuiltClient({
-        getSnapshot: vi.fn(async () => ({
-          id: "snapshot-1",
-          name: "oi-image-abc",
-          state: "inactive",
-        })),
-      });
-
-      const creating = prebuiltProvider(client)
-        .createSandbox(prebuiltConfig)
-        .catch((error: unknown) => error);
-      await vi.advanceTimersByTimeAsync(60_000);
-
-      expect(await creating).toMatchObject({
-        name: "PrebuiltImageActivationPendingError",
-        errorType: "transient",
-      });
-      expect(client.createSandbox).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(params.env.REPO_IMAGE_SHA).toBeUndefined();
   });
 
   it.each([
-    ["missing", null],
-    ["failed", { id: "snapshot-1", name: "oi-image-abc", state: "build_failed" }],
-  ])("refuses a %s prebuilt image as permanently unusable", async (_name, snapshot) => {
-    const client = createPrebuiltClient({
-      getSnapshot: vi.fn(async () => {
-        if (!snapshot) throw new DaytonaNotFoundError("gone");
-        return snapshot;
-      }),
+    new DaytonaNotFoundError("image not found", "IMAGE_NOT_FOUND"),
+    new DaytonaApiError("image is not ready", 409, "IMAGE_NOT_READY"),
+    new DaytonaApiError("no region can start the image", 409, "REGION_UNAVAILABLE"),
+  ])("refuses an image Daytona cannot start from as unusable ($code)", async (refusal) => {
+    const client = createMockClient({
+      createSandbox: async () => {
+        throw refusal;
+      },
     });
 
-    const error = await prebuiltProvider(client)
+    const error = await new DaytonaSandboxProvider(client, defaultProviderConfig)
       .createSandbox(prebuiltConfig)
       .catch((thrown: unknown) => thrown);
 
     // Unavailable is the classification that retires the image: the row is
     // failed and the next reconciliation rebuilds it.
     expect(error).toBeInstanceOf(PrebuiltImageUnavailableError);
-    expect((error as SandboxProviderError).errorType).toBe("permanent");
-    expect(client.createSandbox).not.toHaveBeenCalled();
+    expect((error as Error).message).toContain(refusal.code);
   });
 
   it.each([
-    ["disappears", null] as const,
-    [
-      "starts being removed",
-      { id: "snapshot-1", name: "oi-image-abc", state: "removing" },
-    ] as const,
-  ])("refuses a prebuilt image that %s during the activation wait", async (_name, secondRead) => {
-    vi.useFakeTimers();
-    try {
-      const getSnapshot = vi.fn(async () => {
-        if (getSnapshot.mock.calls.length === 1) {
-          return { id: "snapshot-1", name: "oi-image-abc", state: "inactive" };
-        }
-        if (!secondRead) throw new DaytonaNotFoundError("gone");
-        return secondRead;
-      });
-      const client = createPrebuiltClient({ getSnapshot });
-
-      const error = await prebuiltProvider(client)
-        .createSandbox(prebuiltConfig)
-        .catch((thrown: unknown) => thrown);
-
-      expect(error).toBeInstanceOf(PrebuiltImageUnavailableError);
-      expect((error as SandboxProviderError).errorType).toBe("permanent");
-      // The read that saw it go is the last one: no polling out the budget.
-      expect(getSnapshot).toHaveBeenCalledTimes(2);
-      expect(client.createSandbox).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("bounds the whole activation flow by one budget, not each request", async () => {
-    vi.useFakeTimers();
-    try {
-      const slowMs = ACTIVATION_BUDGET_MS - 5_000;
-      const client = createPrebuiltClient({
-        getSnapshot: vi.fn(
-          slowUnlessAborted({ id: "snapshot-1", name: "oi-image-abc", state: "inactive" }, slowMs)
-        ),
-        activateSnapshot: vi.fn(
-          slowUnlessAborted({ id: "snapshot-1", name: "oi-image-abc", state: "pulling" }, slowMs)
-        ),
-      });
-
-      const startedAt = Date.now();
-      const error = await settleOnFakeClock(
-        prebuiltProvider(client).createSandbox(prebuiltConfig),
-        ACTIVATION_BUDGET_MS * 8
-      );
-      const elapsedMs = Date.now() - startedAt;
-
-      expect(error).toMatchObject({
-        name: "PrebuiltImageActivationPendingError",
-        errorType: "transient",
-      });
-      expect(elapsedMs).toBeLessThanOrEqual(ACTIVATION_BUDGET_MS + ACTIVATION_POLL_INTERVAL_MS);
-      expect(client.createSandbox).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it.each([
-    [
-      "a rate-limited read",
-      new DaytonaApiError("Daytona API error 429 on GET /snapshots: slow down", 429),
-    ],
-    [
-      "an unavailable read",
-      new DaytonaApiError("Daytona API error 503 on GET /snapshots: upstream gone", 503),
-    ],
-    ["a network failure", new TypeError("fetch failed")],
-    ["a read that timed out", new DOMException("This operation was aborted", "AbortError")],
-    ["a cancelled read", new DaytonaCancelledError()],
-  ])("keeps the image in rotation when the snapshot read hits %s", async (_name, thrown) => {
-    const client = createPrebuiltClient({
-      getSnapshot: vi.fn(async () => {
-        throw thrown;
-      }),
+    ["the create is refused", new DaytonaApiError("unauthorized", 401, "UNAUTHORIZED")],
+    ["a limit is reached", new DaytonaApiError("limit", 429, "LIMIT_EXCEEDED")],
+    ["creates are rate-limited", new DaytonaApiError("slow down", 429, "RATE_LIMITED")],
+  ])("keeps the image in rotation when %s", async (_case, failure) => {
+    const client = createMockClient({
+      createSandbox: async () => {
+        throw failure;
+      },
     });
 
-    const error = await prebuiltProvider(client)
+    const error = await new DaytonaSandboxProvider(client, defaultProviderConfig)
       .createSandbox(prebuiltConfig)
-      .catch((caught: unknown) => caught);
+      .catch((thrown: unknown) => thrown);
 
-    expect(error).toBeInstanceOf(PrebuiltImageActivationPendingError);
-    // Status and nothing else: a provider body never rides the message.
-    expect((error as Error).message).not.toMatch(/slow down|upstream gone/);
-    expect(client.createSandbox).not.toHaveBeenCalled();
-  });
-
-  it("keeps the image in rotation when activation is rate-limited", async () => {
-    const client = createPrebuiltClient({
-      getSnapshot: vi.fn(async () => ({
-        id: "snapshot-1",
-        name: "oi-image-abc",
-        state: "inactive",
-      })),
-      activateSnapshot: vi.fn(async () => {
-        throw new DaytonaApiError("Daytona API error 429 on POST /snapshots/activate", 429);
-      }),
-    });
-
-    const error = await prebuiltProvider(client)
-      .createSandbox(prebuiltConfig)
-      .catch((caught: unknown) => caught);
-
-    expect(error).toBeInstanceOf(PrebuiltImageActivationPendingError);
-    expect(client.createSandbox).not.toHaveBeenCalled();
-  });
-
-  it("still fails permanently when the snapshot read is refused", async () => {
-    const client = createPrebuiltClient({
-      getSnapshot: vi.fn(async () => {
-        throw new DaytonaApiError("Daytona API error 401 on GET /snapshots", 401);
-      }),
-    });
-
-    const error = await prebuiltProvider(client)
-      .createSandbox(prebuiltConfig)
-      .catch((caught: unknown) => caught);
-
-    // A rejected call says the deployment is wrong, not that the image is
-    // cold: softening it would hide the fault behind slow spawns. It says
-    // nothing about the artifact either, so it must not retire the image.
     expect(error).toBeInstanceOf(SandboxProviderError);
-    expect(error).not.toBeInstanceOf(PrebuiltImageActivationPendingError);
     expect(error).not.toBeInstanceOf(PrebuiltImageUnavailableError);
-    expect((error as SandboxProviderError).errorType).toBe("permanent");
-    expect(client.createSandbox).not.toHaveBeenCalled();
+  });
+
+  it("does not blame the base image setting on a prebuilt image", async () => {
+    const client = createMockClient({
+      createSandbox: async () => {
+        throw new DaytonaNotFoundError("image 'base-image-v1' not found", "IMAGE_NOT_FOUND");
+      },
+    });
+
+    await expect(
+      new DaytonaSandboxProvider(client, defaultProviderConfig).createSandbox(baseCreateConfig)
+    ).rejects.toMatchObject({
+      name: "SandboxProviderError",
+      errorType: "permanent",
+      message: "Failed to create Daytona sandbox: image 'base-image-v1' not found",
+    });
   });
 
   it("keeps a created sandbox whose preview URLs cannot be issued", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const client = createPrebuiltClient();
-    client.createSandbox.mockResolvedValue({ id: "daytona-session-1", state: "started" });
-    (client as unknown as Record<string, unknown>).getSignedPreviewUrl = vi.fn(async () => {
-      throw new DaytonaApiError("preview unavailable", 500);
+    const client = createMockClient({
+      createSignedPreviewUrl: async () => {
+        throw new DaytonaApiError("preview unavailable", 500);
+      },
     });
 
-    const result = await prebuiltProvider(client).createSandbox({
+    const result = await new DaytonaSandboxProvider(client, defaultProviderConfig).createSandbox({
       ...prebuiltConfig,
       codeServerEnabled: true,
       vncEnabled: true,
     });
 
-    // The id is the only handle to a sandbox with no hard TTL: it is returned
-    // rather than dropped, and the sandbox is left running.
-    expect(result.providerObjectId).toBe("daytona-session-1");
+    // The id is the only handle to the sandbox: it is returned rather than
+    // dropped, and the sandbox is left running.
+    expect(result.providerObjectId).toBe("daytona-sandbox-id");
     expect(result.codeServerUrl).toBeUndefined();
     expect(result.codeServerPassword).toBeUndefined();
     expect(result.vncAccess).toBeUndefined();

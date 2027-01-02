@@ -22,7 +22,16 @@ export type BaseSnapshotReference = Pick<BaseSnapshot, "id" | "name">;
 
 export interface BaseSnapshotClient {
   list(): Promise<BaseSnapshot[]>;
+  /** Throws BaseSnapshotInUseError when the provider keeps the artifact for a sandbox. */
   delete(snapshot: BaseSnapshotReference): Promise<void>;
+}
+
+/** The provider refuses to delete an artifact while a sandbox created from it exists. */
+export class BaseSnapshotInUseError extends Error {
+  constructor(cause: unknown) {
+    super("The base snapshot is still used by a sandbox", { cause });
+    this.name = "BaseSnapshotInUseError";
+  }
 }
 
 type KeepReason = "protected" | "newest" | "not-terminal" | "unknown-age" | "recent";
@@ -35,9 +44,7 @@ interface CleanupPlan {
 
 export function managedNamePattern(policy: BaseSnapshotScope): RegExp {
   const prefix = policy.prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(
-    `^${prefix}${policy.provider === "daytona" ? "-m[1-9][0-9]*" : ""}-[a-f0-9]{16}$`
-  );
+  return new RegExp(`^${prefix}-[a-f0-9]{16}$`);
 }
 
 const DEFAULT_KEEP_LATEST = 5;
@@ -147,6 +154,8 @@ export function planCleanup(
 interface CleanupReport extends CleanupPlan {
   apply: boolean;
   deleted: BaseSnapshotReference[];
+  /** Planned deletions that wait for a later run, because a sandbox still uses the artifact. */
+  inUse: BaseSnapshotReference[];
 }
 
 interface PartialCleanupReport extends CleanupReport {
@@ -179,19 +188,24 @@ export async function cleanup(
   // Finish listing and validating every page before the first mutation.
   const plan = planCleanup(await client.list(), policy, nowMs);
   const deleted: BaseSnapshotReference[] = [];
+  const inUse: BaseSnapshotReference[] = [];
   if (apply) {
     for (const snapshot of plan.delete) {
       try {
         await client.delete(snapshot);
       } catch (error) {
-        const remaining = plan.delete.slice(deleted.length);
+        if (error instanceof BaseSnapshotInUseError) {
+          inUse.push(snapshot);
+          continue;
+        }
+        const remaining = plan.delete.slice(deleted.length + inUse.length);
         throw new CleanupDeletionError(
-          { ...plan, apply, deleted, failed: snapshot, remaining },
+          { ...plan, apply, deleted, inUse, failed: snapshot, remaining },
           error
         );
       }
       deleted.push(snapshot);
     }
   }
-  return { ...plan, apply, deleted };
+  return { ...plan, apply, deleted, inUse };
 }

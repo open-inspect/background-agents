@@ -19,7 +19,7 @@ The infrastructure spans multiple cloud providers:
 | **Cloudflare** | Workers, KV Namespaces, Durable Objects, D1 Database | Native provider                     |
 | **Vercel**     | Next.js Web App, optional sandbox sessions           | Native provider + Sandbox API calls |
 | **Modal**      | Optional sandbox infrastructure                      | CLI wrapper (no provider exists)    |
-| **Daytona**    | Optional sandbox snapshots                           | REST API wrapper                    |
+| **Daytona**    | Optional sandbox base image                          | REST API wrapper                    |
 | **Boat**       | Optional sandbox snapshots                           | REST API wrapper                    |
 
 ## Directory Structure
@@ -350,11 +350,9 @@ SANDBOX_UNATTENDED_INACTIVITY_TIMEOUT_MS # Optional; defaults to 120000, minimum
 SANDBOX_BOOT_TIMEOUT_MS       # Optional; defaults to 1800000, must exceed 240000
 
 # Daytona (only if SANDBOX_PROVIDER=daytona)
-DAYTONA_API_URL
 DAYTONA_API_KEY
-DAYTONA_BASE_SNAPSHOT            # Prefix for the Terraform-managed base snapshot
-DAYTONA_BASE_SNAPSHOT_MEMORY_GIB # Optional; defaults to 2
-DAYTONA_TARGET # Optional
+DAYTONA_BASE_SNAPSHOT            # Prefix for the Terraform-managed base image
+DAYTONA_TARGET # Optional region for new sandboxes
 
 # Vercel Sandboxes (only if SANDBOX_PROVIDER=vercel)
 VERCEL_SANDBOX_TOKEN

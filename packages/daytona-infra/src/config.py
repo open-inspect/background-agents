@@ -1,4 +1,4 @@
-"""Minimal configuration for the Daytona snapshot bootstrap script."""
+"""Minimal configuration for the Daytona base image bootstrap script."""
 
 from __future__ import annotations
 
@@ -6,16 +6,16 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from daytona import DEFAULT_V2_API_URL
+
 
 @dataclass(frozen=True)
 class DaytonaBootstrapConfig:
     """Configuration needed by bootstrap.py."""
 
     api_key: str
-    api_url: str | None
     target: str | None
     base_snapshot: str
-    base_snapshot_memory_gib: int
     repo_root: Path
 
 
@@ -25,25 +25,23 @@ def load_config() -> DaytonaBootstrapConfig:
     if not api_key:
         raise RuntimeError("DAYTONA_API_KEY is required")
 
+    # The SDK talks to Daytona Cloud only, and must not send it the key of another Daytona.
+    api_url = os.environ.get("DAYTONA_API_URL", "").strip()
+    if api_url and api_url.rstrip("/") != DEFAULT_V2_API_URL:
+        raise RuntimeError(
+            f"DAYTONA_API_URL must be {DEFAULT_V2_API_URL} or unset, because Open-Inspect uses "
+            "Daytona v2 only. See docs/DAYTONA_SANDBOX_PROVIDER.md#upgrade-from-daytona-v0"
+        )
+
     base_snapshot = os.environ.get("DAYTONA_BASE_SNAPSHOT")
     if not base_snapshot:
         raise RuntimeError("DAYTONA_BASE_SNAPSHOT is required")
-
-    memory_gib_value = os.environ.get("DAYTONA_BASE_SNAPSHOT_MEMORY_GIB")
-    try:
-        base_snapshot_memory_gib = int(memory_gib_value or "")
-    except ValueError as error:
-        raise RuntimeError("DAYTONA_BASE_SNAPSHOT_MEMORY_GIB must be a positive integer") from error
-    if base_snapshot_memory_gib <= 0:
-        raise RuntimeError("DAYTONA_BASE_SNAPSHOT_MEMORY_GIB must be a positive integer")
 
     repo_root = Path(os.environ.get("OPEN_INSPECT_REPO_ROOT", Path(__file__).resolve().parents[3]))
 
     return DaytonaBootstrapConfig(
         api_key=api_key,
-        api_url=os.environ.get("DAYTONA_API_URL") or None,
         target=os.environ.get("DAYTONA_TARGET") or None,
         base_snapshot=base_snapshot,
-        base_snapshot_memory_gib=base_snapshot_memory_gib,
         repo_root=repo_root,
     )

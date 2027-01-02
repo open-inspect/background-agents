@@ -74,16 +74,15 @@ modal_workspace               = ""
 modal_environment             = "staging"
 modal_environment_web_suffix  = "staging" # also MODAL_ENVIRONMENT_WEB_SUFFIX in the staging GitHub Environment
 
-# Daytona REST API
+# Daytona v2
 # Only required when sandbox_provider = "daytona"
-# Create an API key at https://app.daytona.io with permissions:
-#   Sandboxes: Read, Write  |  Snapshots: Read, Write, Delete
-# Seed the base snapshot with packages/daytona-infra/src/bootstrap.py before enabling.
-daytona_api_url = ""           # e.g., "https://app.daytona.io/api"
-daytona_api_key = ""           # Requires Sandboxes (Read/Write) + Snapshots (Read/Write/Delete)
-daytona_base_snapshot = ""     # Prefix for the Terraform-managed Daytona snapshot
-# daytona_base_snapshot_memory_gib = 2 # Memory inherited by sandboxes created from the snapshot
-# daytona_target = ""          # Optional Daytona target name
+# Create an API key at https://app.daytona.com with these permissions:
+#   write:sandboxes, delete:sandboxes, write:images, delete:images
+# Terraform builds the base image. Upgrading a deployment that ran on Daytona v0?
+# See docs/DAYTONA_SANDBOX_PROVIDER.md first.
+daytona_api_key = ""
+daytona_base_snapshot = ""     # Name prefix for the Terraform-managed Daytona base image
+# daytona_target = ""          # Optional region for new sandboxes, e.g., "us" or "eu"
 
 # Vercel Sandbox API
 # Only required when sandbox_provider = "vercel"

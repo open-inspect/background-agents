@@ -409,22 +409,28 @@ test("security secrets are validated", () => {
 // Sandbox artifacts (named exactly as the Terraform modules name them)
 // ---------------------------------------------------------------------------
 
-test("Daytona binds the Terraform-built snapshot and keeps retained credentials", () => {
+test("Daytona binds the Terraform-built image and keeps retained credentials", () => {
   const vars = worker(
     plan({
       SANDBOX_PROVIDER: "daytona",
-      DAYTONA_API_URL: "https://app.daytona.io/api",
       DAYTONA_API_KEY: "k",
       DAYTONA_BASE_SNAPSHOT: "openinspect-base",
     }),
     "control-plane"
   ).wrangler.vars;
-  assert.equal(vars.DAYTONA_BASE_SNAPSHOT, "openinspect-base-m2-0123456789abcdef");
-  const retained = worker(plan({ DAYTONA_API_URL: "u", DAYTONA_API_KEY: "k" }), "control-plane");
-  assert.equal(retained.wrangler.vars.DAYTONA_API_URL, "u");
+  assert.equal(vars.DAYTONA_BASE_SNAPSHOT, "openinspect-base-0123456789abcdef");
+  const retained = worker(plan({ DAYTONA_API_KEY: "k" }), "control-plane");
   assert.equal(retained.wrangler.vars.DAYTONA_BASE_SNAPSHOT, undefined);
   assert.equal(secretActions(retained).upload.DAYTONA_API_KEY, "k");
-  rejects({ DAYTONA_API_KEY: "k" }, /DAYTONA_API_URL must be set whenever/);
+});
+
+test("a Daytona URL from an earlier release stops the deploy", () => {
+  for (const url of [" https://app.daytona.io/api ", "https://daytona.example.com"]) {
+    rejects({ DAYTONA_API_KEY: "k", DAYTONA_API_URL: url }, /upgrade-from-daytona-v0/);
+    // Without a key nothing calls Daytona, so a leftover URL is harmless.
+    settings({ DAYTONA_API_URL: url });
+  }
+  settings({ DAYTONA_API_KEY: "k", DAYTONA_API_URL: " https://api.daytona.com/ " });
 });
 
 test("Boat binds the snapshot named by boat-infra", () => {

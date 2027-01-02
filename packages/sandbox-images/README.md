@@ -39,7 +39,7 @@ credentials and create billable temporary sandboxes; they do not deploy the cont
 | Provider | Configuration                                                                                 |
 | -------- | --------------------------------------------------------------------------------------------- |
 | Modal    | Modal CLI credentials and intended environment                                                |
-| Daytona  | DAYTONA_API_KEY, DAYTONA_BASE_SNAPSHOT name prefix; optional API URL/target                   |
+| Daytona  | DAYTONA_API_KEY, DAYTONA_BASE_SNAPSHOT name prefix; optional DAYTONA_TARGET region            |
 | E2B      | E2B_API_KEY, E2B_TEMPLATE_ID name prefix; optional API URL/CPU/memory                         |
 | Vercel   | VERCEL_TOKEN, VERCEL_PROJECT_ID; optional team/API URL                                        |
 | Boat     | BOAT_API_KEY, BOAT_BASE_SNAPSHOT name prefix; optional API URL/org/size                       |
@@ -66,9 +66,9 @@ failure. Failed native artifacts remain for investigation and explicit cleanup.
 
 Terraform uses the shared build-input hash for change detection and the existing provider bindings
 for artifact selection. Modal passes the verified native image ID to function deployment; other
-providers use verified template/snapshot references. E2B, Daytona and Boat build distinct names
-before switching their existing Worker bindings. The configured E2B/Daytona/Boat base names act as
-prefixes. Vercel retains its existing manual-reference override.
+providers use verified template/image/snapshot references. E2B, Daytona and Boat build distinct
+names before switching their existing Worker bindings. The configured E2B/Daytona/Boat base names
+act as prefixes. Vercel retains its existing manual-reference override.
 
 For manual deployment, use the returned reference in the provider's existing configuration; do not
 assume building alone redirects sessions. Roll back using a previous known-good configuration and
@@ -107,15 +107,16 @@ evidence that an artifact is unused.
 | Provider | Environment variables                                                                         | Policy prefix                                          |
 | -------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | Vercel   | `VERCEL_TOKEN`, `VERCEL_PROJECT_ID`; optional `VERCEL_TEAM_ID`, `VERCEL_SANDBOX_API_BASE_URL` | Defaults to `openinspect-base`                         |
-| Daytona  | `DAYTONA_API_KEY`, `DAYTONA_API_URL`                                                          | Required: the Terraform `daytona_base_snapshot` prefix |
+| Daytona  | `DAYTONA_API_KEY`                                                                             | Required: the Terraform `daytona_base_snapshot` prefix |
 
-Only complete Terraform base names match: `<prefix>-<16 hex hash>`, or
-`<prefix>-m<memory GiB>-<16 hex hash>` for Daytona. Session checkpoints, prepared images, manual
-timestamped builds, and verification sandboxes are excluded. The newest ready provider snapshots are
-retained in addition to explicit protections. Recent creation or use, unknown timestamps, and
-nonterminal states also prevent deletion. Failed terminal builds can age out without consuming the
-ready-snapshot retention count. Provider readiness alone does not attest that smoke verification
-succeeded; keep known-good rollback artifacts explicitly protected.
+Only complete Terraform base names match: `<prefix>-<16 hex hash>`. Session checkpoints, prepared
+images, manual timestamped builds, and verification sandboxes are excluded. The newest ready
+provider snapshots are retained in addition to explicit protections. Recent creation, unknown
+timestamps, and nonterminal states also prevent deletion, and so does recent use on Vercel. Daytona
+does not report when an image was last used, but refuses to delete one while a sandbox created from
+it exists. Failed terminal builds can age out without consuming the ready-snapshot retention count.
+Provider readiness alone does not attest that smoke verification succeeded; keep known-good rollback
+artifacts explicitly protected.
 
 ```bash
 # Preview: lists keep/delete decisions as JSON, makes no mutations.
@@ -141,8 +142,9 @@ Listing completes before deletion begins, including every provider page. Malform
 unmatched protection abort cleanup. A delete error stops the batch and exits nonzero; stdout then
 carries the partial report, with `deleted`, the `failed` reference, and the `remaining` planned
 deletions starting with the failed one. Earlier deletions remain applied, and a subsequent run can
-retry safely because an already-deleted artifact counts as success. Daytona deletion is
-asynchronous. Vercel discovery uses retained named sandbox records; snapshots whose source sandbox
+retry safely because an already-deleted artifact counts as success. Daytona keeps an image while a
+sandbox created from it exists, even a stopped one: the command reports it under `inUse` and goes on
+with the rest. Vercel discovery uses retained named sandbox records; snapshots whose source sandbox
 record has already been removed need provider-native inventory/manual review. Modal retention is
 outside this command's scope; E2B templates also use a separate provider lifecycle.
 

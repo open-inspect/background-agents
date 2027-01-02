@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  BaseSnapshotInUseError,
   cleanup,
   CleanupDeletionError,
   planCleanup,
@@ -94,7 +95,7 @@ test("policy requires a positive retention count and explicit protection", () =>
 test("managed name matching excludes sessions, manual names, and other prefixes", () => {
   const policies = [
     [{ provider: "vercel", prefix: "openinspect-base" }, "openinspect-base-0123456789abcdef"],
-    [{ provider: "daytona", prefix: "my-base" }, "my-base-m4-0123456789abcdef"],
+    [{ provider: "daytona", prefix: "my-base" }, "my-base-0123456789abcdef"],
   ];
   for (const [scope, managed] of policies) {
     const pattern = managedNamePattern(scope);
@@ -104,7 +105,8 @@ test("managed name matching excludes sessions, manual names, and other prefixes"
       `${managed}-123`,
       "openinspect-session",
       "my-base-manual",
-      "my-base-m0-0123456789abcdef",
+      // Built by a release that ran on Daytona v0, and listed on v2 as well.
+      "my-base-m2-0123456789abcdef",
     ]) {
       assert.equal(pattern.test(other), false);
     }
@@ -206,10 +208,28 @@ test("a mid-batch delete failure reports completed and remaining deletions", asy
   assert.deepEqual(attempted, ["snap-1", "snap-2"]);
 });
 
+test("an artifact that a sandbox still uses is reported and does not stop the batch", async () => {
+  const result = await cleanup(
+    {
+      list: async () => Array.from({ length: 5 }, (_, i) => artifact(i)),
+      delete: async (snapshot) => {
+        if (snapshot.id === "snap-1") throw new BaseSnapshotInUseError(new Error("in use"));
+      },
+    },
+    policy,
+    { apply: true, nowMs: NOW_MS }
+  );
+  assert.deepEqual(result.inUse, [{ id: "snap-1", name: name(1) }]);
+  assert.deepEqual(
+    result.deleted.map((item) => item.id),
+    ["snap-2", "snap-3"]
+  );
+});
+
 test("every protected managed name must resolve before preview or deletion", async () => {
   for (const [provider, prefix, baseName] of [
     ["vercel", "openinspect-base", (i) => `openinspect-base-${i.toString(16).padStart(16, "0")}`],
-    ["daytona", "my-base", (i) => `my-base-m2-${i.toString(16).padStart(16, "0")}`],
+    ["daytona", "my-base", (i) => `my-base-${i.toString(16).padStart(16, "0")}`],
   ]) {
     const config = {
       ...policy,
@@ -296,9 +316,9 @@ function mockFetch(handler) {
   };
 }
 
-test("Daytona paginates all snapshots, scopes names, and deletes by immutable ID", async (t) => {
+test("Daytona paginates all images, scopes names, and deletes by immutable ID", async (t) => {
   const prefix = "openinspect-daytona";
-  const baseName = (i) => `${prefix}-m2-${i.toString(16).padStart(16, "0")}`;
+  const baseName = (i) => `${prefix}-${i.toString(16).padStart(16, "0")}`;
   const config = validatePolicy({
     ...policy,
     provider: "daytona",
@@ -306,35 +326,31 @@ test("Daytona paginates all snapshots, scopes names, and deletes by immutable ID
     protectedReferences: [baseName(0)],
   });
   const mock = mockFetch((url, options) => {
+    assert.equal(url.origin, "https://api.daytona.com");
     assert.equal(options.headers.Authorization, "Bearer daytona-test");
     if (options.method === "DELETE") {
-      assert.equal(url.pathname, "/api/snapshots/id-1");
+      assert.equal(url.pathname, "/images/img_1");
       return;
     }
-    assert.equal(url.pathname, "/api/snapshots");
-    const page = Number(url.searchParams.get("page"));
-    assert.equal(url.searchParams.get("limit"), "100");
-    assert.equal(url.searchParams.get("sort"), "createdAt");
+    assert.equal(url.pathname, "/images/search");
+    assert.equal(url.searchParams.get("name_prefix"), `${prefix}-`);
+    const page = Number(url.searchParams.get("cursor") ?? 0);
     return {
-      items: [
+      images: [
         {
-          id: `id-${page - 1}`,
-          name: baseName(page - 1),
-          state: "active",
-          createdAt: `2020-01-0${page}T00:00:00Z`,
+          id: `img_${page}`,
+          name: baseName(page),
+          status: "ready",
+          created_at: `2020-01-0${page + 1}T00:00:00Z`,
         },
       ],
-      page,
-      totalPages: 3,
+      next_cursor: page < 2 ? String(page + 1) : null,
     };
   });
   t.mock.method(globalThis, "fetch", mock.fetch);
-  const client = createSnapshotClient(config, {
-    DAYTONA_API_KEY: "daytona-test",
-    DAYTONA_API_URL: "https://daytona.test/api",
-  });
+  const client = createSnapshotClient(config, { DAYTONA_API_KEY: "daytona-test" });
   const plan = await cleanup(client, config, { apply: true, nowMs: NOW_MS });
-  assert.deepEqual(plan.deleted, [{ id: "id-1", name: baseName(1) }]);
+  assert.deepEqual(plan.deleted, [{ id: "img_1", name: baseName(1) }]);
   assert.equal(mock.requests.length, 4);
 });
 
@@ -435,7 +451,7 @@ test("HTTP errors abort inventory, 404 deletion is idempotent, and credentials a
     t.mock.method(globalThis, "fetch", async () => new Response("secret", { status }));
     const client = createSnapshotClient(
       { ...config, provider: "daytona" },
-      { DAYTONA_API_KEY: "secret", DAYTONA_API_URL: "https://daytona.test/api" }
+      { DAYTONA_API_KEY: "secret" }
     );
     await assert.rejects(
       client.list(),
@@ -448,30 +464,24 @@ test("HTTP errors abort inventory, 404 deletion is idempotent, and credentials a
       { ...config, provider: "vercel" },
       { VERCEL_TOKEN: "secret", VERCEL_PROJECT_ID: "project" },
     ],
-    [
-      { ...config, provider: "daytona" },
-      { DAYTONA_API_KEY: "secret", DAYTONA_API_URL: "https://daytona.test/api" },
-    ],
+    [{ ...config, provider: "daytona" }, { DAYTONA_API_KEY: "secret" }],
   ]) {
     await createSnapshotClient(scope, env).delete({ id: "already-gone", name: "already-gone" });
   }
 });
 
 test("typed adapters preserve uncertain metadata and normalize only provider readiness", async () => {
-  const daytona = new DaytonaBaseSnapshotClient({
-    listSnapshots: async () => [
-      {
-        id: "a",
-        name: name(0),
-        state: "inactive",
-        createdAt: "2020-01-01T00:00:00Z",
-        lastUsedAt: "invalid",
-      },
-      { id: "b", name: name(1), state: "building" },
-      { id: "c", name: name(2), state: "build_failed" },
-    ],
-    deleteSnapshot: async () => {},
-  });
+  const daytona = new DaytonaBaseSnapshotClient(
+    {
+      searchImages: async () => [
+        { id: "a", name: name(0), status: "ready", created_at: "2020-01-01T00:00:00Z" },
+        { id: "b", name: name(1), status: "building" },
+        { id: "c", name: name(2), status: "failed" },
+      ],
+      deleteImage: async () => {},
+    },
+    policy
+  );
   const inventory = await daytona.list();
   assert.deepEqual(
     inventory.map(({ ready, terminal }) => [ready, terminal]),
@@ -481,7 +491,6 @@ test("typed adapters preserve uncertain metadata and normalize only provider rea
       [false, true],
     ]
   );
-  assert.ok(Number.isNaN(inventory[0].lastUsedAtMs));
   assert.ok(Number.isNaN(inventory[1].createdAtMs));
 });
 
@@ -496,42 +505,55 @@ test("clients reject missing credentials and insecure non-local URLs", () => {
       }),
     /HTTPS/
   );
+  assert.throws(
+    () =>
+      createSnapshotClient(
+        { ...policy, provider: "daytona" },
+        { DAYTONA_API_KEY: "test", DAYTONA_API_URL: "https://app.daytona.io/api" }
+      ),
+    /upgrade-from-daytona-v0/
+  );
 });
 
 const daytonaPrefix = "openinspect-daytona";
-const daytonaName = (i) => `${daytonaPrefix}-m2-${i.toString(16).padStart(16, "0")}`;
+const daytonaName = (i) => `${daytonaPrefix}-${i.toString(16).padStart(16, "0")}`;
 
-/** Serves `count` accumulated Daytona base artifacts, three per inventory page. */
-async function serveDaytonaSnapshots(t, count, { failDeleteId } = {}) {
-  const snapshots = Array.from({ length: count }, (_, i) => ({
-    id: `snap-${i}`,
+/** Serves `count` accumulated Daytona base images, three per inventory page. */
+async function serveDaytonaImages(t, count, { failDeleteId, inUseId } = {}) {
+  const images = Array.from({ length: count }, (_, i) => ({
+    id: `img_${i}`,
     name: daytonaName(i),
-    createdAt: new Date(Date.UTC(2020, 0, i + 1)).toISOString(),
-    state: "active",
+    created_at: new Date(Date.UTC(2020, 0, i + 1)).toISOString(),
+    status: "ready",
   }));
   const deleted = [];
   const server = createServer((req, res) => {
     assert.equal(req.headers.authorization, "Bearer test-token");
     const url = new URL(req.url, "http://localhost");
-    if (req.method === "GET" && url.pathname === "/api/snapshots") {
-      const page = Number(url.searchParams.get("page"));
-      res.setHeader("content-type", "application/json");
+    res.setHeader("content-type", "application/json");
+    if (req.method === "GET" && url.pathname === "/images/search") {
+      const start = Number(url.searchParams.get("cursor") ?? 0);
+      const next = start + 3;
       res.end(
         JSON.stringify({
-          items: snapshots.slice((page - 1) * 3, page * 3),
-          page,
-          totalPages: Math.ceil(snapshots.length / 3),
+          images: images.slice(start, next),
+          next_cursor: next < images.length ? String(next) : null,
         })
       );
-    } else if (req.method === "DELETE" && req.url.startsWith("/api/snapshots/")) {
-      const reference = decodeURIComponent(req.url.split("/").at(-1));
+    } else if (req.method === "DELETE" && url.pathname.startsWith("/images/")) {
+      const reference = decodeURIComponent(url.pathname.split("/").at(-1));
       if (reference === failDeleteId) {
         res.writeHead(500).end("provider failure");
         return;
       }
+      if (reference === inUseId) {
+        res.writeHead(409);
+        res.end(JSON.stringify({ code: "CONFLICT", message: "1 sandbox still references it" }));
+        return;
+      }
       deleted.push(reference);
-      const index = snapshots.findIndex((snapshot) => snapshot.id === reference);
-      if (index !== -1) snapshots.splice(index, 1);
+      const index = images.findIndex((image) => image.id === reference);
+      if (index !== -1) images.splice(index, 1);
       res.writeHead(204).end();
     } else {
       res.writeHead(404).end();
@@ -539,7 +561,7 @@ async function serveDaytonaSnapshots(t, count, { failDeleteId } = {}) {
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  return { snapshots, deleted, apiUrl: `http://127.0.0.1:${server.address().port}/api` };
+  return { images, deleted, apiUrl: `http://127.0.0.1:${server.address().port}` };
 }
 
 async function writePolicy(t, policy) {
@@ -551,8 +573,13 @@ async function writePolicy(t, policy) {
 }
 
 async function runCli(apiUrl, args) {
-  const child = spawn(process.execPath, ["dist/cleanup-base-snapshots.mjs", ...args], {
-    env: { ...process.env, DAYTONA_API_KEY: "test-token", DAYTONA_API_URL: apiUrl },
+  // The CLI calls Daytona Cloud and nothing else, so its requests are sent to the stand-in here.
+  const redirect = `const send = fetch;
+    globalThis.fetch = (url, init) => send(url.replace("https://api.daytona.com", "${apiUrl}"), init);`;
+  const preload = `data:text/javascript,${encodeURIComponent(redirect)}`;
+  const cli = ["--import", preload, "dist/cleanup-base-snapshots.mjs", ...args];
+  const child = spawn(process.execPath, cli, {
+    env: { ...process.env, DAYTONA_API_KEY: "test-token", DAYTONA_API_URL: "" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
@@ -565,7 +592,7 @@ async function runCli(apiUrl, args) {
 
 test("cleanup bounds accumulated base snapshots while preserving the deployed base", async (t) => {
   // Ten distinct source builds have left ten immutable artifacts in the provider.
-  const { snapshots, deleted, apiUrl } = await serveDaytonaSnapshots(t, 10);
+  const { images, deleted, apiUrl } = await serveDaytonaImages(t, 10, { inUseId: "img_3" });
   const policyPath = await writePolicy(t, {
     provider: "daytona",
     prefix: daytonaPrefix,
@@ -581,18 +608,18 @@ test("cleanup bounds accumulated base snapshots while preserving the deployed ba
 
   const preview = await run(["--policy", policyPath]);
   assert.equal(preview.delete.length, 7);
-  assert.deepEqual(deleted, [], "preview must not delete snapshots");
+  assert.deepEqual(deleted, [], "preview must not delete images");
   const result = await run(["--policy", policyPath, "--apply"]);
-  assert.equal(result.deleted.length, 7);
-  assert.deepEqual(new Set(deleted), new Set(Array.from({ length: 7 }, (_, i) => `snap-${i + 1}`)));
+  assert.deepEqual(result.inUse, [{ id: "img_3", name: daytonaName(3) }]);
+  assert.deepEqual(new Set(deleted), new Set([1, 2, 4, 5, 6, 7].map((i) => `img_${i}`)));
   assert.deepEqual(
-    snapshots.map((snapshot) => snapshot.name),
-    [daytonaName(0), daytonaName(8), daytonaName(9)]
+    images.map((image) => image.name),
+    [0, 3, 8, 9].map(daytonaName)
   );
 });
 
 test("the CLI names completed and remaining deletions when a delete fails", async (t) => {
-  const { deleted, apiUrl } = await serveDaytonaSnapshots(t, 5, { failDeleteId: "snap-2" });
+  const { deleted, apiUrl } = await serveDaytonaImages(t, 5, { failDeleteId: "img_2" });
   const policyPath = await writePolicy(t, {
     provider: "daytona",
     prefix: daytonaPrefix,
@@ -602,13 +629,13 @@ test("the CLI names completed and remaining deletions when a delete fails", asyn
   });
   const { status, stdout, stderr } = await runCli(apiUrl, ["--policy", policyPath, "--apply"]);
   assert.equal(status, 1);
-  assert.deepEqual(deleted, ["snap-1"]);
+  assert.deepEqual(deleted, ["img_1"]);
   const report = JSON.parse(stdout);
-  assert.deepEqual(report.deleted, [{ id: "snap-1", name: daytonaName(1) }]);
-  assert.deepEqual(report.failed, { id: "snap-2", name: daytonaName(2) });
+  assert.deepEqual(report.deleted, [{ id: "img_1", name: daytonaName(1) }]);
+  assert.deepEqual(report.failed, { id: "img_2", name: daytonaName(2) });
   assert.deepEqual(
     report.remaining.map((item) => item.id),
-    ["snap-2", "snap-3"]
+    ["img_2", "img_3"]
   );
-  assert.match(stderr, /Deleting snap-2 .* failed after 1 of 3 planned deletions/);
+  assert.match(stderr, /Deleting img_2 .* failed after 1 of 3 planned deletions/);
 });

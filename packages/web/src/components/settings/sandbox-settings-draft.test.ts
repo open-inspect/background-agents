@@ -162,38 +162,50 @@ describe("sandbox resource limit drafts", () => {
     expect(visibleAgain.result.error).toBeDefined();
   });
 
-  it.each([true, false])("preserves unsupported Daytona fields at global=%s", (isGlobal) => {
-    const ownSettings = {
-      cpuCores: -1,
-      memoryMib: null,
-      cpuLimitCores: -2,
-      memoryLimitMib: null,
-      sandboxTimeoutMs: 1,
-    };
-    const resolved = resolveSandboxSettingsDraft({
-      isGlobal,
+  const unsupportedFields = [
+    {
       provider: "daytona",
-      ownSettings,
+      ownSettings: { cpuLimitCores: -2, memoryLimitMib: null, sandboxTimeoutMs: 1 },
+      draft: {
+        cpuLimitCores: INHERIT_SANDBOX_SETTING,
+        memoryLimitMib: "bad",
+        sandboxTimeoutMinutes: "bad",
+      },
+    },
+    {
+      provider: "e2b",
+      ownSettings: { cpuCores: -1, memoryMib: null, cpuLimitCores: -2, memoryLimitMib: null },
       draft: {
         cpuCores: "bad",
         memoryMib: "0",
         cpuLimitCores: INHERIT_SANDBOX_SETTING,
         memoryLimitMib: "bad",
-        sandboxTimeoutMinutes: "bad",
-        terminalEnabled: true,
       },
-    });
-    expect(resolved.result.error).toBeUndefined();
-    expect(resolved.result.settings).toMatchObject({ ...ownSettings, terminalEnabled: true });
-    expect(resolved.hasChanges).toBe(true);
-    expect(
-      resolveSandboxSettingsDraft({
+    },
+  ] as const;
+
+  it.each(
+    unsupportedFields.flatMap((fields) => [
+      { ...fields, isGlobal: true },
+      { ...fields, isGlobal: false },
+    ])
+  )(
+    "preserves unsupported $provider fields at global=$isGlobal",
+    ({ provider, ownSettings, draft, isGlobal }) => {
+      const resolved = resolveSandboxSettingsDraft({
         isGlobal,
-        provider: "daytona",
-        draft: { cpuCores: "bad", cpuLimitCores: "bad", sandboxTimeoutMinutes: "bad" },
-      })
-    ).toMatchObject({ hasChanges: false });
-  });
+        provider,
+        ownSettings,
+        draft: { ...draft, terminalEnabled: true },
+      });
+      expect(resolved.result.error).toBeUndefined();
+      expect(resolved.result.settings).toMatchObject({ ...ownSettings, terminalEnabled: true });
+      expect(resolved.hasChanges).toBe(true);
+      expect(resolveSandboxSettingsDraft({ isGlobal, provider, draft })).toMatchObject({
+        hasChanges: false,
+      });
+    }
+  );
 
   it.each([
     { cpuLimitCores: 8, memoryLimitMib: 16384 },

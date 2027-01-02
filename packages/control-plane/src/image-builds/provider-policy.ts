@@ -55,8 +55,8 @@ export function resolveImageBuildAdmission(env: Env): ImageBuildAdmission {
   if (!provider) return { provider: null, admitted: false, reason: "provider_unsupported" };
   if (provider !== "daytona") return { provider, admitted: true };
   // Daytona prebuilds open only when an operator says so: the provider's
-  // capture, activation and lifetime behavior has to be proven against the
-  // actual deployment first.
+  // capture and lifetime behavior has to be proven against the actual
+  // deployment first.
   return isTruthyFlag(env.DAYTONA_PREBUILDS_ENABLED)
     ? { provider, admitted: true }
     : { provider, admitted: false, reason: "daytona_prebuilds_disabled" };

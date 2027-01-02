@@ -1,4 +1,4 @@
-import { managedNamePattern } from "./base-snapshot-retention.ts";
+import { BaseSnapshotInUseError, managedNamePattern } from "./base-snapshot-retention.ts";
 import type {
   BaseSnapshot,
   BaseSnapshotClient,
@@ -6,8 +6,10 @@ import type {
   BaseSnapshotScope,
 } from "./base-snapshot-retention.ts";
 import {
+  DaytonaApiError,
   DaytonaNotFoundError,
   DaytonaRestClient,
+  resolveDaytonaApiUrl,
 } from "../../packages/control-plane/src/sandbox/daytona-rest-client";
 import {
   VercelSandboxApiError,
@@ -57,27 +59,33 @@ export class VercelBaseSnapshotClient implements BaseSnapshotClient {
   }
 }
 
+/** A Daytona base snapshot is an image. */
 export class DaytonaBaseSnapshotClient implements BaseSnapshotClient {
   constructor(
-    private readonly client: Pick<DaytonaRestClient, "listSnapshots" | "deleteSnapshot">
+    private readonly client: Pick<DaytonaRestClient, "searchImages" | "deleteImage">,
+    private readonly scope: BaseSnapshotScope
   ) {}
 
   async list(): Promise<BaseSnapshot[]> {
-    return (await this.client.listSnapshots()).map((snapshot) => ({
-      id: snapshot.id,
-      name: snapshot.name,
-      createdAtMs: timestamp(snapshot.createdAt),
-      lastUsedAtMs: snapshot.lastUsedAt == null ? undefined : timestamp(snapshot.lastUsedAt),
-      ready: snapshot.state === "active" || snapshot.state === "inactive",
-      terminal: ["active", "inactive", "error", "build_failed"].includes(snapshot.state),
+    const images = await this.client.searchImages({ name_prefix: `${this.scope.prefix}-` });
+    return images.map((image) => ({
+      id: image.id,
+      name: image.name ?? "",
+      createdAtMs: timestamp(image.created_at),
+      ready: image.status === "ready",
+      terminal: image.status === "ready" || image.status === "failed",
     }));
   }
 
   async delete(snapshot: BaseSnapshotReference): Promise<void> {
     try {
-      await this.client.deleteSnapshot(snapshot.id);
+      await this.client.deleteImage(snapshot.id);
     } catch (error) {
-      if (!(error instanceof DaytonaNotFoundError)) throw error;
+      if (error instanceof DaytonaNotFoundError) return;
+      if (error instanceof DaytonaApiError && error.status === 409) {
+        throw new BaseSnapshotInUseError(error);
+      }
+      throw error;
     }
   }
 }
@@ -124,8 +132,9 @@ export function createSnapshotClient(
       return new DaytonaBaseSnapshotClient(
         new DaytonaRestClient({
           apiKey: required(env, "DAYTONA_API_KEY"),
-          apiUrl: providerUrl(required(env, "DAYTONA_API_URL"))!,
-        })
+          apiUrl: resolveDaytonaApiUrl(env.DAYTONA_API_URL),
+        }),
+        policy
       );
   }
 }

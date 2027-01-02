@@ -9,10 +9,7 @@ function createEnv(overrides: Partial<Env>): Env {
 
 describe("createImageBuildAdapterFactory", () => {
   it("needs a base snapshot to start a Daytona image build, but not to reclaim one", () => {
-    const env = createEnv({
-      DAYTONA_API_URL: "https://daytona.test",
-      DAYTONA_API_KEY: "daytona-key",
-    });
+    const env = createEnv({ DAYTONA_API_KEY: "daytona-key" });
     const factory = createImageBuildAdapterFactory(env);
 
     expect(() => factory.create("daytona", "start")).toThrow(
@@ -48,12 +45,10 @@ describe("createImageBuildAdapterFactory", () => {
   });
 
   it("still requires Daytona credentials for every operation", () => {
-    const factory = createImageBuildAdapterFactory(
-      createEnv({ DAYTONA_API_URL: "https://daytona.test" })
-    );
+    const factory = createImageBuildAdapterFactory(createEnv({}));
 
     expect(() => factory.create("daytona", "existing_session")).toThrow(
-      "DAYTONA_API_URL and DAYTONA_API_KEY are required"
+      "DAYTONA_API_KEY is required"
     );
   });
 });

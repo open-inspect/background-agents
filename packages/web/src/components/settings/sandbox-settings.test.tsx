@@ -201,8 +201,8 @@ describe("SandboxSettingsPage — tunnel ports editor", () => {
       </SWRConfig>
     );
 
-    expect(screen.queryByLabelText("CPU request (cores)")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("Memory request (MiB)")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("CPU request (cores)")).toHaveValue("2");
+    expect(screen.getByLabelText("Memory request (MiB)")).toHaveValue(4096);
     expect(screen.queryByLabelText("CPU limit (cores)")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Memory limit (MiB)")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Session Timeout (minutes)")).not.toBeInTheDocument();
@@ -210,7 +210,7 @@ describe("SandboxSettingsPage — tunnel ports editor", () => {
     expect(finalSnapshotBuffer).toHaveValue(15);
     expect(screen.getByLabelText("Image Build Timeout")).toHaveValue(2400);
     expect(
-      screen.getByText(/Per-session CPU and memory overrides are unavailable for daytona/)
+      screen.getByText(/Per-session timeout overrides are unavailable for daytona/)
     ).toBeInTheDocument();
 
     await user.clear(finalSnapshotBuffer);
@@ -841,7 +841,12 @@ describe("SandboxSettingsPage — resource reservations editor", () => {
     renderWithSWR(globalSettings([]));
     expect(screen.queryByLabelText("CPU limit (cores)")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Memory limit (MiB)")).not.toBeInTheDocument();
-    if (provider === "vercel") {
+    if (provider === "e2b") {
+      expect(screen.queryByLabelText("CPU request (cores)")).not.toBeInTheDocument();
+      expect(
+        screen.getByText(/Per-session CPU and memory overrides are unavailable for e2b/)
+      ).toBeInTheDocument();
+    } else {
       expect(screen.getByLabelText("CPU request (cores)")).toBeInTheDocument();
     }
   });

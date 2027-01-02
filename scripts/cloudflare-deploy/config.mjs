@@ -38,7 +38,7 @@ export const DEFAULTS = Object.freeze({
   SANDBOX_UNATTENDED_INACTIVITY_TIMEOUT_MS: "120000",
   SANDBOX_BOOT_TIMEOUT_MS: "1800000",
   TEAMS_ENFORCEMENT: "shadow",
-  DAYTONA_BASE_SNAPSHOT_MEMORY_GIB: "2",
+  DAYTONA_API_URL: "https://api.daytona.com",
   DAYTONA_PREBUILDS_ENABLED: "false",
   VERCEL_SANDBOX_RUNTIME: "node24",
   VERCEL_SNAPSHOT_EXPIRATION_MS: "0",
@@ -222,12 +222,10 @@ export function readSettings(env) {
     modalEnvironmentWebSuffix: str("MODAL_ENVIRONMENT_WEB_SUFFIX"),
     modalApiSecret: str("MODAL_API_SECRET"),
 
-    daytonaApiUrl: str("DAYTONA_API_URL"),
+    daytonaApiUrl: trimmed("DAYTONA_API_URL").replace(/\/+$/, ""),
     daytonaApiKey: str("DAYTONA_API_KEY"),
     daytonaBaseSnapshot: str("DAYTONA_BASE_SNAPSHOT"),
-    daytonaBaseSnapshotMemoryGib: int("DAYTONA_BASE_SNAPSHOT_MEMORY_GIB"),
     daytonaTarget: str("DAYTONA_TARGET"),
-    daytonaToolboxApiUrl: str("DAYTONA_TOOLBOX_API_URL"),
     daytonaPrebuildsEnabled: bool("DAYTONA_PREBUILDS_ENABLED"),
 
     vercelSandboxToken: str("VERCEL_SANDBOX_TOKEN"),
@@ -404,9 +402,12 @@ function validate(s, errors) {
     "MODAL_ENVIRONMENT_WEB_SUFFIX must be empty or contain only lowercase letters, digits, and dashes when SANDBOX_PROVIDER is 'modal' or 'modal-vm'."
   );
   const daytona = s.sandboxProvider === "daytona";
+  // Older releases needed a v0 URL here. Stopping on it keeps a deploy from
+  // moving to v2 before its operator has read what that changes, and keeps the
+  // key of a self-hosted Daytona from being sent to Daytona's cloud.
   fail(
-    !daytona || s.daytonaApiUrl !== "",
-    "DAYTONA_API_URL must be set when SANDBOX_PROVIDER = 'daytona'."
+    blank(s.daytonaApiKey) || s.daytonaApiUrl === DEFAULTS.DAYTONA_API_URL,
+    `DAYTONA_API_URL must be ${DEFAULTS.DAYTONA_API_URL} or unset, because Open-Inspect uses Daytona v2 only. See docs/DAYTONA_SANDBOX_PROVIDER.md#upgrade-from-daytona-v0.`
   );
   fail(
     !daytona || s.daytonaApiKey !== "",
@@ -415,14 +416,6 @@ function validate(s, errors) {
   fail(
     !daytona || s.daytonaBaseSnapshot !== "",
     "DAYTONA_BASE_SNAPSHOT must be set when SANDBOX_PROVIDER = 'daytona'."
-  );
-  fail(
-    blank(s.daytonaApiKey) || !blank(s.daytonaApiUrl),
-    "DAYTONA_API_URL must be set whenever DAYTONA_API_KEY is set, so the control plane can still reclaim existing Daytona sandboxes after switching SANDBOX_PROVIDER."
-  );
-  fail(
-    Number.isNaN(s.daytonaBaseSnapshotMemoryGib) || s.daytonaBaseSnapshotMemoryGib >= 1,
-    "DAYTONA_BASE_SNAPSHOT_MEMORY_GIB must be a positive integer."
   );
   const vercel = s.sandboxProvider === "vercel";
   fail(
@@ -537,7 +530,7 @@ export function sandboxArtifactName(s, hash) {
   const short = hash.slice(0, 16);
   switch (sandboxHashProvider(s)) {
     case "daytona":
-      return `${s.daytonaBaseSnapshot}-m${s.daytonaBaseSnapshotMemoryGib}-${short}`;
+      return `${s.daytonaBaseSnapshot}-${short}`;
     case "vercel":
       return `openinspect-base-${short}`;
     case "boat":
@@ -631,12 +624,8 @@ function controlPlaneVars(s, artifact) {
       : {}),
     // Bound whenever Daytona credentials exist, not only while it is the
     // active backend: a deployment that has switched providers still has
-    // Daytona sources and snapshots to finalize and reclaim.
-    ...(hasDaytonaKey ? { DAYTONA_API_URL: s.daytonaApiUrl } : {}),
+    // Daytona sources and images to finalize and reclaim.
     ...(hasDaytonaKey && s.daytonaTarget !== "" ? { DAYTONA_TARGET: s.daytonaTarget } : {}),
-    ...(hasDaytonaKey && s.daytonaToolboxApiUrl !== ""
-      ? { DAYTONA_TOOLBOX_API_URL: s.daytonaToolboxApiUrl }
-      : {}),
     ...(provider === "daytona"
       ? {
           DAYTONA_BASE_SNAPSHOT: artifact,

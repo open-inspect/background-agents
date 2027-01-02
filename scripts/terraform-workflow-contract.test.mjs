@@ -28,13 +28,6 @@ function assertInPlanAndApply(assignment, label) {
   }
 }
 
-test("Daytona base snapshot memory reaches Terraform plan and apply", () => {
-  assertInPlanAndApply(
-    "TF_VAR_daytona_base_snapshot_memory_gib: \"${{ vars.DAYTONA_BASE_SNAPSHOT_MEMORY_GIB || '2' }}\"",
-    "Daytona memory"
-  );
-});
-
 test("web function region reaches Terraform plan and apply with the default", () => {
   assertInPlanAndApply(
     "TF_VAR_web_serverless_region: \"${{ vars.WEB_SERVERLESS_REGION || 'iad1' }}\"",

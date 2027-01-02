@@ -1,7 +1,7 @@
 /**
  * Unit tests for DaytonaImageBuildResources.
  *
- * Tests the source sandbox an image build runs in and the snapshot captured
+ * Tests the source sandbox an image build runs in and the image captured
  * from it: the dormant create, the stdin launch, ownership-verified deletes,
  * and the polls that observe each of those to completion.
  */
@@ -18,21 +18,31 @@ import {
   type DaytonaRestClient,
   type DaytonaSandboxResponse,
   type DaytonaCreateSandboxParams,
+  type DaytonaImageResponse,
+  type DaytonaProcessExit,
   type DaytonaToolboxTarget,
   type DaytonaRestConfig,
 } from "../sandbox/daytona-rest-client";
 
 const defaultRestConfig: DaytonaRestConfig = {
-  apiUrl: "https://daytona.test/api",
+  apiUrl: "https://daytona.test",
   apiKey: "test-api-key",
-  baseSnapshot: "base-snapshot-v1",
+  baseSnapshot: "base-image-v1",
 };
 
 const defaultResourcesConfig: DaytonaImageBuildResourcesConfig = { scmProvider: "github" };
 
 const BUILD_ID = "imgb-acme-web-1757000000000-ab12";
 
-/** A client mock with the toolbox and snapshot surface a build exercises. */
+const SOURCE_ID = "sbx_build-1";
+
+const ownLabels = {
+  openinspect_framework: "open-inspect",
+  openinspect_kind: "environment-image-build",
+  openinspect_build_id: BUILD_ID,
+};
+
+/** A client mock with the toolbox and image surface a build exercises. */
 function createBuildClient(overrides: Record<string, unknown> = {}) {
   const config = { ...defaultRestConfig };
   return {
@@ -40,50 +50,37 @@ function createBuildClient(overrides: Record<string, unknown> = {}) {
     requireBaseSnapshot: vi.fn(() => config.baseSnapshot as string),
     createSandbox: vi.fn(
       async (_params: DaytonaCreateSandboxParams): Promise<DaytonaSandboxResponse> => ({
-        id: "daytona-build-1",
-        state: "creating",
+        id: SOURCE_ID,
+        status: "queued",
       })
     ),
-    getSandbox: vi.fn(async (_idOrName: string) => ({
-      id: "daytona-build-1",
-      state: "started",
-      labels: {
-        openinspect_framework: "open-inspect",
-        openinspect_kind: "environment-image-build",
-        openinspect_build_id: BUILD_ID,
-      },
+    getSandbox: vi.fn(async (_id: string): Promise<DaytonaSandboxResponse> => ({
+      id: SOURCE_ID,
+      status: "running",
+      labels: ownLabels,
+      toolbox_proxy_url: "https://toolbox.test/toolbox",
     })),
-    stopSandbox: vi.fn(async () => undefined),
+    findSandboxesByLabels: vi.fn(async (): Promise<DaytonaSandboxResponse[]> => [
+      { id: SOURCE_ID, status: "assigned" },
+    ]),
     deleteSandbox: vi.fn(async () => undefined),
-    resolveToolboxBaseUrl: vi.fn(async () => "https://runner.test/toolbox"),
-    createProcessSession: vi.fn(async () => undefined),
-    executeSessionCommand: vi.fn(
-      async (_target: DaytonaToolboxTarget, _sessionId: string, _command: string) => ({
-        cmdId: "cmd-1",
-      })
-    ),
-    sendSessionCommandInput: vi.fn(
-      async (
-        _target: DaytonaToolboxTarget,
-        _sessionId: string,
-        _commandId: string,
-        _input: string
-      ) => undefined
-    ),
-    getSessionCommand: vi.fn(async () => ({ id: "cmd-1", exitCode: null })),
-    createSandboxSnapshot: vi.fn(async () => ({ id: "daytona-build-1", state: "snapshotting" })),
-    getSnapshot: vi.fn(async () => ({
-      id: "snapshot-1",
-      name: "oi-image-abc",
-      state: "active",
-      sourceSandboxId: "daytona-build-1",
+    startProcess: vi.fn(async (_target: DaytonaToolboxTarget, _command: string) => ({
+      id: "p_1",
     })),
-    activateSnapshot: vi.fn(async () => ({
-      id: "snapshot-1",
+    writeProcessInput: vi.fn(
+      async (_target: DaytonaToolboxTarget, _processId: string, _input: string) => undefined
+    ),
+    waitForProcess: vi.fn(async (): Promise<DaytonaProcessExit> => ({})),
+    captureImage: vi.fn(async () => undefined),
+    searchImages: vi.fn(async (): Promise<DaytonaImageResponse[]> => [
+      { id: "img_1", name: "oi-image-abc", status: "ready" },
+    ]),
+    getImage: vi.fn(async (): Promise<DaytonaImageResponse> => ({
+      id: "img_1",
       name: "oi-image-abc",
-      state: "active",
+      status: "ready",
     })),
-    deleteSnapshot: vi.fn(async () => undefined),
+    deleteImage: vi.fn(async () => undefined),
     ...overrides,
   };
 }
@@ -169,36 +166,56 @@ describe("DaytonaImageBuildResources", () => {
     config.onProviderSessionCreated.mockImplementation(async () => {
       order.push("bind");
     });
-    client.executeSessionCommand.mockImplementation(async () => {
-      order.push("exec");
-      return { cmdId: "cmd-1" };
+    client.startProcess.mockImplementation(async () => {
+      order.push("launch");
+      return { id: "p_1" };
     });
 
     await complete(buildResources(client).triggerImageBuild(config));
 
     const params = client.createSandbox.mock.calls[0][0];
-    // The only two values a container capture may inherit.
     expect(params.env).toEqual({ OI_DEFERRED_START: "true", PYTHONUNBUFFERED: "1" });
     expect(JSON.stringify(params)).not.toContain(config.callbackToken);
     expect(JSON.stringify(params)).not.toContain("clone-token-1");
     expect(JSON.stringify(params)).not.toContain("scope-value");
     expect(params.name).toMatch(/^oi-source-[0-9a-f]{24}$/);
-    expect(params.labels).toMatchObject({
-      openinspect_kind: "environment-image-build",
-      openinspect_build_id: BUILD_ID,
-      openinspect_expires_at: expect.any(String),
+    expect(params.idempotency_key).toBe(params.name);
+    expect(params.labels).toMatchObject(ownLabels);
+    expect(params).toMatchObject({
+      image: "base-image-v1",
+      memory_mib: 2048,
+      create_timeout_seconds: 180,
+      // Captured while it runs, so it never has to survive a stop. No idle
+      // expiry during a long quiet setup hook, and a hard lifetime that
+      // outlives the execution budget.
+      persistent: false,
+      lifecycle_policy: {
+        timeout_seconds: 2400,
+        on_timeout: "delete",
+        idle_expiry_seconds: -1,
+        wake_on_request: false,
+      },
     });
-    // No auto-stop during a long quiet setup hook, the longest archive
-    // interval, and a hard TTL that outlives the execution budget.
-    expect(params.autoStopInterval).toBe(0);
-    expect(params.autoArchiveInterval).toBe(0);
-    expect(params.ttlMinutes).toBe(40);
-    // Nothing asks Daytona to delete the source on stop: finalization needs
-    // it stopped and still there.
-    expect(Object.keys(params)).not.toContain("autoDeleteInterval");
 
-    expect(order).toEqual(["bind", "exec"]);
-    expect(config.onProviderSessionCreated).toHaveBeenCalledWith("daytona-build-1");
+    expect(order).toEqual(["bind", "launch"]);
+    expect(config.onProviderSessionCreated).toHaveBeenCalledWith(SOURCE_ID);
+  });
+
+  it("sizes and places the source like the scope's sessions", async () => {
+    const client = createBuildClient();
+    client.config.target = "eu";
+
+    await complete(
+      buildResources(client).triggerImageBuild(
+        buildTriggerConfig({ resources: { cpuCores: 4, memoryMib: 8192 } })
+      )
+    );
+
+    expect(client.createSandbox.mock.calls[0][0]).toMatchObject({
+      cpu: 4,
+      memory_mib: 8192,
+      region_id: "eu",
+    });
   });
 
   it("launches once, with the whole context on stdin and none of it on the command line", async () => {
@@ -207,18 +224,23 @@ describe("DaytonaImageBuildResources", () => {
 
     await complete(buildResources(client).triggerImageBuild(config));
 
-    expect(client.executeSessionCommand).toHaveBeenCalledTimes(1);
-    expect(client.sendSessionCommandInput).toHaveBeenCalledTimes(1);
-    const command = client.executeSessionCommand.mock.calls[0][2];
-    expect(command).toBe("python -m sandbox_runtime.entrypoint --image-build-context-stdin-v1");
-    expect(command).not.toContain(config.callbackToken);
+    expect(client.startProcess).toHaveBeenCalledTimes(1);
+    expect(client.writeProcessInput).toHaveBeenCalledTimes(1);
+    const [target, command] = client.startProcess.mock.calls[0];
+    expect(target).toEqual({ sandboxId: SOURCE_ID, baseUrl: "https://toolbox.test/toolbox" });
+    // The output of a setup hook stays in memory, where a capture cannot
+    // copy it into the image.
+    expect(command).toBe(
+      "exec python -m sandbox_runtime.entrypoint --image-build-context-stdin-v1 > /run/oi-image-build.log 2>&1"
+    );
 
-    const input = client.sendSessionCommandInput.mock.calls[0][3];
+    expect(client.writeProcessInput.mock.calls[0].slice(0, 2)).toEqual([target, "p_1"]);
+    const input = client.writeProcessInput.mock.calls[0][2];
     expect(input.endsWith("\n")).toBe(true);
     expect(JSON.parse(input)).toEqual({
       version: 1,
       build_id: BUILD_ID,
-      provider_session_id: "daytona-build-1",
+      provider_session_id: SOURCE_ID,
       sandbox_id: "build-env-acme/web",
       callback_url: config.callbackUrl,
       failure_callback_url: config.failureCallbackUrl,
@@ -240,7 +262,7 @@ describe("DaytonaImageBuildResources", () => {
       buildResources(client).triggerImageBuild(buildTriggerConfig({ cloneToken: undefined }))
     );
 
-    expect(JSON.parse(client.sendSessionCommandInput.mock.calls[0][3]).clone).toEqual({
+    expect(JSON.parse(client.writeProcessInput.mock.calls[0][2]).clone).toEqual({
       host: "github.com",
       username: "x-access-token",
     });
@@ -248,8 +270,8 @@ describe("DaytonaImageBuildResources", () => {
 
   it.each([
     ["the bind", "onProviderSessionCreated"],
-    ["the launch", "executeSessionCommand"],
-    ["the context write", "sendSessionCommandInput"],
+    ["the launch", "startProcess"],
+    ["the context write", "writeProcessInput"],
   ])("leaves failure cleanup to the workflow when %s fails", async (_name, failing) => {
     const client = createBuildClient();
     const config = buildTriggerConfig();
@@ -267,9 +289,27 @@ describe("DaytonaImageBuildResources", () => {
     expect(client.deleteSandbox).not.toHaveBeenCalled();
   });
 
+  it("launches nothing in a source that found no capacity", async () => {
+    const client = createBuildClient({
+      getSandbox: vi.fn(async () => ({
+        id: SOURCE_ID,
+        status: "failed",
+        error: "queue_timed_out",
+      })),
+    });
+    const config = buildTriggerConfig();
+
+    await expect(complete(buildResources(client).triggerImageBuild(config))).rejects.toThrow(
+      /no free capacity/
+    );
+    // It is bound already, so the workflow deletes it with the failed build.
+    expect(config.onProviderSessionCreated).toHaveBeenCalledWith(SOURCE_ID);
+    expect(client.startProcess).not.toHaveBeenCalled();
+  });
+
   it("fails the trigger when the launcher has already refused its context", async () => {
     const client = createBuildClient({
-      getSessionCommand: vi.fn(async () => ({ id: "cmd-1", exitCode: 1 })),
+      waitForProcess: vi.fn(async () => ({ exitCode: 1 })),
     });
 
     await expect(
@@ -280,7 +320,7 @@ describe("DaytonaImageBuildResources", () => {
 
   it("refuses to bind a provider id it would not address safely", async () => {
     const client = createBuildClient({
-      createSandbox: vi.fn(async () => ({ id: "sandbox id/../etc", state: "creating" })),
+      createSandbox: vi.fn(async () => ({ id: "sandbox id/../etc", status: "pending" })),
     });
     const config = buildTriggerConfig();
 
@@ -290,61 +330,94 @@ describe("DaytonaImageBuildResources", () => {
     expect(config.onProviderSessionCreated).not.toHaveBeenCalled();
   });
 
-  it("stops a started source and reports one that has not settled", async () => {
-    const stopped = createBuildClient({
-      getSandbox: vi
-        .fn()
-        .mockResolvedValueOnce({ id: "daytona-build-1", state: "started", labels: {} })
-        .mockResolvedValue({ id: "daytona-build-1", state: "stopped", labels: {} }),
-    });
+  it("asks again for a capture the source is not ready for, and for one that got lost", async () => {
+    const client = createBuildClient();
+    client.captureImage
+      .mockRejectedValueOnce(new DaytonaApiError("disk", 409, "DISK_NOT_READY"))
+      .mockRejectedValueOnce(new DaytonaApiError("starting", 409, "SANDBOX_TRANSITION_IN_PROGRESS"))
+      .mockRejectedValueOnce(new DaytonaApiError("bad gateway", 502))
+      .mockRejectedValueOnce(new DaytonaApiError("name is taken", 409, "IMAGE_NAME_TAKEN"));
 
+    // The lost request got through: image names are unique, and only this
+    // build asks for this one.
     await expect(
-      complete(buildResources(stopped).stopBuildSandboxForCapture("daytona-build-1"))
-    ).resolves.toBe("stopped");
-    expect(stopped.stopSandbox).toHaveBeenCalledWith("daytona-build-1", undefined);
-
-    const alreadyStopped = createBuildClient({
-      getSandbox: vi.fn(async () => ({ id: "daytona-build-1", state: "stopped", labels: {} })),
-    });
-    await expect(
-      complete(buildResources(alreadyStopped).stopBuildSandboxForCapture("daytona-build-1"))
-    ).resolves.toBe("stopped");
-    expect(alreadyStopped.stopSandbox).not.toHaveBeenCalled();
+      complete(buildResources(client).captureBuildImage(SOURCE_ID, "oi-image-abc"))
+    ).resolves.toBeUndefined();
+    expect(client.captureImage).toHaveBeenCalledTimes(4);
   });
 
-  it("refuses to capture a source that reached a terminal state", async () => {
-    const client = createBuildClient({
-      getSandbox: vi.fn(async () => ({ id: "daytona-build-1", state: "error", labels: {} })),
-    });
+  it("keeps an unanswered capture in doubt when a repeat is refused", async () => {
+    const client = createBuildClient();
+    const lost = new DaytonaApiError("bad gateway", 502);
+    client.captureImage
+      .mockRejectedValueOnce(lost)
+      .mockRejectedValueOnce(new DaytonaApiError("too many images", 429, "LIMIT_EXCEEDED"));
 
+    // The adapter looks for the image after a lost answer, but not after a refusal.
     await expect(
-      complete(buildResources(client).stopBuildSandboxForCapture("daytona-build-1"))
-    ).rejects.toThrow(/can no longer be captured/);
+      complete(buildResources(client).captureBuildImage(SOURCE_ID, "oi-image-abc"))
+    ).rejects.toBe(lost);
   });
 
-  it("treats a capture name that already exists as accepted", async () => {
-    const client = createBuildClient({
-      createSandboxSnapshot: vi.fn(async () => {
-        throw new DaytonaApiError("snapshot name already exists", 409);
+  it("gives up on a capture that stays impossible", async () => {
+    const refused = createBuildClient({
+      captureImage: vi.fn(async () => {
+        throw new DaytonaApiError("not running", 409, "CONFLICT");
       }),
     });
+    await expect(
+      complete(buildResources(refused).captureBuildImage(SOURCE_ID, "oi-image-abc"))
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(refused.captureImage).toHaveBeenCalledTimes(1);
+
+    const neverReady = createBuildClient({
+      captureImage: vi.fn(async () => {
+        throw new DaytonaApiError("disk", 409, "DISK_NOT_READY");
+      }),
+    });
+    await expect(
+      complete(buildResources(neverReady).captureBuildImage(SOURCE_ID, "oi-image-abc"))
+    ).rejects.toMatchObject({ code: "DISK_NOT_READY" });
+  });
+
+  it("finds a build's image by its name and its source", async () => {
+    const client = createBuildClient();
 
     await expect(
-      complete(buildResources(client).captureBuildSnapshot("daytona-build-1", "oi-image-abc"))
-    ).resolves.toBeUndefined();
+      buildResources(client).findBuildImage("oi-image-abc", SOURCE_ID)
+    ).resolves.toMatchObject({ id: "img_1" });
+    expect(client.searchImages).toHaveBeenCalledWith(
+      { name: "oi-image-abc", sandbox_id: SOURCE_ID },
+      undefined
+    );
+
+    const none = createBuildClient({ searchImages: vi.fn(async () => []) });
+    await expect(
+      buildResources(none).findBuildImage("oi-image-abc", SOURCE_ID)
+    ).resolves.toBeNull();
+  });
+
+  // v2 answers a v0 id with 400, which would keep the row's obligation forever.
+  it("knows that a build from Daytona v0 has no image on v2", async () => {
+    const client = createBuildClient();
+
+    await expect(
+      buildResources(client).findBuildImage("oi-image-abc", "b47eac87-8ed2-43d0-bda9-6ce10bbf6e20")
+    ).resolves.toBeNull();
+    expect(client.searchImages).not.toHaveBeenCalled();
   });
 
   it("verifies build ownership before deleting a source", async () => {
     const client = createBuildClient({
       getSandbox: vi.fn(async () => ({
-        id: "daytona-build-1",
-        state: "started",
+        id: SOURCE_ID,
+        status: "running",
         labels: { openinspect_kind: "environment-image-build", openinspect_build_id: "other" },
       })),
     });
 
     await expect(
-      complete(buildResources(client).deleteBuildSandbox("daytona-build-1", BUILD_ID))
+      complete(buildResources(client).deleteBuildSandbox(SOURCE_ID, BUILD_ID))
     ).rejects.toThrow(/ownership labels/);
     expect(client.deleteSandbox).not.toHaveBeenCalled();
   });
@@ -353,137 +426,105 @@ describe("DaytonaImageBuildResources", () => {
     const client = createBuildClient({
       getSandbox: vi
         .fn()
-        .mockResolvedValueOnce({
-          id: "daytona-build-1",
-          state: "started",
-          labels: {
-            openinspect_framework: "open-inspect",
-            openinspect_kind: "environment-image-build",
-            openinspect_build_id: BUILD_ID,
-          },
-        })
-        .mockResolvedValue({ id: "daytona-build-1", state: "destroyed" }),
+        .mockResolvedValueOnce({ id: SOURCE_ID, status: "running", labels: ownLabels })
+        .mockResolvedValueOnce({ id: SOURCE_ID, status: "deleting" })
+        .mockResolvedValue({ id: SOURCE_ID, status: "deleted" }),
     });
 
     await expect(
-      complete(buildResources(client).deleteBuildSandbox("daytona-build-1", BUILD_ID))
+      complete(buildResources(client).deleteBuildSandbox(SOURCE_ID, BUILD_ID))
     ).resolves.toBeUndefined();
-    expect(client.deleteSandbox).toHaveBeenCalledWith("daytona-build-1", undefined);
+    expect(client.deleteSandbox).toHaveBeenCalledExactlyOnceWith(SOURCE_ID, undefined);
+    expect(client.getSandbox).toHaveBeenCalledTimes(3);
   });
 
-  it("keeps the cleanup obligation while a source is still being destroyed", async () => {
-    {
-      const client = createBuildClient({
-        getSandbox: vi.fn(async () => ({
-          id: "daytona-build-1",
-          state: "destroying",
-          labels: {
-            openinspect_framework: "open-inspect",
-            openinspect_kind: "environment-image-build",
-            openinspect_build_id: BUILD_ID,
-          },
-        })),
-      });
-
-      const deleting = buildResources(client)
-        .deleteBuildSandbox("daytona-build-1", BUILD_ID)
-        .catch((error: unknown) => error);
-      await vi.advanceTimersByTimeAsync(60_000);
-
-      expect(await deleting).toMatchObject({
-        name: "SandboxProviderError",
-        errorType: "transient",
-      });
-      // Already destroying: issuing another delete would be pointless noise.
-      expect(client.deleteSandbox).not.toHaveBeenCalled();
-    }
-  });
-
-  it("finds a source by its reserved name only when the labels agree", async () => {
-    const mine = createBuildClient();
-    await expect(
-      complete(buildResources(mine).findBuildSandboxByName(BUILD_ID))
-    ).resolves.toMatchObject({ id: "daytona-build-1" });
-    expect(mine.getSandbox.mock.calls[0][0]).toMatch(/^oi-source-[0-9a-f]{24}$/);
-
-    const theirs = createBuildClient({
-      getSandbox: vi.fn(async () => ({
-        id: "daytona-build-1",
-        state: "started",
-        labels: { openinspect_build_id: "another-build" },
-      })),
-    });
-    await expect(
-      complete(buildResources(theirs).findBuildSandboxByName(BUILD_ID))
-    ).resolves.toBeNull();
-
-    const absent = createBuildClient({
+  it.each([
+    ["is not found", new DaytonaNotFoundError("gone")],
+    ["is still readable as deleted", { id: SOURCE_ID, status: "deleted" }],
+  ])("has nothing to delete when the source %s", async (_case, read) => {
+    const client = createBuildClient({
       getSandbox: vi.fn(async () => {
+        if (read instanceof Error) throw read;
+        return read;
+      }),
+    });
+
+    await expect(
+      complete(buildResources(client).deleteBuildSandbox(SOURCE_ID, BUILD_ID))
+    ).resolves.toBeUndefined();
+    expect(client.deleteSandbox).not.toHaveBeenCalled();
+  });
+
+  it("keeps the cleanup obligation while a source is still being deleted", async () => {
+    const client = createBuildClient({
+      getSandbox: vi.fn(async () => ({ id: SOURCE_ID, status: "deleting", labels: ownLabels })),
+    });
+
+    await expect(
+      complete(buildResources(client).deleteBuildSandbox(SOURCE_ID, BUILD_ID))
+    ).rejects.toMatchObject({ name: "SandboxProviderError", errorType: "transient" });
+  });
+
+  it("recovers a source by its labels, as it is now rather than as the index lists it", async () => {
+    const mine = createBuildClient();
+    await expect(buildResources(mine).findBuildSandbox(BUILD_ID)).resolves.toMatchObject({
+      id: SOURCE_ID,
+      status: "running",
+    });
+    expect(mine.findSandboxesByLabels).toHaveBeenCalledWith(ownLabels, undefined);
+
+    const gone = createBuildClient({
+      getSandbox: vi.fn(async () => ({ id: SOURCE_ID, status: "deleted" })),
+    });
+    await expect(buildResources(gone).findBuildSandbox(BUILD_ID)).resolves.toBeNull();
+
+    const absent = createBuildClient({ findSandboxesByLabels: vi.fn(async () => []) });
+    await expect(buildResources(absent).findBuildSandbox(BUILD_ID)).resolves.toBeNull();
+  });
+
+  it("deletes a captured image by its immutable id", async () => {
+    const client = createBuildClient();
+
+    await buildResources(client).deleteProviderImage("img_1");
+
+    expect(client.deleteImage).toHaveBeenCalledExactlyOnceWith("img_1", undefined);
+  });
+
+  it("has nothing to delete when the image is gone", async () => {
+    const client = createBuildClient({
+      getImage: vi.fn(async () => {
         throw new DaytonaNotFoundError("gone");
       }),
     });
-    await expect(
-      complete(buildResources(absent).findBuildSandboxByName(BUILD_ID))
-    ).resolves.toBeNull();
+
+    await expect(buildResources(client).deleteProviderImage("img_1")).resolves.toBeUndefined();
+    expect(client.deleteImage).not.toHaveBeenCalled();
   });
 
-  it("never deletes the configured base snapshot", async () => {
-    const byName = createBuildClient();
-
-    await expect(
-      complete(buildResources(byName).deleteProviderImage("base-snapshot-v1"))
-    ).rejects.toThrow(/base snapshot/);
-    expect(byName.deleteSnapshot).not.toHaveBeenCalled();
-
-    const byId = createBuildClient({
-      getSnapshot: vi.fn(async () => ({
-        id: "snapshot-1",
-        name: "base-snapshot-v1",
-        state: "active",
-      })),
-    });
-    await expect(complete(buildResources(byId).deleteProviderImage("snapshot-1"))).rejects.toThrow(
-      /base snapshot/
-    );
-    expect(byId.deleteSnapshot).not.toHaveBeenCalled();
-  });
-
-  it("confirms a snapshot is gone before reporting it deleted", async () => {
-    const client = createBuildClient({
-      getSnapshot: vi
-        .fn()
-        .mockResolvedValueOnce({
-          id: "snapshot-1",
-          name: "oi-image-abc",
-          state: "active",
-          sourceSandboxId: "daytona-build-1",
-        })
-        .mockRejectedValue(new DaytonaNotFoundError("gone")),
-    });
-
-    await expect(
-      complete(buildResources(client).deleteProviderImage("snapshot-1"))
-    ).resolves.toBeUndefined();
-    expect(client.deleteSnapshot).toHaveBeenCalledWith("snapshot-1", undefined);
-  });
-
-  it("keeps the obligation for a snapshot that is still being removed", async () => {
-    {
+  it.each(["base-image-v1", "img_1"])(
+    "never deletes the configured base image (%s)",
+    async (id) => {
       const client = createBuildClient({
-        getSnapshot: vi.fn(async () => ({
-          id: "snapshot-1",
-          name: "oi-image-abc",
-          state: "removing",
-        })),
+        getImage: vi.fn(async () => ({ id: "img_1", name: "base-image-v1", status: "ready" })),
       });
 
-      const deleting = buildResources(client)
-        .deleteProviderImage("snapshot-1")
-        .catch((error: unknown) => error);
-      await vi.advanceTimersByTimeAsync(60_000);
-
-      expect(await deleting).toMatchObject({ errorType: "transient" });
-      expect(client.deleteSnapshot).not.toHaveBeenCalled();
+      await expect(buildResources(client).deleteProviderImage(id)).rejects.toThrow(/base image/);
+      expect(client.deleteImage).not.toHaveBeenCalled();
     }
+  );
+
+  // Daytona keeps an image while a sandbox created from it exists, so the
+  // obligation waits for the last session that uses it.
+  it("keeps the obligation for an image that a sandbox still uses", async () => {
+    const client = createBuildClient({
+      deleteImage: vi.fn(async () => {
+        throw new DaytonaApiError("1 sandbox still references it", 409, "CONFLICT");
+      }),
+    });
+
+    await expect(buildResources(client).deleteProviderImage("img_1")).rejects.toMatchObject({
+      errorType: "transient",
+      message: "Daytona image is still used by a sandbox",
+    });
   });
 });

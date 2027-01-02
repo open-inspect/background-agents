@@ -10,8 +10,10 @@ import type { ImageBuildPlannerPort } from "../../src/image-builds/planner";
 import {
   DaytonaApiError,
   DaytonaNotFoundError,
+  type DaytonaImageResponse,
   type DaytonaRestClient,
 } from "../../src/sandbox/daytona-rest-client";
+import { RequestDeadlineError } from "../../src/sandbox/request-deadline";
 import { cleanD1Tables } from "./cleanup";
 import {
   environmentScope,
@@ -43,7 +45,7 @@ async function accept(store: ImageBuildStore, buildId: string) {
 }
 
 it.each([429, 503, "request-timeout"] as const)(
-  "keeps a reserved capture retryable after a snapshot read %s",
+  "keeps a reserved capture retryable after an image read %s",
   async (failure) => {
     const store = new ImageBuildStore(env.DB);
     const buildId = "read-failure";
@@ -66,11 +68,11 @@ it.each([429, 503, "request-timeout"] as const)(
     let now = Date.now();
     vi.spyOn(Date, "now").mockImplementation(() => now);
     const resources = {
-      getBuildSnapshot: vi.fn(async () => {
+      findBuildImage: vi.fn(async () => {
         // Spend one observation window without waiting on wall-clock timers.
         now += 90_001;
         if (failure === "request-timeout")
-          throw new DOMException("The operation was aborted", "AbortError");
+          throw new RequestDeadlineError("daytona", "GET /images/search", 30_000);
         throw new DaytonaApiError("temporary provider failure", failure);
       }),
       deleteBuildSandbox: vi.fn(async () => {}),
@@ -100,68 +102,52 @@ it.each(["probe-unavailable", "probe-exited", "stdin-response-lost"])(
     const store = new ImageBuildStore(env.DB);
     const scope = environmentScope(await seedEnvironment());
     let buildId = "";
-    let sourceState = "started";
     let deleted = false;
     let captureStarted!: () => void;
     const captureSubmitted = new Promise<void>((resolve) => {
       captureStarted = resolve;
     });
     let finalizing: Promise<unknown> | undefined;
-    let finishCapture!: (value: {
-      id: string;
-      name: string;
-      state: string;
-      sourceSandboxId: string;
-    }) => void;
-    const captured = new Promise<{
-      id: string;
-      name: string;
-      state: string;
-      sourceSandboxId: string;
-    }>((resolve) => {
+    let finishCapture!: (image: DaytonaImageResponse) => void;
+    const captured = new Promise<DaytonaImageResponse>((resolve) => {
       finishCapture = resolve;
     });
     const client = {
       config: { baseSnapshot: "base" },
       requireBaseSnapshot: () => "base",
-      createSandbox: vi.fn(async () => ({ id: "source-1", state: "started" })),
+      createSandbox: vi.fn(async () => ({
+        id: "source-1",
+        status: "running",
+        toolbox_proxy_url: "https://toolbox.test",
+      })),
       getSandbox: vi.fn(async () => {
         if (deleted) throw new DaytonaNotFoundError("source deleted");
         return {
           id: "source-1",
-          state: sourceState,
+          status: "running",
           labels: {
             openinspect_framework: "open-inspect",
             openinspect_kind: "environment-image-build",
             openinspect_build_id: buildId,
-            openinspect_expires_at: String(Date.now() + 3_600_000),
           },
+          lifecycle_policy: { timeout_at: new Date(Date.now() + 3_600_000).toISOString() },
         };
       }),
-      resolveToolboxBaseUrl: async () => "https://toolbox.test",
-      createProcessSession: async () => {},
-      executeSessionCommand: async () => ({ cmdId: "command-1" }),
-      sendSessionCommandInput: async () => {
+      startProcess: async () => ({ id: "process-1" }),
+      writeProcessInput: async () => {
         await accept(store, buildId);
         finalizing = finalizer.process({ version: 1, buildId, completionHash }, correlation);
-        // Complete the provider's stop and capture submission before returning
-        // from stdin delivery, modeling a fast clone/setup and queue delivery.
+        // Complete the capture submission before returning from stdin
+        // delivery, modeling a fast clone/setup and queue delivery.
         await captureSubmitted;
         if (failure === "stdin-response-lost") throw new TypeError("fetch failed");
       },
-      getSessionCommand: async () => {
-        expect(sourceState).toBe("stopped");
-        if (failure === "probe-exited") return { id: "command-1", exitCode: 137 };
-        throw new DaytonaApiError("toolbox unavailable while source is stopped", 503);
+      waitForProcess: async () => {
+        if (failure === "probe-exited") return { exitCode: 137 };
+        throw new DaytonaApiError("toolbox unavailable during the capture", 503);
       },
-      stopSandbox: async () => {
-        sourceState = "stopped";
-      },
-      createSandboxSnapshot: async () => {
-        captureStarted();
-        return { id: "source-1", state: "snapshotting" };
-      },
-      getSnapshot: async () => captured,
+      captureImage: async () => captureStarted(),
+      searchImages: async () => [await captured],
       deleteSandbox: vi.fn(async () => {
         deleted = true;
       }),
@@ -214,12 +200,7 @@ it.each(["probe-unavailable", "probe-exited", "stdin-response-lost"])(
       .catch((error: Error) => ({ error: error.message }));
     const row = await getRow(buildId);
     const deletedBeforeCapture = deleted;
-    finishCapture({
-      id: "image-1",
-      name: "reserved",
-      state: "active",
-      sourceSandboxId: "source-1",
-    });
+    finishCapture({ id: "image-1", name: "reserved", status: "ready" });
     await finalizing;
     expect(result).toMatchObject({ type: "triggered" });
     expect(row?.status).toBe("building");

@@ -39,6 +39,15 @@ describe("readEnvConfig", () => {
     );
   });
 
+  it("rejects an old Daytona URL at startup, unless nothing uses Daytona", () => {
+    const url = { DAYTONA_API_URL: "https://app.daytona.io/api" };
+    expect(() => readEnvConfig({ ...REQUIRED, ...url, DAYTONA_API_KEY: "k" })).toThrow(
+      "upgrade-from-daytona-v0"
+    );
+    expect(readEnvConfig({ ...REQUIRED, ...url })).toMatchObject(url);
+    readEnvConfig({ ...REQUIRED, DAYTONA_API_KEY: "k" });
+  });
+
   it("names every missing required variable at once", () => {
     expect(() => readEnvConfig({ DEPLOYMENT_NAME: "test", TOKEN_ENCRYPTION_KEY: "" })).toThrow(
       "Missing required configuration: GITHUB_BOT_USERNAME, TOKEN_ENCRYPTION_KEY, PROVIDER_ACCOUNTS_ENCRYPTION_KEY, REPO_SECRETS_ENCRYPTION_KEY"

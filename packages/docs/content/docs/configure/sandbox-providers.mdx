@@ -8,6 +8,7 @@ lastReviewed: "2026-09-28"
 relatedCode:
   - docs/HOW_IT_WORKS.md
   - docs/IMAGE_PREBUILD.md
+  - docs/DAYTONA_SANDBOX_PROVIDER.md
   - docs/E2B_SANDBOX_PROVIDER.md
   - docs/BOAT_SANDBOX_PROVIDER.md
   - docs/EC2_SANDBOX_PROVIDER.md
@@ -24,18 +25,18 @@ This page compares the sandbox providers a deployment can run on: the operator p
 
 ## Which provider am I on?
 
-Users cannot switch providers from the app. Settings › Sandbox names the provider when it cannot honor a field, for example "Per-session CPU and memory overrides are unavailable for daytona; resources are configured by the deployment." A timeout-only note ("Per-session timeout overrides are unavailable for ...") appears on Daytona as well. The resources note also appears on EC2. No note means Modal, modal-vm, Vercel Sandboxes, or Boat; ask your operator which one.
+Users cannot switch providers from the app. Settings › Sandbox names the provider when it cannot honor a field, for example "Per-session CPU and memory overrides are unavailable for e2b; resources are configured by the deployment." The resources note also appears on EC2. On Daytona, only a timeout note ("Per-session timeout overrides are unavailable for daytona.") appears. No note means Modal, modal-vm, Vercel Sandboxes, or Boat; ask your operator which one.
 
 ## Comparison
 
-|                          | Modal                                     | modal-vm                                      | Daytona                                                                          | Vercel Sandboxes                                              | E2B                                                                                   | Boat                                                                 |
-| ------------------------ | ----------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Startup model            | Fresh sandbox from the base runtime image | Fresh Docker-capable Modal VM sandbox         | Persistent sandbox created from a base snapshot                                  | Fresh sandbox from a base-runtime snapshot                    | Fresh sandbox from a managed template                                                 | Persistent full-VM sandbox deployed from a saved snapshot            |
-| Saved-state model        | Filesystem snapshot restore               | Filesystem snapshot at shutdown, then restore | Persistent sandbox: stopped on inactivity or stale heartbeat, then started again | Filesystem snapshot at shutdown, then restore                 | Persistent sandbox: paused on inactivity, resumed on the next prompt                  | Persistent sandbox: archived on inactivity, resumed on a new machine |
-| Prebuilt images          | Yes (Modal image)                         | Yes (Modal VM image)                          | Yes, once the operator opens admission (snapshot)                                | Yes (snapshot)                                                | Yes (snapshot)                                                                        | Yes (saved snapshot)                                                 |
-| CPU and memory settings  | Yes                                       | Yes                                           | No                                                                               | Yes, mapped to vCPUs                                          | No                                                                                    | Yes, mapped to the smallest machine size that fits                   |
-| Sandbox timeout setting  | Yes                                       | Yes                                           | No                                                                               | Yes                                                           | Yes                                                                                   | Yes                                                                  |
-| Default sandbox lifetime | 2 hours; configurable                     | 2 hours; configurable                         | Persistent sandbox; the timeout setting is not honored                           | 45-minute sandbox lifetime; image builds capped at 35 minutes | Operator-set TTL (default 2 hours; about 1 hour on the Hobby tier); auto-pause at TTL | 2 hours; configurable up to 30 days; archived at the deadline        |
+|                          | Modal                                     | modal-vm                                      | Daytona                                                                                                         | Vercel Sandboxes                                              | E2B                                                                                   | Boat                                                                 |
+| ------------------------ | ----------------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Startup model            | Fresh sandbox from the base runtime image | Fresh Docker-capable Modal VM sandbox         | Persistent sandbox created from a base image                                                                    | Fresh sandbox from a base-runtime snapshot                    | Fresh sandbox from a managed template                                                 | Persistent full-VM sandbox deployed from a saved snapshot            |
+| Saved-state model        | Filesystem snapshot restore               | Filesystem snapshot at shutdown, then restore | Persistent sandbox: stopped on inactivity or stale heartbeat, then started again                                | Filesystem snapshot at shutdown, then restore                 | Persistent sandbox: paused on inactivity, resumed on the next prompt                  | Persistent sandbox: archived on inactivity, resumed on a new machine |
+| Prebuilt images          | Yes (Modal image)                         | Yes (Modal VM image)                          | Yes, once the operator opens admission (Daytona image)                                                          | Yes (snapshot)                                                | Yes (snapshot)                                                                        | Yes (saved snapshot)                                                 |
+| CPU and memory settings  | Yes                                       | Yes                                           | Yes, as a reservation                                                                                           | Yes, mapped to vCPUs                                          | No                                                                                    | Yes, mapped to the smallest machine size that fits                   |
+| Sandbox timeout setting  | Yes                                       | Yes                                           | No                                                                                                              | Yes                                                           | Yes                                                                                   | Yes                                                                  |
+| Default sandbox lifetime | 2 hours; configurable                     | 2 hours; configurable                         | 24 hours for each run; not configurable. The sandbox is stopped before that and starts again on the next prompt | 45-minute sandbox lifetime; image builds capped at 35 minutes | Operator-set TTL (default 2 hours; about 1 hour on the Hobby tier); auto-pause at TTL | 2 hours; configurable up to 30 days; archived at the deadline        |
 
 "Yes" for CPU and memory means the `cpuCores` and `memoryMib` fields under Settings › Sandbox take effect. On providers marked "No", those fields are dropped from the session's effective settings. The same applies to `sandboxTimeoutMs` where the timeout column says "No". The settings page hides the fields the current provider cannot honor.
 
@@ -80,8 +81,10 @@ flowchart TB
 ## Daytona
 
 - Sandboxes are persistent. On inactivity or a stale heartbeat the control plane stops the sandbox, and the next prompt starts the same sandbox again.
-- Prebuilt images are captured as snapshots from a stopped build sandbox. New builds and prebuilt-image boots are admitted only after the operator opens admission (`DAYTONA_PREBUILDS_ENABLED`, off by default). Until then Settings › Images and Settings › Environments show "Prebuilds are paused for this deployment"; toggles still record intent and existing images keep working.
-- CPU, memory, and sandbox timeout settings are not honored; sandbox memory is inherited from the deployment's base snapshot.
+- Each run of a sandbox lasts at most 24 hours. The control plane saves the session and stops the sandbox before that, and the next prompt starts a new run.
+- Prebuilt images are stored as Daytona images, captured from a running build sandbox. New builds and prebuilt-image boots are admitted only after the operator opens admission (`DAYTONA_PREBUILDS_ENABLED`, off by default). Until then Settings › Images and Settings › Environments show "Prebuilds are paused for this deployment"; toggles still record intent and existing images keep working.
+- `cpuCores` and `memoryMib` are what Daytona reserves for the sandbox, which can use more when the machine has room. With both unset, a sandbox reserves 2 GiB of memory. The sandbox timeout setting is not honored.
+- When Daytona has no free capacity, a new or resumed sandbox waits for up to three minutes. Then the session shows that Daytona had no free capacity, and you can prompt again later.
 
 ## Vercel Sandboxes
 
@@ -128,19 +131,20 @@ Provider selection and credentials are operator tasks documented in the reposito
 - [E2B sandbox provider](https://github.com/open-inspect/background-agents/blob/main/docs/E2B_SANDBOX_PROVIDER.md)
 - [Boat sandbox provider](https://github.com/open-inspect/background-agents/blob/main/docs/BOAT_SANDBOX_PROVIDER.md)
 - [EC2 sandbox provider](https://github.com/open-inspect/background-agents/blob/main/docs/EC2_SANDBOX_PROVIDER.md)
+- [Daytona sandbox provider](https://github.com/open-inspect/background-agents/blob/main/docs/DAYTONA_SANDBOX_PROVIDER.md)
 - [Daytona prebuilds and admission](https://github.com/open-inspect/background-agents/blob/main/docs/IMAGE_PREBUILD.md#daytona-prebuilds)
 
 When switching providers, keep the previous provider's credentials configured until its pending image cleanup has drained; cleanup runs against the provider each build was recorded on.
 
 ## Troubleshooting
 
-| Symptom                                                                    | Cause                                                            | Fix                                                                                                   |
-| -------------------------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| CPU, memory, or Session Timeout fields are missing from Settings › Sandbox | The provider does not honor them; values stored earlier are kept | Nothing to fix in the app. Resources or timeouts are set by the deployment; ask the operator.         |
-| Settings › Images shows "Prebuilds are paused for this deployment"         | Daytona with `DAYTONA_PREBUILDS_ENABLED` off (the default)       | Toggles still record intent. The operator opens admission; see the Daytona link under Provider setup. |
-| A Vercel session fails to start after raising CPU or memory                | Requests above 8 vCPUs or 16 GB are rejected by Vercel           | Lower `cpuCores` or `memoryMib` under Settings › Sandbox.                                             |
-| A Boat session fails to start naming a reserved port                       | A service or tunnel port is one Boat's own services hold         | Move the port off 22, 6080, 8090, 8911, and 47984–48010 under Settings › Sandbox.                     |
-| An image build on Vercel times out before the configured build timeout     | Vercel caps image-build execution at 35 minutes                  | Shorten `setup.sh`; environment builds run one setup script per repository.                           |
+| Symptom                                                                    | Cause                                                            | Fix                                                                                                             |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| CPU, memory, or Session Timeout fields are missing from Settings › Sandbox | The provider does not honor them; values stored earlier are kept | Nothing to fix in the app. Resources or timeouts are set by the deployment; ask the operator.                   |
+| Settings › Images shows "Prebuilds are paused for this deployment"         | Daytona with `DAYTONA_PREBUILDS_ENABLED` off (the default)       | Toggles still record intent. The operator opens admission; see the Daytona prebuilds link under Provider setup. |
+| A Vercel session fails to start after raising CPU or memory                | Requests above 8 vCPUs or 16 GB are rejected by Vercel           | Lower `cpuCores` or `memoryMib` under Settings › Sandbox.                                                       |
+| A Boat session fails to start naming a reserved port                       | A service or tunnel port is one Boat's own services hold         | Move the port off 22, 6080, 8090, 8911, and 47984–48010 under Settings › Sandbox.                               |
+| An image build on Vercel times out before the configured build timeout     | Vercel caps image-build execution at 35 minutes                  | Shorten `setup.sh`; environment builds run one setup script per repository.                                     |
 
 ## Next steps
 

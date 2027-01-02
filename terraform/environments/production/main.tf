@@ -28,7 +28,6 @@ module "environment" {
   daytona_api_url                  = var.daytona_api_url
   daytona_api_key                  = var.daytona_api_key
   daytona_base_snapshot            = var.daytona_base_snapshot
-  daytona_base_snapshot_memory_gib = var.daytona_base_snapshot_memory_gib
   daytona_target                   = var.daytona_target
   vercel_sandbox_token             = var.vercel_sandbox_token
   vercel_sandbox_project_id        = var.vercel_sandbox_project_id

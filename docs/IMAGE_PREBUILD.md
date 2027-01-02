@@ -36,8 +36,8 @@ few minutes of changes.
 Pre-built images are available when the deployment uses `sandbox_provider = "modal"`,
 `sandbox_provider = "modal-vm"`, `sandbox_provider = "vercel"`, `sandbox_provider = "e2b"`,
 `sandbox_provider = "daytona"`, or `sandbox_provider = "boat"`. The artifact is stored per provider
-as a Modal image, Vercel snapshot, E2B/Daytona snapshot, or Boat saved snapshot. With `modal-vm`,
-the artifact is a Modal image built on the VM backend. Images built under `modal` are not used by
+as a Modal or Daytona image, Vercel or E2B snapshot, or Boat saved snapshot. With `modal-vm`, the
+artifact is a Modal image built on the VM backend. Images built under `modal` are not used by
 `modal-vm` sessions. Boat's artifact has its own allowance and snapshot rules — see
 [Boat prebuilds](#boat-prebuilds).
 
@@ -214,8 +214,8 @@ workspace environment build has no team layer, even when a team session later la
 ([session-target scoping](SECRETS.md#which-secrets-a-session-receives)).
 
 Everything your setup scripts install — dependencies, build artifacts, caches — is captured in the
-image artifact. Depending on the active sandbox provider, this is stored as a Modal image, Vercel
-snapshot, E2B/Daytona snapshot, or Boat saved snapshot (on Boat, caches under `/tmp` and `~/.cache`
+image artifact. Depending on the active sandbox provider, this is stored as a Modal or Daytona
+image, Vercel or E2B snapshot, or Boat saved snapshot (on Boat, caches under `/tmp` and `~/.cache`
 are the exception; see [Boat prebuilds](#boat-prebuilds)).
 
 The configured build timeout covers clone and setup execution. Build sandboxes receive an additional
@@ -268,19 +268,25 @@ regularly, save it as an environment and enable prebuilds.
 
 ## Daytona prebuilds
 
-Daytona builds and boots prebuilt images through the same subsystem as every other provider, with
-two differences that come from how Daytona captures an image.
+Daytona builds and boots prebuilt images through the same subsystem as every other provider. The
+artifact is a Daytona image, captured from the build sandbox, and three things follow from that.
 
-**Capture is asynchronous, and it reads a stopped sandbox.** Finalization therefore stops the build
-source, waits for it to be stopped, reserves the snapshot's unique name in the build row, submits
-the capture, and then reconciles that name until the snapshot is `active`. Accepting a capture is
-not producing one: a later delivery that finds a reservation only ever reconciles it, so a retry
-cannot produce a second snapshot. The reservation carries a fixed deadline, which no retry extends.
+**Capture is asynchronous, and it reads the sandbox while it runs.** Finalization reserves the
+image's unique name in the build row, submits the capture, and then reconciles that name until the
+image is `ready`. Accepting a capture is not producing one: a later delivery that finds a
+reservation only ever reconciles it, so a retry cannot produce a second image. The reservation
+carries a fixed deadline, which no retry extends.
 
-**A capture preserves the container's configuration.** Nothing secret may ride a build sandbox's
-create request, so the source is created dormant and the build is launched afterwards, over the
-sandbox's own stdin, once its id is recorded. Sessions created from the resulting image set every
-boot marker explicitly rather than relying on absence.
+**A capture copies the disk and keeps the image's environment.** Nothing secret may ride a build
+sandbox's create request, so the source is created dormant and the build is launched afterwards,
+over the sandbox's own stdin, once its id is recorded. The build's output goes to memory, because
+Daytona would otherwise keep it on the disk that is captured. Sessions created from the resulting
+image set every boot marker explicitly rather than relying on absence.
+
+**An image stays as long as a sandbox uses it.** Daytona refuses to delete an image while a sandbox
+created from it exists, even a stopped one. A replaced image therefore stays, and stays billed,
+until the sandboxes of its sessions are deleted. See
+[Stop and Resume](./DAYTONA_SANDBOX_PROVIDER.md#stop-and-resume) for how to find those.
 
 ### Admission
 
@@ -291,29 +297,30 @@ admits **new** Daytona build work. Default off. It gates exactly two things:
 - selecting a prebuilt image for a fresh session
 
 Everything else keeps working while it is closed: build callbacks are accepted, finalization runs,
-status is readable, and sources and snapshots are reclaimed. Closing admission is therefore the
+status is readable, and sources and images are reclaimed. Closing admission is therefore the
 rollback control, and it never strands a provider resource. Per-scope toggles are unaffected — they
 record what an operator wants, and admission decides whether the deployment acts on it.
 
 ### Verification gates
 
-Nothing here is a claim that Daytona prebuilds are proven against a live deployment. These gates
-must pass against the actual organization, target and container class before an operator opens
+Builds of both scopes, sessions from their images and the cleanup of both have run against Daytona
+v2. Your organization, region and limits can still differ, so pass these gates there before you open
 admission:
 
-- **G0 — SDK baseline.** The pinned Daytona SDK builds, verifies and publishes a base snapshot.
-- **G1 — Provider support.** The deployment permits stopped-container capture, snapshot activation
-  and deletion, process-session stdin, and the hard TTL a build source needs.
+- **G0 — SDK baseline.** The pinned Daytona SDK builds, verifies and publishes a base image.
+- **G1 — Provider support.** The API key may create and delete sandboxes and images, and the region
+  has room for a build sandbox.
 - **G2 — Startup and secrets.** A dormant source composes nothing before it is launched; the launch
-  context reaches the build through process memory only — not container metadata, provider logs, or
-  any captureable file; a consumer session runs one ordinary runtime with fresh credentials.
+  context reaches the build through process memory only — not the sandbox's environment, provider
+  logs, or any captureable file; a consumer session runs one ordinary runtime with fresh
+  credentials.
 - **G3 — Durable lifecycle.** Acceptance never publishes ready; uncertain creates and captures
   retain their identity; retries never recreate; late resources and asynchronous deletion keep their
   cleanup handles.
 - **G4 — Both scopes.** A repository build and a multi-repository environment build each produce an
   artifact that launches two independent sessions after the source is deleted.
-- **G5 — Session safety.** Base fallback, partial-create compensation, inactive-snapshot handling,
-  and stop/resume of a prebuilt session all behave.
+- **G5 — Session safety.** Base fallback, the cleanup of a sandbox that did not start, and
+  stop/resume of a prebuilt session all behave.
 - **G6 — Operations.** Permissions, paused-state UI, admission across every trigger path, both web
   platforms, historical-provider cleanup credentials, migrations and jobs on both hosts.
 - **G7 — Practical benefit.** Measured startup improvement, and capture/storage/concurrency budgets
@@ -336,17 +343,16 @@ own secrets. See [Secrets Management](SECRETS.md#secrets-and-prebuilt-images).
 
 ### Runbook
 
-| Symptom                                               | What it means                                                  | What to do                                                                                                                                                                                                                                               |
-| ----------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Callback accepted, build stays `building`             | Finalization has not settled the capture yet.                  | Check for `image_build.finalize` job retries. A pending capture republishes itself with a fresh delivery budget; the reservation's fixed deadline ends it either way.                                                                                    |
-| Snapshot lookup 404s after capture                    | The snapshot record is not published yet.                      | Nothing. The reserved name is polled until it appears, the deadline passes, or the build fails — no second capture is submitted. After a failure the reference is kept, and a 404 only retires it once the source's hard lifetime has certainly elapsed. |
-| Snapshot `error` / `build_failed`                     | The capture failed provider-side.                              | The build fails with a sanitized reason and keeps its operation reference; maintenance reclaims whatever the name produced.                                                                                                                              |
-| Snapshot `inactive` at spawn                          | Cold storage, not corruption.                                  | The spawn activates it and waits briefly. If the budget runs out first, that spawn fails transiently **without** retiring the image, and the next one uses it once the activation lands.                                                                 |
-| Snapshot `removing`                                   | Deletion is in progress.                                       | The obligation stays pending; the next maintenance pass confirms it is gone.                                                                                                                                                                             |
-| Build source lifetime exhausted                       | The source's hard TTL ended before finalization.               | The build fails. Check whether the scope's build timeout plus the finalization reserve fits the account's TTL ceiling.                                                                                                                                   |
-| `image_build.source_intent_unresolved`                | A create whose response was lost may have left a sandbox.      | Maintenance looks it up by its reserved name each tick. It is only written off once the source's hard lifetime has certainly elapsed.                                                                                                                    |
-| `image_build.operation_unresolved` older than 6 hours | A reserved capture has not settled and is not being reclaimed. | Investigate provider-side. Verify ownership labels before deleting anything by hand: a resource is this build's only when its labels (or a snapshot's `sourceSandboxId`) say so.                                                                         |
-| Cleanup backlog after a provider switch               | Rows dispatch cleanup from their own recorded provider.        | Keep `daytona_api_key` and `daytona_api_url` configured until the backlog drains. The base snapshot is not needed for cleanup.                                                                                                                           |
+| Symptom                                                        | What it means                                                                             | What to do                                                                                                                                                                                                                                                        |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Callback accepted, build stays `building`                      | Finalization has not settled the capture yet.                                             | Check for `image_build.finalize` job retries. A pending capture republishes itself with a fresh delivery budget; the reservation's fixed deadline ends it either way.                                                                                             |
+| Image lookup finds nothing after capture                       | The image is not listed yet.                                                              | Nothing. The reserved name is polled until it appears, the deadline passes, or the build fails; no second capture is submitted. After a failure the reference is kept, and an empty answer only retires it once the source's hard lifetime has certainly elapsed. |
+| Image `failed`                                                 | The capture failed provider-side.                                                         | The build fails with a sanitized reason and keeps its operation reference; maintenance reclaims whatever the name produced.                                                                                                                                       |
+| `image_build.delete_old_failed` with "still used by a sandbox" | Daytona keeps a replaced image for the sandboxes created from it, including stopped ones. | Nothing; maintenance tries again every 30 minutes. To free the storage sooner, [delete stopped sandboxes](./DAYTONA_SANDBOX_PROVIDER.md#stop-and-resume) that nobody needs.                                                                                       |
+| Build source lifetime exhausted                                | The source's hard TTL ended before finalization.                                          | The build fails. Check whether the scope's build timeout plus the finalization reserve fits the lifetime that your Daytona organization allows.                                                                                                                   |
+| `image_build.source_intent_unresolved`                         | A create whose response was lost may have left a sandbox.                                 | Maintenance looks it up by its labels each tick. It is only written off once the source's hard lifetime has certainly elapsed.                                                                                                                                    |
+| `image_build.operation_unresolved` older than 6 hours          | A reserved capture has not settled and is not being reclaimed.                            | Investigate provider-side. Verify ownership before deleting anything by hand: a sandbox is this build's only when its labels say so, and an image only when it was captured from that sandbox.                                                                    |
+| Cleanup backlog after a provider switch                        | Rows dispatch cleanup from their own recorded provider.                                   | Keep `daytona_api_key` configured until the backlog drains. The base image is not needed for cleanup.                                                                                                                                                             |
 
 ---
 

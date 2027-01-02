@@ -1,19 +1,19 @@
 /**
- * Direct REST client for the Daytona sandbox, snapshot and toolbox APIs.
+ * Direct REST client for the Daytona v2 sandbox, image and toolbox APIs.
  *
- * Replaces the Python shim service by calling Daytona's REST API with native
- * fetch() from Cloudflare Workers. Bearer token auth, per-operation timeouts,
- * and a caller signal composed with every one of them so a multi-request flow
- * (stop, capture, poll) can be bounded as a whole.
+ * Calls Daytona's REST API with native fetch() from Cloudflare Workers. Bearer
+ * token auth, per-operation timeouts, and a caller signal composed with every
+ * one of them so a multi-request flow (create, wait, capture, poll) can be
+ * bounded as a whole. Requests and responses keep Daytona's own field names.
  *
- * Three transports live here. The sandbox and snapshot APIs share
- * `DAYTONA_API_URL`; the toolbox is a per-sandbox proxy whose base URL the
- * sandbox itself reports, and whose paths are prefixed with the sandbox id.
- * Nothing hard-codes the hosted proxy: a self-hosted deployment answers with
- * its own.
+ * Two transports live here. The sandbox and image APIs share `apiUrl`; the
+ * toolbox is a per-sandbox proxy whose base URL the sandbox itself reports,
+ * and whose paths are prefixed with the sandbox id.
  */
 
 import { createLogger } from "../logger";
+import { RequestDeadlineError, withRequestDeadline } from "./request-deadline";
+import { scrubEnvValues } from "./scrub-env-values";
 import { z } from "zod";
 
 const log = createLogger("daytona-rest-client");
@@ -22,113 +22,62 @@ const log = createLogger("daytona-rest-client");
 // Config
 // ---------------------------------------------------------------------------
 
+export const DEFAULT_DAYTONA_API_URL = "https://api.daytona.com";
+
 export interface DaytonaRestConfig {
-  /** Daytona REST API base URL (e.g. "https://app.daytona.io/api") */
+  /** Daytona v2 API base URL, as `resolveDaytonaApiUrl` returns it */
   apiUrl: string;
   /** Bearer token for Daytona API auth */
   apiKey: string;
-  /** Optional Daytona target name */
+  /** Region for new sandboxes; the account's default region when absent */
   target?: string;
   /**
-   * Snapshot name for fresh sandboxes. Absent on a deployment that only
+   * Image name for fresh sandboxes. Absent on a deployment that only
    * finalizes or reclaims resources a previous configuration created, so it
    * is required at the create call rather than at construction.
    */
   baseSnapshot?: string;
-  /**
-   * Explicit toolbox proxy base URL. Unset on the hosted service, where each
-   * sandbox reports its own; set it for a deployment whose proxy the sandbox
-   * record does not name.
-   */
-  toolboxApiUrl?: string;
+}
+
+/**
+ * The API base URL, unless a `DAYTONA_API_URL` setting names another one.
+ *
+ * Older releases needed the URL of a Daytona v0 API there. Ignoring it would
+ * move a deployment to v2 unnoticed, and would send the key of a self-hosted
+ * Daytona to Daytona's cloud.
+ */
+export function resolveDaytonaApiUrl(setting: string | undefined): string {
+  const value = setting?.trim();
+  if (value && trimTrailingSlashes(value) !== DEFAULT_DAYTONA_API_URL) {
+    throw new Error(
+      `DAYTONA_API_URL must be ${DEFAULT_DAYTONA_API_URL} or unset, because Open-Inspect uses Daytona v2 only. ` +
+        "See docs/DAYTONA_SANDBOX_PROVIDER.md#upgrade-from-daytona-v0"
+    );
+  }
+  return DEFAULT_DAYTONA_API_URL;
 }
 
 // ---------------------------------------------------------------------------
 // Per-operation timeouts (ms)
 // ---------------------------------------------------------------------------
 
-const TIMEOUT_CREATE_MS = 90_000;
-const TIMEOUT_START_MS = 60_000;
-const TIMEOUT_RECOVER_MS = 60_000;
+/** A create answers within seconds, whether or not the sandbox runs by then. */
+export const TIMEOUT_CREATE_MS = 30_000;
+export const TIMEOUT_START_MS = 30_000;
 const TIMEOUT_STOP_MS = 30_000;
 const TIMEOUT_DELETE_MS = 30_000;
 const TIMEOUT_GET_MS = 15_000;
 const TIMEOUT_PREVIEW_URL_MS = 15_000;
-/** Capture copies the whole build filesystem; the request only accepts it. */
-const TIMEOUT_SNAPSHOT_MS = 120_000;
-const TIMEOUT_SNAPSHOT_GET_MS = 15_000;
-const TIMEOUT_SNAPSHOT_MUTATE_MS = 30_000;
-const SNAPSHOT_PAGE_SIZE = 100;
+const TIMEOUT_IMAGE_MS = 30_000;
 const TIMEOUT_TOOLBOX_MS = 30_000;
 
-/** Longest provider error body kept on an error message. */
+/** How long Daytona holds one read of a sandbox that has not stopped yet. */
+const STOPPED_HOLD_MS = 20_000;
+
+const IMAGE_PAGE_SIZE = 200;
+
+/** Longest provider error text kept on an error message. */
 const MAX_ERROR_BODY_CHARS = 300;
-
-// ---------------------------------------------------------------------------
-// Lifecycle states
-// ---------------------------------------------------------------------------
-
-/**
- * Sandbox states of the tested API version. `unknown` is Daytona's own value
- * for a state it cannot report, and is also what an unrecognized string maps
- * to: a non-error state is never read as ready.
- */
-export const DAYTONA_SANDBOX_STATES = [
-  "creating",
-  "restoring",
-  "destroyed",
-  "destroying",
-  "started",
-  "stopped",
-  "starting",
-  "stopping",
-  "error",
-  "build_failed",
-  "pending_build",
-  "building_snapshot",
-  "unknown",
-  "pulling_snapshot",
-  "archived",
-  "archiving",
-  "resizing",
-  "snapshotting",
-  "forking",
-  "pausing",
-  "paused",
-  "resuming",
-] as const;
-
-export type DaytonaSandboxState = (typeof DAYTONA_SANDBOX_STATES)[number];
-
-/**
- * Snapshot states of the tested API version. `active` is the only state a
- * create can use; `inactive` is cold storage an activation brings back.
- */
-export const DAYTONA_SNAPSHOT_STATES = [
-  "building",
-  "pending",
-  "pulling",
-  "snapshotting",
-  "active",
-  "inactive",
-  "error",
-  "build_failed",
-  "removing",
-] as const;
-
-export type DaytonaSnapshotState = (typeof DAYTONA_SNAPSHOT_STATES)[number] | "unknown";
-
-export function parseDaytonaSandboxState(value: string): DaytonaSandboxState {
-  return (DAYTONA_SANDBOX_STATES as readonly string[]).includes(value)
-    ? (value as DaytonaSandboxState)
-    : "unknown";
-}
-
-export function parseDaytonaSnapshotState(value: string): DaytonaSnapshotState {
-  return (DAYTONA_SNAPSHOT_STATES as readonly string[]).includes(value)
-    ? (value as DaytonaSnapshotState)
-    : "unknown";
-}
 
 // ---------------------------------------------------------------------------
 // Response types
@@ -137,97 +86,110 @@ export function parseDaytonaSnapshotState(value: string): DaytonaSnapshotState {
 /**
  * Optional metadata read leniently: a field Daytona reports in an unexpected
  * shape must not fail the lifecycle read that carries it, because `id` and
- * `state` are what the caller acts on.
+ * `status` are what the caller acts on.
  */
 const optionalString = z.string().nullish().catch(undefined);
 
 export const daytonaSandboxResponseSchema = z.object({
   id: z.string(),
-  state: z.string(),
-  name: optionalString,
-  recoverable: z.boolean().nullish().catch(undefined),
+  /** Kept verbatim, so that a status this client does not know is never read as `running`. */
+  status: z.string(),
   labels: z.record(z.string(), z.string()).nullish().catch(undefined),
-  errorReason: optionalString,
-  createdAt: optionalString,
-  /** Wall-clock end of the sandbox's hard TTL, when one was requested. */
-  autoDestroyAt: optionalString,
-  toolboxProxyUrl: optionalString,
+  /** Why the sandbox is `failed`, such as `queue_timed_out`. */
+  error: optionalString,
+  /** An accepted start is still waiting for capacity, or booting. */
+  start_pending: z.boolean().nullish().catch(undefined),
+  /** Why the last accepted start ended without running the sandbox, such as `QUEUE_TIMEOUT`. */
+  last_error: optionalString,
+  /** Grows with every change. `0` marks a read whose status may be older than its version. */
+  version: z.number().nullish().catch(undefined),
+  lifecycle_policy: z.object({ timeout_at: optionalString }).nullish().catch(undefined),
+  toolbox_proxy_url: optionalString,
 });
 
 export type DaytonaSandboxResponse = z.infer<typeof daytonaSandboxResponseSchema>;
 
-const daytonaSnapshotResponseSchema = z.object({
+const daytonaSandboxPageSchema = z.object({ sandboxes: z.array(daytonaSandboxResponseSchema) });
+
+const daytonaStartResponseSchema = z.object({
+  /** Reads of the sandbox with a lower version are older than this start. */
+  version: z.number(),
+});
+
+export type DaytonaStartResponse = z.infer<typeof daytonaStartResponseSchema>;
+
+const daytonaImageResponseSchema = z.object({
   id: z.string(),
-  name: z.string(),
-  state: z.string(),
-  /**
-   * The sandbox this snapshot was captured from. The only evidence that a
-   * snapshot found by a reserved name belongs to this build rather than to a
-   * name collision.
-   */
-  sourceSandboxId: optionalString,
-  errorReason: optionalString,
+  name: optionalString,
+  status: z.string(),
+  error: optionalString,
+  created_at: optionalString,
 });
 
-export type DaytonaSnapshotResponse = z.infer<typeof daytonaSnapshotResponseSchema>;
+export type DaytonaImageResponse = z.infer<typeof daytonaImageResponseSchema>;
 
-const daytonaSnapshotMetadataSchema = daytonaSnapshotResponseSchema.extend({
-  createdAt: z.string().nullish(),
-  lastUsedAt: z.string().nullish(),
-});
-export type DaytonaSnapshotMetadata = z.infer<typeof daytonaSnapshotMetadataSchema>;
-const daytonaSnapshotPageSchema = z.object({
-  items: z.array(daytonaSnapshotMetadataSchema),
-  page: z.number().int().positive(),
-  totalPages: z.number().int().nonnegative(),
+const daytonaImagePageSchema = z.object({
+  images: z.array(daytonaImageResponseSchema),
+  next_cursor: z.string().nullish(),
 });
 
-export const daytonaSignedPreviewUrlResponseSchema = z.object({
-  url: z.string(),
-});
+const daytonaSignedPreviewUrlResponseSchema = z.object({ url: z.string() });
 
 export type DaytonaSignedPreviewUrlResponse = z.infer<typeof daytonaSignedPreviewUrlResponseSchema>;
 
-const daytonaToolboxProxyUrlResponseSchema = z.object({
-  url: z.string(),
-});
+const daytonaProcessSchema = z.object({ id: z.string() });
 
-const daytonaSessionCommandStartedSchema = z.object({
-  cmdId: z.string(),
+export type DaytonaProcess = z.infer<typeof daytonaProcessSchema>;
+
+const daytonaProcessExitSchema = z.object({
+  /** Absent while the process is still running. */
   exitCode: z.number().nullish().catch(undefined),
 });
 
-export type DaytonaSessionCommandStarted = z.infer<typeof daytonaSessionCommandStartedSchema>;
+export type DaytonaProcessExit = z.infer<typeof daytonaProcessExitSchema>;
 
-const daytonaSessionCommandSchema = z.object({
-  id: z.string(),
-  /** Absent or null while the command is still running. */
-  exitCode: z.number().nullish().catch(undefined),
-});
-
-export type DaytonaSessionCommand = z.infer<typeof daytonaSessionCommandSchema>;
+const daytonaErrorBodySchema = z.object({ code: z.string(), message: z.string() });
 
 // ---------------------------------------------------------------------------
 // Request types
 // ---------------------------------------------------------------------------
 
+export interface DaytonaLifecyclePolicy {
+  /** Wall-clock lifetime of one run. Daytona's own default is five minutes. */
+  timeout_seconds: number;
+  on_timeout: "stop" | "delete";
+  /** Seconds without a request before `on_idle_timeout`; `-1` never. */
+  idle_expiry_seconds: number;
+  on_idle_timeout?: "stop";
+  /** Whether a request to one of its ports starts a stopped sandbox. */
+  wake_on_request: boolean;
+}
+
 export interface DaytonaCreateSandboxParams {
   name: string;
-  snapshot: string;
-  env?: Record<string, string>;
-  labels?: Record<string, string>;
-  autoStopInterval?: number;
-  autoArchiveInterval?: number;
-  /** Hard wall-clock lifetime in whole minutes, regardless of sandbox state. */
-  ttlMinutes?: number;
-  public?: boolean;
-  target?: string;
+  image: string;
+  /** Repeating a create with the same key and body answers with the same sandbox. */
+  idempotency_key: string;
+  env: Record<string, string>;
+  labels: Record<string, string>;
+  /** Reserved CPU cores and memory. A sandbox can use more than it reserves. */
+  cpu?: number;
+  memory_mib?: number;
+  region_id?: string;
+  /** Whether the sandbox can be stopped and started again with its disk. */
+  persistent: boolean;
+  lifecycle_policy: DaytonaLifecyclePolicy;
+  /** How long Daytona may take to place and boot the sandbox before the create fails. */
+  create_timeout_seconds: number;
 }
+
+/** Images by name prefix, or the one of a given name that was captured from a given sandbox. */
+export type DaytonaImageFilter = { name_prefix: string } | { name: string; sandbox_id: string };
 
 /** One sandbox's toolbox endpoint: its proxy base URL and its own id. */
 export interface DaytonaToolboxTarget {
   sandboxId: string;
-  /** A base URL `resolveToolboxBaseUrl` returned, and only that. */
+  /** A base URL `daytonaToolboxTarget` has checked. */
   baseUrl: string;
 }
 
@@ -237,7 +199,7 @@ export interface DaytonaToolboxTarget {
 
 /**
  * Thrown when a multi-request Daytona flow is cancelled: the caller's budget
- * ran out between two of its requests.
+ * ran out during or between two of its requests.
  */
 export class DaytonaCancelledError extends Error {
   constructor() {
@@ -248,43 +210,49 @@ export class DaytonaCancelledError extends Error {
 
 /** Thrown when Daytona returns 404 — the resource no longer exists. */
 export class DaytonaNotFoundError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    public readonly code?: string
+  ) {
     super(message);
     this.name = "DaytonaNotFoundError";
   }
 }
 
 /**
- * Non-404 Daytona API error. Carries the HTTP status for classification and,
- * for a rate-limited read, the provider's own retry guidance.
+ * Non-404 Daytona API error. Carries the HTTP status and Daytona's own error
+ * code for classification.
  *
  * The message never carries the request body: command text, stdin payloads
  * and create envs pass through this client, and an error message reaches
- * structured logs and failure tooltips. Response bodies are truncated and
- * have the API key redacted out of them.
+ * structured logs and failure tooltips. Response text is truncated and has
+ * the API key and the create env redacted out of it.
  */
 export class DaytonaApiError extends Error {
-  readonly retryAfterMs?: number;
-
   constructor(
     message: string,
     public readonly status: number,
-    options?: { retryAfterMs?: number }
+    public readonly code?: string
   ) {
     super(message);
     this.name = "DaytonaApiError";
-    if (options?.retryAfterMs !== undefined) {
-      this.retryAfterMs = options.retryAfterMs;
-    }
   }
 }
 
 // ---------------------------------------------------------------------------
-// Resource naming
+// Resource ids and names
 // ---------------------------------------------------------------------------
 
 /**
- * The provider-side name of a build's source sandbox or captured snapshot.
+ * Whether a stored id is from a time when the deployment ran on Daytona v0,
+ * whose ids are UUIDs. Nothing with such an id exists on v2.
+ */
+export function isDaytonaV0Id(id: string): boolean {
+  return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+}
+
+/**
+ * The provider-side name of a build's source sandbox or captured image.
  *
  * Derived from the immutable build id so an uncertain create or capture can
  * be reconciled by name alone, and hashed so the name stays inside Daytona's
@@ -315,18 +283,14 @@ interface DaytonaRequest {
   timeoutMs: number;
   body?: unknown;
   signal?: AbortSignal;
-  /** Transport base URL; defaults to the sandbox/snapshot API. */
+  /** Transport base URL; defaults to the sandbox/image API. */
   baseUrl?: string;
-  /**
-   * Drop the response body from the error message. Set on endpoints whose
-   * bodies can echo the request — the toolbox's command and stdin routes.
-   */
-  redactBody?: boolean;
+  /** Runs over a provider error text before it is shortened and kept on the thrown error. */
+  redact?: (text: string) => string;
 }
 
 export class DaytonaRestClient {
   private readonly baseUrl: string;
-  private readonly toolboxBaseUrl?: string;
 
   constructor(public readonly config: DaytonaRestConfig) {
     if (!config.apiUrl) {
@@ -337,10 +301,6 @@ export class DaytonaRestClient {
     }
 
     this.baseUrl = trimTrailingSlashes(config.apiUrl);
-    const toolboxApiUrl = config.toolboxApiUrl?.trim();
-    if (toolboxApiUrl) {
-      this.toolboxBaseUrl = trimTrailingSlashes(toolboxApiUrl);
-    }
   }
 
   // -----------------------------------------------------------------------
@@ -348,7 +308,7 @@ export class DaytonaRestClient {
   // -----------------------------------------------------------------------
 
   /**
-   * The configured base snapshot. Only creates need one, so a cleanup-only
+   * The configured base image. Only creates need one, so a cleanup-only
    * deployment can hold credentials without a current base image.
    */
   requireBaseSnapshot(): string {
@@ -363,6 +323,7 @@ export class DaytonaRestClient {
   // Sandbox lifecycle
   // -----------------------------------------------------------------------
 
+  /** An accepted create is not a running sandbox: without free capacity it waits in a queue. */
   async createSandbox(
     params: DaytonaCreateSandboxParams,
     signal?: AbortSignal
@@ -371,10 +332,11 @@ export class DaytonaRestClient {
     try {
       return await this.requestJson(daytonaSandboxResponseSchema, {
         method: "POST",
-        path: "/sandbox",
+        path: "/sandboxes",
         timeoutMs: TIMEOUT_CREATE_MS,
         body: params,
         signal,
+        redact: (text) => scrubEnvValues(text, params.env),
       });
     } finally {
       log.info("daytona.create_sandbox", {
@@ -387,25 +349,67 @@ export class DaytonaRestClient {
   async getSandbox(id: string, signal?: AbortSignal): Promise<DaytonaSandboxResponse> {
     return this.requestJson(daytonaSandboxResponseSchema, {
       method: "GET",
-      path: `/sandbox/${encodeURIComponent(id)}`,
+      path: `/sandboxes/${encodeURIComponent(id)}`,
       timeoutMs: TIMEOUT_GET_MS,
       signal,
     });
   }
 
-  async startSandbox(id: string, signal?: AbortSignal): Promise<void> {
-    await this.requestVoid({
-      method: "POST",
-      path: `/sandbox/${encodeURIComponent(id)}/start`,
-      timeoutMs: TIMEOUT_START_MS,
+  /**
+   * Read a sandbox as soon as it is `stopped` or can no longer get there, and
+   * after STOPPED_HOLD_MS at the latest. A plain read can still say `stopping`
+   * for a moment after the stop is complete.
+   */
+  async getSandboxWhenStopped(id: string, signal?: AbortSignal): Promise<DaytonaSandboxResponse> {
+    return this.requestJson(daytonaSandboxResponseSchema, {
+      method: "GET",
+      path: `/sandboxes/${encodeURIComponent(id)}?wait_exact=stopped&timeout_ms=${STOPPED_HOLD_MS}`,
+      timeoutMs: STOPPED_HOLD_MS + TIMEOUT_GET_MS,
       signal,
     });
   }
 
+  /**
+   * Sandboxes that carry every one of `labels`. The index trails the sandboxes
+   * by a few seconds, so read a match again by id before acting on its status.
+   */
+  async findSandboxesByLabels(
+    labels: Record<string, string>,
+    signal?: AbortSignal
+  ): Promise<DaytonaSandboxResponse[]> {
+    const page = await this.requestJson(daytonaSandboxPageSchema, {
+      method: "GET",
+      path: `/sandboxes/search?${new URLSearchParams({ labels: JSON.stringify(labels) })}`,
+      timeoutMs: TIMEOUT_GET_MS,
+      signal,
+    });
+    return page.sandboxes;
+  }
+
+  /**
+   * Ask for a stopped sandbox to run again. Acceptance only puts the start in
+   * line for capacity: the sandbox reports `start_pending` until it runs, and
+   * returns to `stopped` if it was not placed within `queueTimeoutSeconds`.
+   */
+  async startSandbox(
+    id: string,
+    queueTimeoutSeconds: number,
+    signal?: AbortSignal
+  ): Promise<DaytonaStartResponse> {
+    return this.requestJson(daytonaStartResponseSchema, {
+      method: "POST",
+      path: `/sandboxes/${encodeURIComponent(id)}/start`,
+      timeoutMs: TIMEOUT_START_MS,
+      body: { queue_timeout_seconds: queueTimeoutSeconds },
+      signal,
+    });
+  }
+
+  /** Stops a running sandbox, and cancels a start that is still pending. */
   async stopSandbox(id: string, signal?: AbortSignal): Promise<void> {
     await this.requestVoid({
       method: "POST",
-      path: `/sandbox/${encodeURIComponent(id)}/stop`,
+      path: `/sandboxes/${encodeURIComponent(id)}/stop`,
       timeoutMs: TIMEOUT_STOP_MS,
       signal,
     });
@@ -414,107 +418,85 @@ export class DaytonaRestClient {
   async deleteSandbox(id: string, signal?: AbortSignal): Promise<void> {
     await this.requestVoid({
       method: "DELETE",
-      path: `/sandbox/${encodeURIComponent(id)}`,
+      path: `/sandboxes/${encodeURIComponent(id)}`,
       timeoutMs: TIMEOUT_DELETE_MS,
       signal,
     });
   }
 
-  async recoverSandbox(id: string, signal?: AbortSignal): Promise<void> {
-    await this.requestVoid({
-      method: "POST",
-      path: `/sandbox/${encodeURIComponent(id)}/recover`,
-      timeoutMs: TIMEOUT_RECOVER_MS,
-      signal,
-    });
-  }
-
-  /** The expiry rides in `expiresInSeconds`; under any other name the API signs its own default. */
-  async getSignedPreviewUrl(
+  async createSignedPreviewUrl(
     id: string,
     port: number,
     expirySeconds: number,
     signal?: AbortSignal
   ): Promise<DaytonaSignedPreviewUrlResponse> {
     return this.requestJson(daytonaSignedPreviewUrlResponseSchema, {
-      method: "GET",
-      path: `/sandbox/${encodeURIComponent(id)}/ports/${port}/signed-preview-url?expiresInSeconds=${expirySeconds}`,
+      method: "POST",
+      path: `/sandboxes/${encodeURIComponent(id)}/ports/${port}/signed-preview-urls`,
       timeoutMs: TIMEOUT_PREVIEW_URL_MS,
+      body: { expires_in_seconds: expirySeconds },
       signal,
     });
   }
 
   // -----------------------------------------------------------------------
-  // Snapshots
+  // Images
   // -----------------------------------------------------------------------
 
   /**
-   * Request a filesystem-only capture of a stopped sandbox. The response is
-   * the SOURCE sandbox, not the snapshot: acceptance means the capture was
-   * requested, and only a snapshot lookup can say whether it exists.
+   * Request a capture of a running sandbox's disk as an image. Acceptance
+   * means the capture was requested; only an image lookup can say whether it
+   * completed.
    */
-  async createSandboxSnapshot(
-    sandboxIdOrName: string,
-    params: { name: string; includeMemory: boolean },
-    signal?: AbortSignal
-  ): Promise<DaytonaSandboxResponse> {
-    return this.requestJson(daytonaSandboxResponseSchema, {
+  async captureImage(sandboxId: string, name: string, signal?: AbortSignal): Promise<void> {
+    await this.requestVoid({
       method: "POST",
-      path: `/sandbox/${encodeURIComponent(sandboxIdOrName)}/snapshot`,
-      timeoutMs: TIMEOUT_SNAPSHOT_MS,
-      body: params,
+      path: `/sandboxes/${encodeURIComponent(sandboxId)}/images`,
+      timeoutMs: TIMEOUT_IMAGE_MS,
+      body: { name },
       signal,
     });
   }
 
-  /** Complete metadata inventory, collected before a caller starts deleting snapshots. */
-  async listSnapshots(signal?: AbortSignal): Promise<DaytonaSnapshotMetadata[]> {
-    const snapshots: DaytonaSnapshotMetadata[] = [];
-    for (let pageNumber = 1; ; pageNumber++) {
-      const page = await this.requestJson(daytonaSnapshotPageSchema, {
+  /** Look an image up by its immutable id or by name. 404 throws. */
+  async getImage(idOrName: string, signal?: AbortSignal): Promise<DaytonaImageResponse> {
+    return this.requestJson(daytonaImageResponseSchema, {
+      method: "GET",
+      path: `/images/${encodeURIComponent(idOrName)}`,
+      timeoutMs: TIMEOUT_IMAGE_MS,
+      signal,
+    });
+  }
+
+  /** Every image that matches `filter`. Results can trail the images by a few seconds. */
+  async searchImages(
+    filter: DaytonaImageFilter,
+    signal?: AbortSignal
+  ): Promise<DaytonaImageResponse[]> {
+    const images: DaytonaImageResponse[] = [];
+    const query = new URLSearchParams({ ...filter, limit: String(IMAGE_PAGE_SIZE) });
+    for (;;) {
+      const page = await this.requestJson(daytonaImagePageSchema, {
         method: "GET",
-        path: `/snapshots?page=${pageNumber}&limit=${SNAPSHOT_PAGE_SIZE}&sort=createdAt&order=asc`,
-        timeoutMs: TIMEOUT_SNAPSHOT_GET_MS,
+        path: `/images/search?${query}`,
+        timeoutMs: TIMEOUT_IMAGE_MS,
         signal,
       });
-      if (
-        page.page !== pageNumber ||
-        (page.totalPages < pageNumber &&
-          !(pageNumber === 1 && page.totalPages === 0 && page.items.length === 0))
-      ) {
+      images.push(...page.images);
+      if (!page.next_cursor) return images;
+      if (page.next_cursor === query.get("cursor")) {
         throw new DaytonaApiError("Invalid Daytona pagination response", 200);
       }
-      snapshots.push(...page.items);
-      if (pageNumber >= page.totalPages) return snapshots;
+      query.set("cursor", page.next_cursor);
     }
   }
 
-  /** Look a snapshot up by its immutable id or by name. 404 throws. */
-  async getSnapshot(idOrName: string, signal?: AbortSignal): Promise<DaytonaSnapshotResponse> {
-    return this.requestJson(daytonaSnapshotResponseSchema, {
-      method: "GET",
-      path: `/snapshots/${encodeURIComponent(idOrName)}`,
-      timeoutMs: TIMEOUT_SNAPSHOT_GET_MS,
-      signal,
-    });
-  }
-
-  /** Activation takes the immutable id; resolve a name through getSnapshot first. */
-  async activateSnapshot(id: string, signal?: AbortSignal): Promise<DaytonaSnapshotResponse> {
-    return this.requestJson(daytonaSnapshotResponseSchema, {
-      method: "POST",
-      path: `/snapshots/${encodeURIComponent(id)}/activate`,
-      timeoutMs: TIMEOUT_SNAPSHOT_MUTATE_MS,
-      signal,
-    });
-  }
-
-  /** Deletion takes the immutable id and is asynchronous (state `removing`). */
-  async deleteSnapshot(id: string, signal?: AbortSignal): Promise<void> {
+  /** Refused with 409 while a sandbox created from the image still exists, even a stopped one. */
+  async deleteImage(idOrName: string, signal?: AbortSignal): Promise<void> {
     await this.requestVoid({
       method: "DELETE",
-      path: `/snapshots/${encodeURIComponent(id)}`,
-      timeoutMs: TIMEOUT_SNAPSHOT_MUTATE_MS,
+      path: `/images/${encodeURIComponent(idOrName)}`,
+      timeoutMs: TIMEOUT_IMAGE_MS,
       signal,
     });
   }
@@ -523,129 +505,54 @@ export class DaytonaRestClient {
   // Toolbox (per-sandbox proxy)
   // -----------------------------------------------------------------------
 
-  /**
-   * The toolbox base URL for one sandbox: the configured override, else the
-   * sandbox's own `toolboxProxyUrl`, else the dedicated lookup.
-   *
-   * Every source is checked before it is returned, and this is the only place
-   * a toolbox target's base URL comes from: the API key rides in the
-   * Authorization header of every toolbox request, so a base URL that would
-   * carry it in cleartext is refused before the first one is issued.
-   */
-  async resolveToolboxBaseUrl(
-    sandboxId: string,
-    options?: { sandbox?: DaytonaSandboxResponse; signal?: AbortSignal }
-  ): Promise<string> {
-    if (this.toolboxBaseUrl) {
-      return requireSecureToolboxUrl(this.toolboxBaseUrl, "configured toolbox URL");
-    }
-    const reported = options?.sandbox?.toolboxProxyUrl;
-    if (reported) {
-      return requireSecureToolboxUrl(reported, "sandbox-reported toolbox proxy URL");
-    }
-    const resolved = await this.requestJson(daytonaToolboxProxyUrlResponseSchema, {
-      method: "GET",
-      path: `/sandbox/${encodeURIComponent(sandboxId)}/toolbox-proxy-url`,
-      timeoutMs: TIMEOUT_GET_MS,
-      signal: options?.signal,
-    });
-    return requireSecureToolboxUrl(resolved.url, "toolbox proxy lookup");
-  }
-
-  async createProcessSession(
+  /** Start a shell command that reads its stdin from `writeProcessInput`. */
+  async startProcess(
     target: DaytonaToolboxTarget,
-    sessionId: string,
-    signal?: AbortSignal
-  ): Promise<void> {
-    await this.requestVoid({
-      method: "POST",
-      path: `${this.toolboxPath(target)}/process/session`,
-      timeoutMs: TIMEOUT_TOOLBOX_MS,
-      body: { sessionId },
-      baseUrl: target.baseUrl,
-      signal,
-    });
-  }
-
-  /**
-   * Start one command in a process session.
-   *
-   * `runAsync` returns as soon as the command is running, so the caller can
-   * then write its stdin; `suppressInputEcho` keeps that input out of the
-   * command's recorded logs, which is what makes stdin a usable secret
-   * channel at all.
-   */
-  async executeSessionCommand(
-    target: DaytonaToolboxTarget,
-    sessionId: string,
     command: string,
     signal?: AbortSignal
-  ): Promise<DaytonaSessionCommandStarted> {
-    return this.requestJson(daytonaSessionCommandStartedSchema, {
+  ): Promise<DaytonaProcess> {
+    return this.requestJson(daytonaProcessSchema, {
       method: "POST",
-      path: `${this.toolboxPath(target)}/process/session/${encodeURIComponent(sessionId)}/exec`,
+      path: `${this.toolboxPath(target)}/processes`,
       timeoutMs: TIMEOUT_TOOLBOX_MS,
-      body: { command, runAsync: true, suppressInputEcho: true },
+      body: { kind: "exec", shellCommand: command, stdin: "open" },
       baseUrl: target.baseUrl,
-      redactBody: true,
+      redact: dropText,
       signal,
     });
   }
 
-  /**
-   * Write to a running command's stdin. The one secret-bearing request.
-   *
-   * The toolbox delivers the payload the body carries under `data`, and
-   * nothing else in the body reaches the command.
-   */
-  async sendSessionCommandInput(
+  /** Write all of a process's stdin and close it. The one secret-bearing toolbox request. */
+  async writeProcessInput(
     target: DaytonaToolboxTarget,
-    sessionId: string,
-    commandId: string,
+    processId: string,
     input: string,
     signal?: AbortSignal
   ): Promise<void> {
     await this.requestVoid({
       method: "POST",
-      path: `${this.toolboxPath(target)}/process/session/${encodeURIComponent(
-        sessionId
-      )}/command/${encodeURIComponent(commandId)}/input`,
+      path: `${this.toolboxPath(target)}/processes/${encodeURIComponent(processId)}/stdin`,
       timeoutMs: TIMEOUT_TOOLBOX_MS,
-      body: { data: input },
+      body: { data: input, eof: true },
       baseUrl: target.baseUrl,
-      redactBody: true,
+      redact: dropText,
       signal,
     });
   }
 
-  async getSessionCommand(
+  /** A process's exit, or an answer without an exit code when it still runs after `waitMs`. */
+  async waitForProcess(
     target: DaytonaToolboxTarget,
-    sessionId: string,
-    commandId: string,
+    processId: string,
+    waitMs: number,
     signal?: AbortSignal
-  ): Promise<DaytonaSessionCommand> {
-    return this.requestJson(daytonaSessionCommandSchema, {
+  ): Promise<DaytonaProcessExit> {
+    return this.requestJson(daytonaProcessExitSchema, {
       method: "GET",
-      path: `${this.toolboxPath(target)}/process/session/${encodeURIComponent(
-        sessionId
-      )}/command/${encodeURIComponent(commandId)}`,
-      timeoutMs: TIMEOUT_TOOLBOX_MS,
+      path: `${this.toolboxPath(target)}/processes/${encodeURIComponent(processId)}/wait?timeoutMs=${waitMs}`,
+      timeoutMs: waitMs + TIMEOUT_TOOLBOX_MS,
       baseUrl: target.baseUrl,
-      redactBody: true,
-      signal,
-    });
-  }
-
-  async deleteProcessSession(
-    target: DaytonaToolboxTarget,
-    sessionId: string,
-    signal?: AbortSignal
-  ): Promise<void> {
-    await this.requestVoid({
-      method: "DELETE",
-      path: `${this.toolboxPath(target)}/process/session/${encodeURIComponent(sessionId)}`,
-      timeoutMs: TIMEOUT_TOOLBOX_MS,
-      baseUrl: target.baseUrl,
+      redact: dropText,
       signal,
     });
   }
@@ -673,109 +580,90 @@ export class DaytonaRestClient {
    * one — a caller cannot opt out of it.
    */
   private requestJson<T>(schema: z.ZodType<T>, request: DaytonaRequest): Promise<T> {
-    return this.send(request, async (response) =>
-      this.parseJson(schema, await response.text(), response.status)
-    );
+    return this.send(request, async (response) => {
+      const parsed = schema.safeParse(parseJson(await response.text()));
+      if (!parsed.success) {
+        throw new DaytonaApiError("Invalid Daytona API response", response.status);
+      }
+      return parsed.data;
+    });
   }
 
-  /**
-   * Command whose success body carries nothing we act on. Daytona answers
-   * start, stop, delete and the toolbox session routes with an empty 200/204
-   * or with a status blob; both are discarded, so neither shape can fail the
-   * call.
-   */
+  /** Command whose success body, if it has one, carries nothing we act on. */
   private requestVoid(request: DaytonaRequest): Promise<void> {
     return this.send<void>(request, () => {});
   }
 
   /**
-   * Validate a required body. Daytona does not always label JSON responses with
-   * `application/json`, so the text is parsed regardless of content type; a
-   * missing, non-JSON, or non-conforming body is a protocol violation and is
-   * reported as one instead of reaching the caller.
-   */
-  private parseJson<T>(schema: z.ZodType<T>, text: string, status: number): T {
-    let payload: unknown;
-    try {
-      payload = JSON.parse(text);
-    } catch {
-      throw new DaytonaApiError("Invalid Daytona API response", status);
-    }
-
-    const parsed = schema.safeParse(payload);
-    if (!parsed.success) {
-      throw new DaytonaApiError("Invalid Daytona API response", status);
-    }
-    return parsed.data;
-  }
-
-  /**
    * Issue the request under its own timeout, composed with the caller's
    * signal so a whole flow can be cancelled, and hand a successful response
-   * to `consume`. The timeout stays armed while `consume` reads the body.
+   * to `consume`. The timeout stays armed while `consume` reads the body, and
+   * surfaces as RequestDeadlineError; the caller's own abort surfaces as
+   * DaytonaCancelledError.
    */
   private async send<T>(
     request: DaytonaRequest,
     consume: (response: Response) => T | Promise<T>
   ): Promise<T> {
     const url = `${request.baseUrl ?? this.baseUrl}${request.path}`;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), request.timeoutMs);
-
+    const endpoint = `${request.method} ${request.path}`;
     try {
-      const init: RequestInit = {
-        method: request.method,
-        headers: this.getHeaders(),
-        signal: request.signal
-          ? AbortSignal.any([controller.signal, request.signal])
-          : controller.signal,
-      };
-      if (request.body !== undefined) {
-        init.body = JSON.stringify(request.body);
+      return await withRequestDeadline(
+        "daytona",
+        endpoint,
+        request.timeoutMs,
+        request.signal,
+        async (signal) => {
+          const init: RequestInit = { method: request.method, headers: this.getHeaders(), signal };
+          if (request.body !== undefined) {
+            init.body = JSON.stringify(request.body);
+          }
+          const response = await fetch(url, init);
+          if (!response.ok) {
+            throw this.toApiError(endpoint, response.status, await response.text(), request.redact);
+          }
+          return await consume(response);
+        }
+      );
+    } catch (error) {
+      if (
+        request.signal?.aborted &&
+        !(error instanceof DaytonaApiError) &&
+        !(error instanceof DaytonaNotFoundError) &&
+        !(error instanceof RequestDeadlineError)
+      ) {
+        throw new DaytonaCancelledError();
       }
-
-      const response = await fetch(url, init);
-
-      if (response.status === 404) {
-        await response.text();
-        throw new DaytonaNotFoundError(`Daytona resource not found: ${request.path}`);
-      }
-
-      if (!response.ok) {
-        throw new DaytonaApiError(
-          this.errorMessage(request, response.status, await response.text()),
-          response.status,
-          retryAfterOptions(response)
-        );
-      }
-
-      return await consume(response);
-    } finally {
-      clearTimeout(timeoutId);
+      throw error;
     }
   }
 
   /**
    * An error message an operator can act on and a log can hold: the endpoint,
-   * the status, and — unless the endpoint echoes its request — a truncated,
-   * key-redacted excerpt of the provider's own body.
+   * the status, Daytona's error code, and a truncated, redacted excerpt of its
+   * explanation.
    */
-  private errorMessage(request: DaytonaRequest, status: number, body: string): string {
-    const endpoint = `${request.method} ${request.path}`;
-    if (request.redactBody) {
-      return `Daytona API error ${status} on ${endpoint}`;
-    }
-    const excerpt = this.sanitizeBody(body);
-    return excerpt
-      ? `Daytona API error ${status} on ${endpoint}: ${excerpt}`
-      : `Daytona API error ${status} on ${endpoint}`;
-  }
-
-  private sanitizeBody(body: string): string {
-    const redacted = body.split(this.config.apiKey).join("[redacted]").trim();
-    return redacted.length > MAX_ERROR_BODY_CHARS
-      ? `${redacted.slice(0, MAX_ERROR_BODY_CHARS)}...`
-      : redacted;
+  private toApiError(
+    endpoint: string,
+    status: number,
+    text: string,
+    redact: (text: string) => string = (value) => value
+  ): DaytonaNotFoundError | DaytonaApiError {
+    const body = daytonaErrorBodySchema.safeParse(parseJson(text)).data;
+    const explanation = redact(body?.message ?? text)
+      .split(this.config.apiKey)
+      .join("[redacted]")
+      .trim();
+    const excerpt =
+      explanation.length > MAX_ERROR_BODY_CHARS
+        ? `${explanation.slice(0, MAX_ERROR_BODY_CHARS)}...`
+        : explanation;
+    const message = [`Daytona API error ${status} on ${endpoint}`, body?.code, excerpt]
+      .filter(Boolean)
+      .join(": ");
+    return status === 404
+      ? new DaytonaNotFoundError(message, body?.code)
+      : new DaytonaApiError(message, status, body?.code);
   }
 }
 
@@ -783,43 +671,40 @@ export class DaytonaRestClient {
 // Helpers
 // ---------------------------------------------------------------------------
 
+/** Toolbox errors can echo the command or its stdin; their code and status are enough. */
+const dropText = () => "";
+
 function trimTrailingSlashes(url: string): string {
   return url.replace(/\/+$/, "");
 }
 
-/** Which of the three toolbox URL sources a refusal is about. */
-type ToolboxUrlSource =
-  "configured toolbox URL" | "sandbox-reported toolbox proxy URL" | "toolbox proxy lookup";
-
-/** Hosts a toolbox URL may address over plain HTTP: a runner on this machine. */
-const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
 
 /**
- * A toolbox base URL the API key may be sent to.
+ * The toolbox endpoint a sandbox reports.
  *
- * Every toolbox request carries the key in its Authorization header, so a
- * base URL that is not HTTPS is refused here rather than after a request has
- * already disclosed it. Plain HTTP is accepted only for a loopback host,
- * where nothing leaves the machine.
- *
- * The refusal names the source and the scheme and nothing else: a proxy URL
- * can itself carry a signed token, and this message reaches logs.
+ * Every toolbox request carries the API key in its Authorization header, so a
+ * base URL that is not HTTPS is refused before the first one is issued. The
+ * refusal names the scheme and nothing else: a proxy URL can itself carry a
+ * signed token, and this message reaches logs.
  */
-function requireSecureToolboxUrl(url: string, source: ToolboxUrlSource): string {
-  const trimmed = url.trim();
-  let parsed: URL;
+export function daytonaToolboxTarget(sandbox: DaytonaSandboxResponse): DaytonaToolboxTarget {
+  let url: URL;
   try {
-    parsed = new URL(trimmed);
+    url = new URL(sandbox.toolbox_proxy_url ?? "");
   } catch {
-    throw new Error(`Daytona ${source} is not a valid URL`);
+    throw new Error("Daytona did not report a valid toolbox URL for the sandbox");
   }
-  const secure =
-    parsed.protocol === "https:" ||
-    (parsed.protocol === "http:" && LOOPBACK_HOSTNAMES.has(parsed.hostname));
-  if (!secure) {
-    throw new Error(`Daytona ${source} must use https, not ${parsed.protocol.slice(0, -1)}`);
+  if (url.protocol !== "https:") {
+    throw new Error(`Daytona toolbox URL must use https, not ${url.protocol.slice(0, -1)}`);
   }
-  return trimTrailingSlashes(trimmed);
+  return { sandboxId: sandbox.id, baseUrl: trimTrailingSlashes(url.href) };
 }
 
 /**
@@ -846,20 +731,6 @@ export function delayUnlessCancelled(delayMs: number, signal?: AbortSignal): Pro
       { once: true }
     );
   });
-}
-
-/**
- * Rate-limit guidance, for reads and polls a caller may safely repeat. A
- * mutation is never retried on this: the request may have been applied.
- */
-function retryAfterOptions(response: Response): { retryAfterMs: number } | undefined {
-  if (response.status !== 429) return undefined;
-  // An absent header is absent guidance, not zero seconds: Number(null) is 0.
-  const header = response.headers.get("retry-after");
-  if (header === null) return undefined;
-  const retryAfter = Number(header.trim());
-  if (!Number.isFinite(retryAfter) || retryAfter < 0) return undefined;
-  return { retryAfterMs: retryAfter * 1000 };
 }
 
 // ---------------------------------------------------------------------------

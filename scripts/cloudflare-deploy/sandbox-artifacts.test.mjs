@@ -28,38 +28,21 @@ test("providers that build no artifact need no check", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("Daytona requires an active snapshot, found across pages", async () => {
+test("Daytona requires a ready image", async () => {
   const settings = {
     sandboxProvider: "daytona",
-    daytonaApiUrl: "https://d.example/api/",
+    daytonaApiUrl: "https://d.example/",
     daytonaApiKey: "k",
   };
-  const page = (n) => [
-    200,
-    {
-      page: n,
-      totalPages: 2,
-      items: n === 1 ? [{ name: "other", state: "active" }] : [{ name: "snap", state: "active" }],
-    },
-  ];
-  const found = recorder([
-    ["https://d.example/api/snapshots?page=", (url) => page(Number(/page=(\d+)/.exec(url)[1]))],
-  ]);
-  await verifySandboxArtifact(settings, "snap", found.fetchImpl);
-  assert.equal(found.calls.length, 2);
-  assert.equal(found.calls[0].headers.Authorization, "Bearer k");
+  const answering = (status) =>
+    recorder([["https://d.example/images/base-1", [200, { id: "img_1", status }]]]);
 
-  const building = recorder([
-    [
-      "https://d.example/api/snapshots",
-      [200, { page: 1, totalPages: 1, items: [{ name: "snap", state: "building" }] }],
-    ],
-  ]);
-  await missing(verifySandboxArtifact(settings, "snap", building.fetchImpl));
-  const absent = recorder([
-    ["https://d.example/api/snapshots", [200, { page: 1, totalPages: 1, items: [] }]],
-  ]);
-  await missing(verifySandboxArtifact(settings, "snap", absent.fetchImpl));
+  const ready = answering("ready");
+  await verifySandboxArtifact(settings, "base-1", ready.fetchImpl);
+  assert.equal(ready.calls[0].headers.Authorization, "Bearer k");
+
+  await missing(verifySandboxArtifact(settings, "base-1", answering("building").fetchImpl));
+  await missing(verifySandboxArtifact(settings, "base-1", recorder([]).fetchImpl));
 });
 
 test("E2B looks the template alias up with the API key", async () => {

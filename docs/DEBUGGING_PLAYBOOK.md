@@ -275,11 +275,13 @@ timestamp.
 
 #### Provider Clients
 
-| Event                    | Level | Key Fields                                                                      | Description                               |
-| ------------------------ | ----- | ------------------------------------------------------------------------------- | ----------------------------------------- |
-| `modal.request`          | info  | `endpoint`, `session_id`, `sandbox_id`, `http_status`, `duration_ms`, `outcome` | One per control-plane -> Modal call       |
-| `vercel_sandbox.request` | info  | `endpoint`, `session_id`, `http_status`, `duration_ms`, `outcome`               | One per control-plane -> Vercel API call  |
-| `daytona.create_sandbox` | info  | `sandbox_id`, `target`, `duration_ms`, `outcome`                                | Daytona sandbox create/restore API result |
+| Event                     | Level | Key Fields                                                                      | Description                                                    |
+| ------------------------- | ----- | ------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `modal.request`           | info  | `endpoint`, `session_id`, `sandbox_id`, `http_status`, `duration_ms`, `outcome` | One per control-plane -> Modal call                            |
+| `vercel_sandbox.request`  | info  | `endpoint`, `session_id`, `http_status`, `duration_ms`, `outcome`               | One per control-plane -> Vercel API call                       |
+| `daytona.create_sandbox`  | info  | `sandbox_name`, `duration_ms`                                                   | One per Daytona sandbox create request                         |
+| `daytona.request_retry`   | warn  | `operation`, `attempt`, `error`                                                 | A create or start without an answer is sent again              |
+| `daytona.withdraw_failed` | warn  | `action`, `daytona_sandbox_id`, `error`                                         | A sandbox no session waits for could not be stopped or deleted |
 
 #### Classification (`component: "classification"`)
 

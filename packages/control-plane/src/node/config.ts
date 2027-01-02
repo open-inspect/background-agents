@@ -18,6 +18,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EnvConfig } from "../types";
 import { parseTeamsEnforcementMode } from "../authorization/teams-enforcement";
+import { resolveDaytonaApiUrl } from "../sandbox/daytona-rest-client";
 
 /** A source of configuration values, `process.env` in production. */
 export type ConfigSource = Record<string, string | undefined>;
@@ -72,9 +73,7 @@ const ENV_CONFIG_KEYS = {
   DAYTONA_API_URL: true,
   DAYTONA_BASE_SNAPSHOT: true,
   DAYTONA_AUTO_STOP_INTERVAL_MINUTES: true,
-  DAYTONA_AUTO_ARCHIVE_INTERVAL_MINUTES: true,
   DAYTONA_TARGET: true,
-  DAYTONA_TOOLBOX_API_URL: true,
   DAYTONA_PREBUILDS_ENABLED: true,
   VERCEL_PROJECT_ID: true,
   VERCEL_TEAM_ID: true,
@@ -173,6 +172,8 @@ export function readEnvConfig(source: ConfigSource): EnvConfig {
     throw new Error(`Missing required configuration: ${missing.join(", ")}`);
   }
   parseTeamsEnforcementMode(config.TEAMS_ENFORCEMENT);
+  // A refused URL would otherwise fail every session one by one.
+  if (config.DAYTONA_API_KEY) resolveDaytonaApiUrl(config.DAYTONA_API_URL);
   return config as EnvConfig;
 }
 
