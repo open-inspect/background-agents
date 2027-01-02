@@ -290,12 +290,14 @@ async function antigravitySession(
     harness: options.harness ?? "antigravity",
     model: TEST_MODELS.default,
     userId: options.userId ?? OWNER,
+    canonicalUserId: options.userId ?? OWNER,
     providerAuth: antigravitySessionAuth(),
   });
   await seedSandboxAuth(stub, {
     authToken: options.token ?? "sandbox-token",
     sandboxId: "sandbox-1",
   });
+  return stub;
 }
 
 async function uploadCredential(sessionName: string, body: string, token = "sandbox-token") {
@@ -471,6 +473,22 @@ describe("in-session Google sign-in", () => {
     expect((await fetchRuntimeCredential(later, "later-token", "sandbox-1", "google")).status).toBe(
       200
     );
+  });
+
+  it("does not bring back a default the owner cleared when a stale page confirms again", async () => {
+    const sessionName = `agy-stale-confirm-${Date.now()}`;
+    await antigravitySession(sessionName);
+    const accountId = await uploadAndConfirm(sessionName, "owner@example.com");
+    expect(await userDefault(OWNER)).toBe(accountId);
+    const cleared = await serviceFetch(
+      "https://test.local/me/model-provider-account-defaults/google",
+      { method: "DELETE", as: { userId: OWNER, role: "member" } }
+    );
+    expect(cleared.status).toBe(204);
+
+    expect((await confirmAccount(accountId)).status).toBe(409);
+
+    expect(await userDefault(OWNER)).toBeNull();
   });
 
   it("lets a stray unconfirmed upload neither block nor replace the owner's sign-in", async () => {

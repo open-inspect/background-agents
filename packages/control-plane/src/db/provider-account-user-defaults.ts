@@ -86,8 +86,11 @@ export class ProviderUserDefaultStore {
     }
   }
 
-  /** Set the default only when the user has none that still names an active account. */
-  bindSetIfMissing(
+  /**
+   * Set the default only when the user has none that still names an active account, and only
+   * when the statement directly before this one in the same batch changed a row.
+   */
+  bindSetIfMissingAfterChange(
     userId: string,
     provider: ModelProviderId,
     providerAccountId: string,
@@ -100,7 +103,7 @@ export class ProviderUserDefaultStore {
            (user_id, provider, provider_account_id, created_at, updated_at)
          SELECT ?, provider, id, ?, ? FROM model_provider_accounts
          WHERE id = ? AND provider = ? AND created_by = ?
-           AND status = 'active' AND archived_at IS NULL
+           AND status = 'active' AND archived_at IS NULL AND changes() = 1
          ON CONFLICT (user_id, provider) DO UPDATE SET
            provider_account_id = excluded.provider_account_id,
            updated_at = excluded.updated_at

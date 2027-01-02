@@ -714,15 +714,16 @@ modelProviderAccountRoutes.post(
       ) {
         return error("Provider account not found", 404);
       }
-      // One batch, so the account never ends up active without the default
-      // it was owed; the default insert sees the account only once it is active.
+      // One batch, so the account never ends up active without the default it was
+      // owed. The default follows the confirmation directly and only when it applied:
+      // a repeated confirm must not bring back a default the owner has since cleared.
       const now = Date.now();
       let confirmed: { meta: { changes: number } };
       try {
         [, confirmed] = await ctx.db.batch([
           store.bindArchiveOtherPendingWithSameReport(id, ctx.principal.userId, now),
           store.bindConfirmPending(id, ctx.principal.userId, now),
-          new ProviderUserDefaultStore(ctx.db).bindSetIfMissing(
+          new ProviderUserDefaultStore(ctx.db).bindSetIfMissingAfterChange(
             ctx.principal.userId,
             account.provider,
             id,
