@@ -4,6 +4,7 @@ import {
   type SessionInboxCategory,
   type SessionInboxSession,
 } from "@open-inspect/shared/types/session-inbox";
+import type { HarnessId } from "@open-inspect/shared/harnesses";
 import type { SessionVisibility } from "@open-inspect/shared/types/teams";
 import { buildSessionListPredicates, type SessionListFilters } from "./session-list-predicates";
 import { attachSessionListMetadata } from "./session-list-metadata";
@@ -43,6 +44,7 @@ export type ScopedInboxSession = SessionInboxSession & {
   userId: string | null;
   ownerTeamId: string | null;
   visibility: SessionVisibility;
+  harness: HarnessId;
 };
 
 export type ListSessionInboxSnapshotResult = Record<SessionInboxCategory, ListSessionInboxResult>;
@@ -70,6 +72,7 @@ function toListItem(row: InboxSessionRow): ScopedInboxSession {
     userId: row.user_id,
     ownerTeamId: row.owner_team_id,
     visibility: row.visibility,
+    harness: row.harness,
     title: row.title,
     repoOwner: row.repo_owner,
     repoName: row.repo_name,

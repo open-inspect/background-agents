@@ -143,6 +143,7 @@ export {
   AUTOMATION_ACTIONS,
   ENVIRONMENT_ACTIONS,
   checkSessionAccess,
+  isSandboxOwnerOnly,
   sessionCapabilities,
   checkAutomationAccess,
   checkAutomationExecutorReassignment,

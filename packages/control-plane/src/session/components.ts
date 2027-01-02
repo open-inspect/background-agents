@@ -926,6 +926,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
             ownerTeamId: session.ownerTeamId,
             visibility: session.visibility,
             collaboratorIds,
+            harness: session.harness,
           },
         };
       } catch (error) {

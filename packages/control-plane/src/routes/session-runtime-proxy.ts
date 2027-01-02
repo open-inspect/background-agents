@@ -214,7 +214,12 @@ async function handleSessionSnapshot(
   const collaborators =
     ctx.sessionAdmission?.row.collaboratorIds ??
     (await new SessionCollaboratorStore(ctx.db).listUserIds(sessionId));
-  const accessRow = { ...row, ownerUserId: row.userId ?? null, collaboratorIds: collaborators };
+  const accessRow = {
+    ...row,
+    ownerUserId: row.userId ?? null,
+    collaboratorIds: collaborators,
+    harness: row.harness,
+  };
   // Sandbox URLs carry the agent's full authority, and the routes that hand them out
   // (`sandbox-access`, `tunnel-urls`) refuse tokens, so a token never reads them here either,
   // whatever it was granted.

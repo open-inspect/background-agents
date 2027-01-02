@@ -70,6 +70,7 @@ async function readableRunSessionIds(
         ownerTeamId: session.ownerTeamId,
         visibility: session.visibility,
         collaboratorIds: collaborators.get(sessionId) ?? [],
+        harness: session.harness,
       },
       "read"
     );
