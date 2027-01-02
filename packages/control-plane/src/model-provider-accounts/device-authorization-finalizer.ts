@@ -3,11 +3,15 @@ import type {
   ProviderConnectionResult,
 } from "../auth/model-provider-account-adapters";
 import type { ProcessingProviderAuthorization } from "../db/provider-account-authorizations";
-import type {
-  ModelProviderAccountStore,
-  ModelProviderAccountLifecycleSnapshot,
+import {
+  isSameProviderAccountPerson,
+  type ModelProviderAccountStore,
+  type ModelProviderAccountLifecycleSnapshot,
 } from "../db/model-provider-accounts";
 import type { ModelProviderAccountAtomicWriter } from "../db/model-provider-account-atomic-writer";
+import { isUniqueConstraintError } from "../db/errors";
+
+const IDENTITY_HELD_MESSAGE = "Provider account identity is already connected to another account";
 
 export type ProviderDeviceAuthorizationFinalizerAccountStore = Pick<
   ModelProviderAccountStore,
@@ -32,6 +36,8 @@ export class ProviderDeviceAuthorizationFinalizer {
    * name a fresh slot on create and write straight to the target on reconnect.
    * A slot that has no identity yet adopts the first one a connection names,
    * unless that identity already has a slot, so no identity ever holds two.
+   * Where the provider also names a person, members of one workspace share the
+   * external account id and each keeps their own slot.
    */
   async finalizeTrustedConnection(
     transaction: ProcessingProviderAuthorization,
@@ -61,11 +67,13 @@ export class ProviderDeviceAuthorizationFinalizer {
           identity
         );
         if (holder) {
-          throw new Error("Provider account identity is already connected to another account");
+          throw new Error(IDENTITY_HELD_MESSAGE);
         }
         return this.reconnect(transaction, snapshot, connection, adapter, now, identity);
       } else if (account.externalAccountId !== identity) {
         throw new Error("Provider account identity did not match");
+      } else if (!isSameProviderAccountPerson(snapshot, connection)) {
+        throw new Error("Provider account could not be matched to this person");
       }
       return this.reconnect(transaction, snapshot, connection, adapter, now);
     }
@@ -81,7 +89,8 @@ export class ProviderDeviceAuthorizationFinalizer {
 
     const existing = await this.accounts.findLifecycleSnapshotByExternalIdentity(
       transaction.provider,
-      identity
+      identity,
+      connection
     );
     if (existing) {
       if (existing.account.status === "disabled") {
@@ -97,7 +106,8 @@ export class ProviderDeviceAuthorizationFinalizer {
     // that explicit writer outcome; encryption and database failures propagate.
     const winner = await this.accounts.findLifecycleSnapshotByExternalIdentity(
       transaction.provider,
-      identity
+      identity,
+      connection
     );
     if (!winner) throw new Error("Provider identity conflict winner could not be read");
     if (winner.account.status === "disabled") {
@@ -118,6 +128,7 @@ export class ProviderDeviceAuthorizationFinalizer {
       authorization: transaction,
       accountId,
       externalAccountId: identity,
+      externalUserId: connection.externalUserId ?? null,
       metadata: connection.metadata,
       credential: connection.credential,
       credentialSchemaVersion: adapter.credentialSchemaVersion,
@@ -136,17 +147,24 @@ export class ProviderDeviceAuthorizationFinalizer {
     adoptedExternalAccountId: string | null = null
   ): Promise<boolean> {
     const { account } = snapshot;
-    const outcome = await this.writer.finalizeDeviceAuthorizationReconnect({
-      authorization: transaction,
-      accountId: account.id,
-      expectedExternalAccountId: account.externalAccountId,
-      externalAccountId: adoptedExternalAccountId ?? account.externalAccountId,
-      metadata: connection.metadata,
-      credential: connection.credential,
-      credentialSchemaVersion: adapter.credentialSchemaVersion,
-      accessTokenExpiresAt: connection.accessTokenExpiresAt ?? null,
-      now,
-    });
+    const outcome = await this.writer
+      .finalizeDeviceAuthorizationReconnect({
+        authorization: transaction,
+        accountId: account.id,
+        expectedExternalAccountId: account.externalAccountId,
+        externalAccountId: adoptedExternalAccountId ?? account.externalAccountId,
+        externalUserId: connection.externalUserId ?? null,
+        metadata: connection.metadata,
+        credential: connection.credential,
+        credentialSchemaVersion: adapter.credentialSchemaVersion,
+        accessTokenExpiresAt: connection.accessTokenExpiresAt ?? null,
+        now,
+      })
+      .catch((cause: unknown) => {
+        // The person can already hold another account in this workspace.
+        if (isUniqueConstraintError(cause)) throw new Error(IDENTITY_HELD_MESSAGE, { cause });
+        throw cause;
+      });
     return outcome.type === "connected";
   }
 }

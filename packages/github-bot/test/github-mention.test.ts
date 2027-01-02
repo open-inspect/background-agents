@@ -11,6 +11,10 @@ describe("isReviewCommand", () => {
     "@test-bot[bot] review",
     "@Test-Bot[bot]   Review  ",
     "REVIEW @test-bot[bot]",
+    "@test-bot[bot] review\n\n---\n_Posted by an agent_",
+    "/oi-review\r\n\r\n---\r\n_Posted by an agent_",
+    "/oi-review\n***\nPosted by an agent",
+    "/oi-review\n___",
   ])("accepts %j", (body) => {
     expect(isReviewCommand(body, BOT)).toBe(true);
   });
@@ -25,6 +29,11 @@ describe("isReviewCommand", () => {
     "@test-bot[bot] re-review",
     "@test-bot[bot]",
     "@test-bot[bot]-clone review",
+    "@test-bot[bot] review this please\n\n---\n_Posted by an agent_",
+    "/oi-review\n\n_Posted by an agent_",
+    "/oi-review --- please",
+    "---\n/oi-review",
+    "review\n\n---\n@test-bot[bot]",
   ])("rejects %j", (body) => {
     expect(isReviewCommand(body, BOT)).toBe(false);
   });
@@ -45,17 +54,20 @@ describe("autofix ingress", () => {
     };
   }
 
-  it.each(["/oi-review", "@test-bot[bot] review"])("leaves the review command %j out", (body) => {
-    expect(
-      toAutofixEnvelope({
-        event: "issue_comment",
-        payload: commentPayload(body),
-        deliveryId: "d1",
-        botUsername: BOT,
-        receivedAt: new Date(0),
-      })
-    ).toBeNull();
-  });
+  it.each(["/oi-review", "@test-bot[bot] review", "/oi-review\n\n---\n_Posted by an agent_"])(
+    "leaves the review command %j out",
+    (body) => {
+      expect(
+        toAutofixEnvelope({
+          event: "issue_comment",
+          payload: commentPayload(body),
+          deliveryId: "d1",
+          botUsername: BOT,
+          receivedAt: new Date(0),
+        })
+      ).toBeNull();
+    }
+  );
 
   it("still queues an ordinary PR comment", () => {
     expect(

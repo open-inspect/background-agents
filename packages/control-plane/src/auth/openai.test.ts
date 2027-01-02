@@ -4,6 +4,7 @@ import {
   exchangeOpenAIAuthorizationCode,
   extractOpenAIAccountId,
   extractOpenAIAccountProfile,
+  extractOpenAIUserId,
   openAIAccessTokenLifetimeMs,
   OpenAIOAuthError,
   OpenAITokenRefreshError,
@@ -276,6 +277,32 @@ describe("openai", () => {
       expect(malformed).toBeInstanceOf(OpenAIOAuthError);
       expect(malformed.message).not.toContain("SECRET-CODE");
       await expect(startOpenAIDeviceAuthorization()).rejects.toThrow("oversized response");
+    });
+  });
+
+  describe("extractOpenAIUserId", () => {
+    function tokens(idClaims: unknown, accessClaims: unknown = {}): OpenAITokenResponse {
+      const jwt = (payload: unknown) => `${btoa("{}")}.${btoa(JSON.stringify(payload))}.sig`;
+      return { id_token: jwt(idClaims), access_token: jwt(accessClaims), refresh_token: "rt" };
+    }
+    const auth = (claims: unknown) => ({ "https://api.openai.com/auth": claims });
+
+    it("reads the ChatGPT user, falling back to the user_id claim", () => {
+      expect(
+        extractOpenAIUserId(tokens(auth({ chatgpt_user_id: "user-a", user_id: "user-old" })))
+      ).toBe("user-a");
+      expect(extractOpenAIUserId(tokens(auth({ user_id: "user-a" })))).toBe("user-a");
+    });
+
+    it("falls back to the access token", () => {
+      expect(extractOpenAIUserId(tokens({}, auth({ chatgpt_user_id: "user-a" })))).toBe("user-a");
+    });
+
+    it("returns undefined when no token names a usable user", () => {
+      const blank = tokens(auth({ chatgpt_user_id: " " }), auth(null));
+      const opaque = { access_token: "not-a-token", refresh_token: "rt" };
+      expect(extractOpenAIUserId(blank)).toBeUndefined();
+      expect(extractOpenAIUserId(opaque)).toBeUndefined();
     });
   });
 

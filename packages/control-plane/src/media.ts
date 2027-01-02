@@ -162,6 +162,12 @@ export function buildMediaObjectKey(
   return `sessions/${sessionId}/media/${artifactId}.${extension}`;
 }
 
+/** Whether `objectKey` names a file directly under this session's media prefix. */
+export function isSessionMediaObjectKey(sessionId: string, objectKey: string): boolean {
+  const prefix = `sessions/${sessionId}/media/`;
+  return objectKey.startsWith(prefix) && /^[^/]+$/.test(objectKey.slice(prefix.length));
+}
+
 export function isMultipartFile(value: MultipartFieldValue | null): value is MultipartFileLike {
   return (
     value !== null &&

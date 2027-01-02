@@ -413,6 +413,8 @@ export interface StopConfig {
 export interface StopResult {
   /** Whether the stop succeeded */
   success: boolean;
+  /** The provider accepted the stop but the sandbox has not been observed stopped. */
+  stopPending?: boolean;
   /** Error message if stop failed */
   error?: string;
 }
@@ -526,6 +528,18 @@ export class SandboxLaunchRejectedError extends SandboxProviderError {
   ) {
     super(message, "permanent", cause);
     this.name = "SandboxLaunchRejectedError";
+  }
+}
+
+/**
+ * A snapshot request that provably never reached the provider's function, so no capture is
+ * running and the source is untouched. Only requests that were not delivered may use this:
+ * a timeout, a lost response or a provider error can all leave a capture in progress.
+ */
+export class SandboxSnapshotNotDeliveredError extends SandboxProviderError {
+  constructor(message: string, cause?: Error) {
+    super(message, "permanent", cause);
+    this.name = "SandboxSnapshotNotDeliveredError";
   }
 }
 
@@ -657,4 +671,26 @@ export function providerResumesAfterStop(
     !!provider.stopSandbox &&
     !!provider.capabilities.supportsPersistentResume
   );
+}
+
+/** A stopped sandbox whose disk the provider keeps, and bills for, until it is deleted. */
+export interface StoppedSandbox {
+  providerObjectId: string;
+  /** The session it was created for, which may no longer exist or no longer reference it. */
+  sessionId: string;
+  /** When it last started running, if the provider says. */
+  lastStartedAtMs: number | null;
+}
+
+/**
+ * Optional, for a provider that never deletes stopped sandboxes itself. The
+ * stopped-sandbox sweep applies the deployment's retention through it. It is
+ * separate from `SandboxProvider` because it serves the whole deployment
+ * rather than one session.
+ */
+export interface StoppedSandboxInventory {
+  /** Every stopped sandbox this deployment created. */
+  listStopped(signal?: AbortSignal): Promise<StoppedSandbox[]>;
+  /** Delete a sandbox and its disk. Succeeds when it is already gone. */
+  delete(providerObjectId: string, signal?: AbortSignal): Promise<void>;
 }

@@ -329,7 +329,7 @@ describe("getGitHubConfig", () => {
 describe("resolveModelSelection harness", () => {
   // Model preferences without connection status: no connection fallback applies.
   const env = createMockEnv(() =>
-    Promise.resolve(Response.json({ enabledModels: ["anthropic/claude-sonnet-5-5"] }))
+    Promise.resolve(Response.json({ enabledModels: ["anthropic/claude-sonnet-5-6"] }))
   );
 
   it("sends the built-in harness with the canonical model when unconfigured", async () => {
@@ -345,7 +345,7 @@ describe("resolveModelSelection harness", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     // Stale model canonicalizes; the default harness runs the canonical one.
-    expect(result.selection.model).toBe("anthropic/claude-sonnet-5-5");
+    expect(result.selection.model).toBe("anthropic/claude-sonnet-5-6");
     expect(result.selection.harness).toBe("opencode");
     expect(log.warn).not.toHaveBeenCalled();
   });
@@ -396,7 +396,7 @@ describe("resolveModelSelection harness", () => {
     expect(result).toMatchObject({
       ok: true,
       selection: {
-        model: "anthropic/claude-sonnet-5-5",
+        model: "anthropic/claude-sonnet-5-6",
         harness: "claude",
         reasoningEffort: "xhigh",
       },

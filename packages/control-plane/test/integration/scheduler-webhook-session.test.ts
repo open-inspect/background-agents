@@ -26,7 +26,7 @@ function createScheduler(promptDelayMs = 0, promptGate?: Promise<void>) {
   const schedulerEnv = createCloudflareEnv(env);
   schedulerEnv.SESSION = async (sessionId, request) =>
     new URL(request.url).pathname === "/internal/prompt-request"
-      ? Response.json({ queued: false })
+      ? Response.json({ messageId: null })
       : prompts(request, sessionId);
   return { scheduler: createAutomationScheduler(env.DB, schedulerEnv, { submit() {} }), prompts };
 }

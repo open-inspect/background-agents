@@ -1,9 +1,13 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { enforceJsonBodyContentType } from "@/lib/bff-request-guard";
 import { rejectMissingBrowserSessionCookie } from "@/lib/browser-session-guard";
 import { controlPlaneUserFetch } from "@/lib/control-plane";
 import { SESSION_LIST_QUERY_PARAMS } from "@open-inspect/shared/session-list-query";
 import { buildControlPlanePath } from "@/lib/control-plane-query";
+
+/** Covers resolving the target, skills and provider auth, then initializing the session. */
+const SESSION_CREATE_TIMEOUT_MS = 60_000;
 
 export async function GET(request: NextRequest) {
   const routeStart = Date.now();
@@ -34,6 +38,8 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const rejection = rejectMissingBrowserSessionCookie(request);
   if (rejection) return rejection;
+  const mediaTypeRejection = enforceJsonBodyContentType(request);
+  if (mediaTypeRejection) return mediaTypeRejection;
 
   try {
     const body = await request.json();
@@ -60,10 +66,11 @@ export async function POST(request: NextRequest) {
       visibility: body.visibility,
     };
 
-    const response = await controlPlaneUserFetch("/sessions", {
-      method: "POST",
-      body: JSON.stringify(sessionBody),
-    });
+    const response = await controlPlaneUserFetch(
+      "/sessions",
+      { method: "POST", body: JSON.stringify(sessionBody) },
+      { timeoutMs: SESSION_CREATE_TIMEOUT_MS }
+    );
 
     const data = await response.json();
     return NextResponse.json(data, { status: response.status });

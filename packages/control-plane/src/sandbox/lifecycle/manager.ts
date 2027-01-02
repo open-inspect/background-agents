@@ -36,6 +36,7 @@ import {
   type SandboxRow,
   type SessionRow,
 } from "../../session/types";
+import { stateDiscardedWarning } from "../../session/session-warnings";
 import {
   PrebuiltImageUnavailableError,
   SandboxProviderError,
@@ -84,15 +85,19 @@ import { DEFAULT_SANDBOX_STATUS } from "../sandbox-status";
 import type {
   SandboxGeneration,
   SandboxReadiness,
-  SandboxCancellation,
+  SandboxSessionCommands,
   SandboxAttachment,
   SandboxAlarm,
   SandboxAlarmResult,
   SandboxCheckpointFollowUp,
   SandboxCheckpointOutcome,
+  SandboxExpiry,
+  SandboxExpiryOutcome,
   SandboxStartupDecision,
   SandboxWorkAdmission,
   SandboxPushAdmission,
+  SandboxResumeOutcome,
+  SandboxRetirementOutcome,
 } from "./ports";
 import { shutdownPolicyForLaunch, type ShutdownLifecyclePolicy } from "./shutdown-policy";
 import type { SandboxAccess } from "./sandbox-access";
@@ -117,6 +122,7 @@ import {
   type WatchdogContext,
   type WatchdogEffectsDependencies,
 } from "./watchdog-effects";
+import { DEFAULT_SANDBOX_RETENTION_CONFIG, type SandboxRetentionConfig } from "./retention";
 export type { SandboxGeneration, SandboxAlarmResult } from "./ports";
 
 export type { AlarmScheduler } from "../../platform-ports";
@@ -178,6 +184,12 @@ export interface SandboxShutdownLifecycle extends VmStartupReconciliationShutdow
   handleAlarm(allowCaptureRetry?: boolean): Promise<"continue" | "hold_watchdogs">;
   /** Applies an already-authorized recovery choice; only explicit restore releases a saved pause. */
   recover(action: ShutdownRecoveryAction): Promise<void>;
+  /** Forgets a stopped sandbox once its retention ends; the caller deletes it. */
+  expireStopped(providerObjectId: string, retention: SandboxRetentionConfig): SandboxExpiryOutcome;
+  /** Saves and stops the source, reporting whether the provider confirmed the stop. */
+  retireSandbox(): Promise<SandboxRetirementOutcome>;
+  /** Releases a saved pause for an already-authorized caller, and nothing else. */
+  resumePaused(): SandboxResumeOutcome;
   /** Returns the safe public projection, excluding private provider handles and recovery receipts. */
   snapshot(): SandboxShutdownState | null;
 }
@@ -375,6 +387,7 @@ export interface SandboxLifecycleConfig extends AlarmPolicyConfig, SandboxLaunch
   resumeQueuedWork?: () => Promise<void>;
   circuitBreaker: CircuitBreakerConfig;
   spawn: SpawnConfig;
+  retention: SandboxRetentionConfig;
   controlPlaneUrl: string;
   /** Every server a launch resolved; `withheld` names why its personal ones stayed out. */
   recordMcpServers?: (
@@ -400,6 +413,7 @@ export const DEFAULT_LIFECYCLE_CONFIG: Omit<SandboxLifecycleConfig, "controlPlan
   heartbeat: DEFAULT_HEARTBEAT_CONFIG,
   connectingTimeout: DEFAULT_CONNECTING_TIMEOUT_CONFIG,
   bootBudget: DEFAULT_BOOT_BUDGET_CONFIG,
+  retention: DEFAULT_SANDBOX_RETENTION_CONFIG,
 };
 
 function buildSandboxIdForSession(session: SessionRow, now: number): string {
@@ -444,7 +458,8 @@ export class SandboxLifecycleManager
   implements
     SandboxLifecycle,
     SandboxReadiness,
-    SandboxCancellation,
+    SandboxSessionCommands,
+    SandboxExpiry,
     SandboxAttachment,
     SandboxAlarm
 {
@@ -837,10 +852,8 @@ export class SandboxLifecycleManager
           event: "sandbox.state_discarded",
         });
         try {
-          this.config.recordWarning?.(
-            "A fresh sandbox was requested without restoring the previous state. Uncommitted changes and earlier conversation context will not be carried over.",
-            `sandbox-state-discarded:${replaced.sandboxId}:${replaced.createdAt}`
-          );
+          const { message, eventId } = stateDiscardedWarning(replaced);
+          this.config.recordWarning?.(message, eventId);
         } catch (error) {
           this.log.warn("Could not record sandbox continuity warning", {
             event: "sandbox.state_discarded_notice_failed",
@@ -1564,6 +1577,13 @@ export class SandboxLifecycleManager
     // Only a turn's checkpoint keeps the runtime serving; watchdogs stop it afterwards.
     const after = reason === "execution_complete" ? "continue" : "stop_source";
     const result = await this.shutdown.captureCheckpoint(generation, reason, after);
+    if (result.outcome === "failed")
+      this.log.error("Snapshot request did not reach the provider", {
+        event: "sandbox.snapshot_not_delivered",
+        reason,
+        modal_object_id: sandbox.modal_object_id,
+        error: result.error,
+      });
     if (result.outcome === "unknown")
       this.log.error("Snapshot result is unknown", {
         event: "sandbox.snapshot_deadline_exceeded",
@@ -2141,6 +2161,16 @@ export class SandboxLifecycleManager
     return this.shutdown.recover(action);
   }
 
+  async retireSandbox(): Promise<SandboxRetirementOutcome> {
+    // A shutdown claimed while the provider call is in flight discards the handle it returns.
+    if (this.isSpawningSandbox || this.providerStartupPending) return "unconfirmed";
+    return this.shutdown.retireSandbox();
+  }
+
+  resumePaused(): SandboxResumeOutcome {
+    return this.shutdown.resumePaused();
+  }
+
   shutdownSnapshot(): SandboxShutdownState | null {
     return this.shutdown.snapshot();
   }
@@ -2174,6 +2204,11 @@ export class SandboxLifecycleManager
    */
   async preserveForArchive(): Promise<void> {
     await this.shutdown.requestShutdown("session_archived");
+  }
+
+  expireStoppedSandbox(providerObjectId: string): SandboxExpiryOutcome {
+    if (this.isSpawning() || this.providerStartupPending) return "in_use";
+    return this.shutdown.expireStopped(providerObjectId, this.config.retention);
   }
 
   onRefusedReconnect(): "retry" | "exit" {

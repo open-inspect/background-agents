@@ -535,6 +535,9 @@ export function createUnmanagedShutdown() {
     pendingRuntimeFailure: vi.fn(() => null),
     clearRuntimeFailure: vi.fn(),
     recover: vi.fn(async () => undefined),
+    expireStopped: vi.fn<SandboxShutdownLifecycle["expireStopped"]>(() => "in_use"),
+    retireSandbox: vi.fn<SandboxShutdownLifecycle["retireSandbox"]>(async () => "stopped"),
+    resumePaused: vi.fn<SandboxShutdownLifecycle["resumePaused"]>(() => "not_paused"),
     snapshot: vi.fn(() => null),
   } satisfies SandboxShutdownLifecycle;
 }

@@ -29,11 +29,13 @@ const ANTHROPIC_MODELS = [
   "anthropic/claude-sonnet-4-6",
   "anthropic/claude-sonnet-5",
   "anthropic/claude-sonnet-5-5",
+  "anthropic/claude-sonnet-5-6",
   "anthropic/claude-opus-4-6",
   "anthropic/claude-opus-4-7",
   "anthropic/claude-opus-4-8",
   "anthropic/claude-opus-5",
   "anthropic/claude-opus-5-5",
+  "anthropic/claude-opus-5-6",
   "anthropic/claude-fable-5",
   "anthropic/claude-fable-5-1",
   "anthropic/claude-fable-5-2",
@@ -51,6 +53,7 @@ const OPENAI_MODELS = [
   "openai/gpt-6.1-terra",
   "openai/gpt-6.2-astra",
   "openai/gpt-6.2-sol",
+  "openai/gpt-6.3-astra",
   "openai/gpt-6-luna",
 ] as const;
 
@@ -59,13 +62,17 @@ const XAI_MODELS = ["xai/grok-4.5", "xai/grok-4.6", "xai/grok-4.7", "xai/grok-bu
 const ZEN_MODELS = [
   "opencode/kimi-k3",
   "opencode/kimi-k3.1-pro",
-  "opencode/minimax-m2.5",
+  "opencode/kimi-k3.1-pro-fast",
   "opencode/minimax-m3",
+  "opencode/minimax-m3.1-flash",
   "opencode/qwen3.8-max",
   "opencode/qwen3.8-flash",
+  "opencode/qwen3.8-omni-flash",
   "opencode/glm-5.3",
+  "opencode/glm-5.3-fast",
   "opencode/glm-5.3-flash",
   "opencode/deepseek-v4.1-flash",
+  "opencode/deepseek-v4.1-flash-fast",
   "opencode/deepseek-v4.1-flash-ultra-fast",
   "opencode/mistral-large-4",
   "opencode/muse-ember-1.0",
@@ -74,8 +81,10 @@ const ZEN_MODELS = [
   "opencode/gemini-4-neon",
   "opencode/gemini-4-hydrogen",
   "opencode/gemini-4-carbon",
-  "opencode/gemini-4-argon",
   "opencode/gemini-3.8-flash",
+  "opencode/amazon-ergo-1.0",
+  "opencode/hy4",
+  "opencode/nemotron-3.5-super-vl",
 ] as const;
 
 const GO_MODELS = [
@@ -83,22 +92,23 @@ const GO_MODELS = [
   "opencode-go/gpt-6-luna",
   "opencode-go/gpt-5.6-luna",
   "opencode-go/claude-haiku-5-5",
-  "opencode-go/gemini-4-argon",
   "opencode-go/glm-5.4",
+  "opencode-go/glm-5.3-fast",
   "opencode-go/glm-5.3-flash",
   "opencode-go/glm-5.3",
+  "opencode-go/kimi-k3.2-flash",
   "opencode-go/kimi-k3.1-pro",
+  "opencode-go/kimi-k3.1-pro-fast",
   "opencode-go/kimi-k3",
   "opencode-go/longcat-2.5",
   "opencode-go/deepseek-v4.1-flash",
+  "opencode-go/deepseek-v4.1-flash-fast",
   "opencode-go/deepseek-v4-pro",
   "opencode-go/mimo-v2.6-pro",
   "opencode-go/mimo-v2.6-flash",
   "opencode-go/minimax-m4",
   "opencode-go/minimax-m3.1-flash",
   "opencode-go/minimax-m3",
-  "opencode-go/muse-spark-1.3-contributor",
-  "opencode-go/muse-spark-1.2-contributor",
   "opencode-go/qwen4-max",
   "opencode-go/qwen3.8-max",
   "opencode-go/qwen3.8-flash",
@@ -110,10 +120,9 @@ const GO_MODELS = [
 
 const DEEPSEEK_MODELS = ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"] as const;
 const KIMI_CODE_PLAN_MODELS = [
+  "kimi-code-plan-global/k3.2-flash",
   "kimi-code-plan-global/k3.1-pro",
   "kimi-code-plan-global/k3.1-pro-highspeed",
-  "kimi-code-plan-global/k3",
-  "kimi-code-plan-global/k3-256k",
   "kimi-code-plan-global/kimi-for-coding",
   "kimi-code-plan-global/kimi-for-coding-highspeed",
 ] as const;
@@ -275,21 +284,27 @@ describe("model utilities", () => {
     expect(normalizeModelId("claude-opus-4-8")).toBe("anthropic/claude-opus-4-8");
     expect(normalizeModelId("claude-opus-5")).toBe("anthropic/claude-opus-5");
     expect(normalizeModelId("claude-sonnet-5-5")).toBe("anthropic/claude-sonnet-5-5");
+    expect(normalizeModelId("claude-sonnet-5-6")).toBe("anthropic/claude-sonnet-5-6");
+    expect(normalizeModelId("claude-opus-5-6")).toBe("anthropic/claude-opus-5-6");
     expect(normalizeModelId("claude-fable-5")).toBe("anthropic/claude-fable-5");
     expect(normalizeModelId("claude-fable-5-1")).toBe("anthropic/claude-fable-5-1");
     expect(normalizeModelId("claude-fable-5-2")).toBe("anthropic/claude-fable-5-2");
     expect(normalizeModelId("claude-haiku-5-5")).toBe("anthropic/claude-haiku-5-5");
     expect(normalizeModelId("gpt-6-sol")).toBe("openai/gpt-6-sol");
+    expect(normalizeModelId("gpt-6.3-astra")).toBe("openai/gpt-6.3-astra");
     expect(normalizeModelId("gpt-5.6-sol")).toBe("openai/gpt-5.6-sol");
     expect(isValidModel("claude-sonnet-4-6")).toBe(true);
     expect(isValidModel("claude-opus-4-8")).toBe(true);
     expect(isValidModel("claude-opus-5")).toBe(true);
     expect(isValidModel("claude-sonnet-5-5")).toBe(true);
+    expect(isValidModel("claude-sonnet-5-6")).toBe(true);
+    expect(isValidModel("claude-opus-5-6")).toBe(true);
     expect(isValidModel("claude-fable-5")).toBe(true);
     expect(isValidModel("claude-fable-5-1")).toBe(true);
     expect(isValidModel("claude-fable-5-2")).toBe(true);
     expect(isValidModel("claude-haiku-5-5")).toBe(true);
     expect(isValidModel("gpt-6-sol")).toBe(true);
+    expect(isValidModel("gpt-6.3-astra")).toBe(true);
     expect(isValidModel("gpt-5.6-sol")).toBe(true);
   });
 
@@ -350,6 +365,8 @@ describe("model utilities", () => {
     );
     for (const [retired, replacement] of [
       ["opencode/qwen3.7-max", "opencode/qwen3.8-max"],
+      ["opencode/minimax-m2.5", "opencode/minimax-m3"],
+      ["opencode/gemini-4-argon", "opencode/gemini-4-carbon"],
       ["opencode-go/grok-4.6", "opencode-go/grok-4.7"],
       ["opencode-go/glm-5.1", "opencode-go/glm-5.3"],
       ["opencode-go/kimi-k2.6", "opencode-go/kimi-k3"],
@@ -360,9 +377,20 @@ describe("model utilities", () => {
       ["opencode-go/kimi-k2.7-code", "opencode-go/kimi-k3"],
       ["opencode-go/hy4-preview", "opencode-go/hy4"],
       ["opencode-go/hy3", "opencode-go/hy4"],
+      ["kimi-code-plan-global/k3", "kimi-code-plan-global/kimi-for-coding"],
+      ["kimi-code-plan-global/k3-256k", "kimi-code-plan-global/kimi-for-coding"],
     ] as const) {
       expect(isValidModel(retired)).toBe(false);
       expect(getValidModelOrReplacement(retired)).toBe(replacement);
+    }
+    for (const unmappedRetired of [
+      "opencode-go/gemini-4-argon",
+      "opencode-go/muse-spark-1.3-contributor",
+      "opencode-go/muse-spark-1.2-contributor",
+    ]) {
+      expect(isValidModel(unmappedRetired)).toBe(false);
+      expect(getValidModelOrReplacement(unmappedRetired)).toBeUndefined();
+      expect(getValidModelOrDefault(unmappedRetired)).toBe(DEFAULT_MODEL);
     }
     expect(getValidModelOrReplacement("opencode-go/mimo-v2.5")).toBeUndefined();
     // Inherited object keys are not retired models.
@@ -526,8 +554,10 @@ describe("model utilities", () => {
     expect(getDefaultReasoningEffort("anthropic/claude-opus-4-8")).toBe("high");
     expect(getDefaultReasoningEffort("anthropic/claude-sonnet-5")).toBe("high");
     expect(getDefaultReasoningEffort("anthropic/claude-sonnet-5-5")).toBe("high");
+    expect(getDefaultReasoningEffort("anthropic/claude-sonnet-5-6")).toBe("high");
     expect(getDefaultReasoningEffort("anthropic/claude-opus-5")).toBe("high");
     expect(getDefaultReasoningEffort("anthropic/claude-opus-5-5")).toBe("high");
+    expect(getDefaultReasoningEffort("anthropic/claude-opus-5-6")).toBe("high");
     expect(getDefaultReasoningEffort("anthropic/claude-fable-5")).toBe("high");
     expect(getDefaultReasoningEffort("anthropic/claude-fable-5-1")).toBe("high");
     expect(getDefaultReasoningEffort("anthropic/claude-fable-5-2")).toBe("high");
@@ -572,6 +602,8 @@ describe("model utilities", () => {
     });
     for (const model of [
       "anthropic/claude-haiku-5-5",
+      "anthropic/claude-sonnet-5-6",
+      "anthropic/claude-opus-5-6",
       "anthropic/claude-fable-5-1",
       "anthropic/claude-fable-5-2",
     ]) {
@@ -604,7 +636,7 @@ describe("model utilities", () => {
       efforts: ["none", "low", "medium", "high", "xhigh", "max"],
       default: "medium",
     });
-    for (const model of ["openai/gpt-6.2-astra", "openai/gpt-6.2-sol"]) {
+    for (const model of ["openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "openai/gpt-6.3-astra"]) {
       expect(getReasoningConfig(model)).toEqual({
         efforts: ["low", "medium", "high", "xhigh", "max"],
         default: "medium",
@@ -644,6 +676,38 @@ describe("model utilities", () => {
         default: "high",
       });
     }
+    expect(getReasoningConfig("opencode/qwen3.8-omni-flash")).toEqual({
+      efforts: ["none", "low", "medium", "xhigh"],
+      default: undefined,
+    });
+    expect(getReasoningConfig("opencode/amazon-ergo-1.0")).toEqual({
+      efforts: ["low", "medium", "high", "xhigh", "max"],
+      default: undefined,
+    });
+    for (const model of [
+      "opencode/kimi-k3.1-pro-fast",
+      "opencode/glm-5.3-fast",
+      "opencode/deepseek-v4.1-flash-fast",
+      "opencode-go/glm-5.3-fast",
+      "opencode-go/kimi-k3.2-flash",
+      "opencode-go/kimi-k3.1-pro-fast",
+      "opencode-go/deepseek-v4.1-flash-fast",
+    ]) {
+      expect(getReasoningConfig(model)).toEqual({
+        efforts: ["low", "high", "max"],
+        default: undefined,
+      });
+    }
+    expect(getReasoningConfig("kimi-code-plan-global/k3.2-flash")).toBeUndefined();
+    expect(getReasoningConfig("opencode/minimax-m3.1-flash")).toEqual({
+      efforts: ["low", "medium", "high", "xhigh", "max"],
+      default: undefined,
+    });
+    expect(getReasoningConfig("opencode/hy4")).toEqual({
+      efforts: ["none", "high"],
+      default: undefined,
+    });
+    expect(getReasoningConfig("opencode/nemotron-3.5-super-vl")).toBeUndefined();
     expect(getReasoningConfig("opencode/minimax-m3")).toBeUndefined();
     expect(getReasoningConfig("opencode-go/longcat-2.5")).toBeUndefined();
   });
@@ -656,10 +720,14 @@ describe("model utilities", () => {
     expect(isValidReasoningEffort("anthropic/claude-sonnet-5", "xhigh")).toBe(true);
     expect(isValidReasoningEffort("anthropic/claude-sonnet-5-5", "max")).toBe(true);
     expect(isValidReasoningEffort("anthropic/claude-sonnet-5-5", "none")).toBe(false);
+    expect(isValidReasoningEffort("anthropic/claude-sonnet-5-6", "max")).toBe(true);
+    expect(isValidReasoningEffort("anthropic/claude-sonnet-5-6", "none")).toBe(false);
     expect(isValidReasoningEffort("anthropic/claude-opus-5", "xhigh")).toBe(true);
     expect(isValidReasoningEffort("anthropic/claude-opus-5", "none")).toBe(false);
     expect(isValidReasoningEffort("anthropic/claude-opus-5-5", "xhigh")).toBe(true);
     expect(isValidReasoningEffort("anthropic/claude-opus-5-5", "none")).toBe(false);
+    expect(isValidReasoningEffort("anthropic/claude-opus-5-6", "xhigh")).toBe(true);
+    expect(isValidReasoningEffort("anthropic/claude-opus-5-6", "none")).toBe(false);
     expect(isValidReasoningEffort("anthropic/claude-fable-5", "max")).toBe(true);
     expect(isValidReasoningEffort("anthropic/claude-fable-5-1", "max")).toBe(true);
     expect(isValidReasoningEffort("anthropic/claude-fable-5-1", "none")).toBe(false);
@@ -677,6 +745,8 @@ describe("model utilities", () => {
     expect(isValidReasoningEffort("openai/gpt-6.2-astra", "none")).toBe(false);
     expect(isValidReasoningEffort("openai/gpt-6.2-sol", "max")).toBe(true);
     expect(isValidReasoningEffort("openai/gpt-6.2-sol", "none")).toBe(false);
+    expect(isValidReasoningEffort("openai/gpt-6.3-astra", "max")).toBe(true);
+    expect(isValidReasoningEffort("openai/gpt-6.3-astra", "none")).toBe(false);
     expect(isValidReasoningEffort("openai/gpt-6-luna", "none")).toBe(true);
     expect(isValidReasoningEffort("openai/gpt-6-luna", "max")).toBe(true);
     expect(isValidReasoningEffort("openai/gpt-5.6-sol", "xhigh")).toBe(true);

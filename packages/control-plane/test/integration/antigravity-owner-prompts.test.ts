@@ -21,9 +21,10 @@ describe("Antigravity sessions accept prompts only from their owner", () => {
   beforeEach(async () => {
     await cleanD1Tables();
     await env.DB.prepare(
-      "INSERT OR REPLACE INTO model_preferences (id, enabled_models, updated_at) VALUES ('global', ?, ?)"
+      `INSERT INTO settings (setting_category, key, value_json, version, created_at, updated_at)
+       VALUES ('models', 'enabled_models', ?, 1, ?, ?)`
     )
-      .bind(JSON.stringify([TEST_MODELS.default]), Date.now())
+      .bind(JSON.stringify([TEST_MODELS.default]), Date.now(), Date.now())
       .run();
   });
 

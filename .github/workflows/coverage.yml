@@ -255,9 +255,9 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
-      - uses: astral-sh/setup-uv@v7.6.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: "0.9.7"
+          version: "0.14.0"
       - name: Enforce Python statement and branch coverage
         run: |
           for package in modal-infra sandbox-runtime; do

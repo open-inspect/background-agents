@@ -45,10 +45,16 @@ A review command starts the same review a review request does, under the same tr
 checks, and replaces an in-flight review of the PR. It exists because GitHub's API cannot request a
 review from a GitHub App, so an automation or agent that pushes a fix has no other way to ask for a
 fresh review. `/oi-review` needs no mention, which GitHub does not autocomplete for an App's bot
-login. The command must be the whole comment, and it only triggers the review: its text is not
-passed to the agent. A comment with anything else in it is not a command: with a mention, it is an
-ordinary `@mention` request, including `review` followed by more words; without one, the bot ignores
-it.
+login. The command must be the whole comment, apart from an optional trailing signature: a Markdown
+rule line (`---`, `***` or `___`) and anything after it, such as an agent's footer. It only triggers
+the review: the comment's text is not passed to the agent. A comment with anything else in it is not
+a command: with a mention, it is an ordinary `@mention` request, including `review` followed by more
+words; without one, the bot ignores it.
+
+The main App's own review command counts too. An automation that pushes a commit as the App, which
+can dismiss an approval under a stale-review rule, can use it to ask for a fresh review. The App's
+login must pass the same checks as any other sender (see
+[Automatic PR Reviews](#automatic-pr-reviews)).
 
 ---
 
@@ -238,7 +244,8 @@ existing session the way Slack thread replies do. The agent still reads the curr
 when it needs context.
 
 Comment-triggered actions only run on pull requests. Mentions on ordinary GitHub issues are ignored.
-Comments from the bot itself are also ignored so the bot does not respond to its own output.
+Comments from the bot itself are also ignored so the bot does not respond to its own output, except
+its own [review command](#supported-workflows).
 
 ### Team Routing for Mentions
 
@@ -444,8 +451,8 @@ Important limitations:
 - Auto-review skips draft PRs. An explicitly allowed App bot can trigger a self-review, which is
   comment-only unless a separate reviewer App submits it. Manual `@mention` triggers still pass the
   repository and user gates, then team routing and creation checks.
-- The bot ignores bot-authored comments, ordinary issue comments, and comments that do not mention
-  the bot.
+- The bot ignores its own comments other than a review command, ordinary issue comments, and
+  comments that neither mention the bot nor are a review command.
 - If the bot cannot load its GitHub integration settings, it fails closed and does not start direct
   bot sessions.
 - Review and `@mention` sessions never include personal memories; the control plane decides this
@@ -465,6 +472,19 @@ Important limitations:
 ---
 
 ## Troubleshooting
+
+### Webhook events never arrive, or Autofix ignores reviews
+
+Run **Check App configuration** under **Settings > Integrations > GitHub**. It compares the App's
+installation with the events and permissions the features you use need, and lists what is missing. A
+missing `pull_request_review` subscription is the usual reason Autofix never sees a review, such as
+one from Copilot, because GitHub then sends no review webhook at all. The check also flags a
+suspended or missing installation, an unset webhook URL, failing recent webhook deliveries, and
+credentials that GitHub rejects.
+
+Autofix **Exact third-party review bots** entries must equal the login GitHub's REST API reports,
+which ends in `[bot]` for an App, for example `copilot-pull-request-reviewer[bot]`, not `copilot`.
+The check warns about entries that cannot match.
 
 ### The bot does not respond to a PR
 

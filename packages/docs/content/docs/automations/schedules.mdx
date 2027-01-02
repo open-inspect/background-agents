@@ -61,7 +61,7 @@ Rules enforced when you save:
 
 - **15-minute minimum.** Expressions that fire more often than every 15 minutes, such as `*/5 * * * *`, are rejected with "Schedule interval must be at least 15 minutes". The check looks at the shortest gap between consecutive firings, so `0,1 * * * *` is rejected too.
 - **Five fields only.** Six-field expressions with a seconds column are not supported. The picker shows "Invalid cron expression. Use 5-field format (minute hour day month weekday)."
-- The **Create Automation** and **Save Changes** buttons stay disabled while the expression is invalid.
+- The **Create automation** and **Save changes** buttons stay disabled while the expression is invalid.
 
 ## Timezone
 
@@ -110,7 +110,7 @@ A transient outage can stop a scheduled run from starting, for example when its 
 
 ## Multi-repository schedules
 
-Schedule triggers are the only trigger type that fans out across multiple repositories and environments on every firing. Select up to 10 repositories and environments combined, and every firing fans out into one session per target, all launched concurrently. (GitHub Event triggers also accept up to 10 repositories, matching incoming events on any selected repository.) See [Multi-repository automations](/automations/multi-repository).
+Schedule automations fan out across multiple repositories and environments on every firing, as do on demand automations when you click **Trigger Now**. Select up to 10 repositories and environments combined, and every firing fans out into one session per target, all launched concurrently. (GitHub Event triggers also accept up to 250 repositories, matching incoming events on any selected repository.) See [Multi-repository automations](/automations/multi-repository).
 
 ## Troubleshooting
 

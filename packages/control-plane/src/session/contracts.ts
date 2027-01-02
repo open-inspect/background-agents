@@ -5,6 +5,7 @@
 
 import { z } from "zod";
 import { stepUsageSchema } from "@open-inspect/shared";
+import type { SandboxExpiryOutcome } from "../sandbox/lifecycle/ports";
 import { sessionEventSchema, sessionMessageSchema } from "@open-inspect/shared/types/sessions";
 
 /** SCM display fields forwarded from the authenticated route to the Session runtime. */
@@ -74,9 +75,17 @@ export const sessionTraceExportSchema = z.discriminatedUnion("ok", [
 ]);
 export type SessionTraceExport = z.infer<typeof sessionTraceExportSchema>;
 
-/** `GET /internal/prompt-request?clientRequestId=…` response. */
-export const promptRequestLookupSchema = z.object({ queued: z.boolean() });
+/** `prompt-request?clientRequestId=…` response: the message that request queued, or null. */
+export const promptRequestLookupSchema = z.object({ messageId: z.string().nullable() });
 export type PromptRequestLookup = z.infer<typeof promptRequestLookupSchema>;
+
+/** The outcome set of `/internal/expire-sandbox`; see `SandboxExpiryOutcome`. */
+export const sandboxExpiryOutcomeSchema = z.enum([
+  "expired",
+  "unreferenced",
+  "retained",
+  "in_use",
+]) satisfies z.ZodType<SandboxExpiryOutcome>;
 
 export const SessionInternalPaths = {
   init: "/internal/init",
@@ -104,7 +113,10 @@ export const SessionInternalPaths = {
   wsToken: "/internal/ws-token",
   archive: "/internal/archive",
   unarchive: "/internal/unarchive",
+  retireSandbox: "/internal/retire-sandbox",
+  resume: "/internal/resume",
   expireDraft: "/internal/expire-draft",
+  expireSandbox: "/internal/expire-sandbox",
   mcpContext: "/internal/mcp-context",
   mcpClose: "/internal/mcp-close",
   verifySandboxToken: "/internal/verify-sandbox-token",

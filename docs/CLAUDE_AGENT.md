@@ -81,7 +81,7 @@ session, the user's App Home model and reasoning effort, the Slack **Default mod
 `DEFAULT_MODEL`.
 
 Slack does not fall back to OpenCode. If the session's harness cannot run the resolved model, the
-bot creates no session and, after its "Starting work..." message, replies in the thread:
+bot creates no session and replies in the thread:
 
 > Model "openai/gpt-5.4" cannot run on the Claude Agent harness. Start your request with `!model`
 > and a model Claude Agent can run, or change your model or agent harness in the Slack app's Home
@@ -89,9 +89,9 @@ bot creates no session and, after its "Starting work..." message, replies in the
 
 App Home lists only models the user's harness can run. If the user's current model cannot run on it,
 the model picker shows "Choose a model" with no selection and says new requests are refused until a
-model is chosen. The App Home "Currently using" summary names the harness. The "Starting work..."
-acknowledgement never names the harness; it names the model and reasoning effort only when they
-differ from the user's App Home defaults.
+model is chosen. The App Home "Currently using" summary names the harness. The session's first plan
+message never names the harness; it names the model and reasoning effort only when they differ from
+the user's App Home defaults.
 
 When the workspace **Agent harness** is Claude Agent, a Slack **Default model** is required. The
 settings form disables **Save** until one is chosen, and the control plane rejects saving Claude
@@ -292,16 +292,17 @@ fix instead.
   primary's `AGENTS.md`, unless it has a root `CLAUDE.md`, reaches the agent through the system
   prompt as in a single-repository session. The other members with a checkout are passed as
   `--add-dir` (one without is skipped): their skills, commands and agents (and the `enabledPlugins`
-  and `extraKnownMarketplaces` keys of their settings) load at start, so the trust boundary above
-  covers every member. A member's skill named like one of the primary's is hidden by the primary's,
-  with no qualified name to reach it on the bundled Claude Code. The hooks and other settings in
-  their `settings.json` don't run (a plugin a member enables brings its own hooks), and their
-  `CLAUDE.md` files and `.claude/rules/` don't load on their own; the generated
-  `/workspace/AGENTS.md` points at them by absolute path. That file reaches the agent through the
-  system prompt and is excluded from Claude Code's native `AGENTS.md` loading (under both its path
-  and its resolved path), so it appears once. After a Bash `cd` outside the start directory and the
-  added directories, Claude Code returns the shell to the start directory for the next command; a
-  chained `cd /workspace && …` works.
+  key of their settings) load at start, so the trust boundary above covers every member. Their
+  `extraKnownMarketplaces` key doesn't: Claude Code reads it only when it has recorded trust for
+  that directory, and this harness never records any. A member's skill named like one of the
+  primary's is hidden by the primary's, with no qualified name to reach it on the bundled Claude
+  Code. The hooks and other settings in their `settings.json` don't run (a plugin a member enables
+  brings its own hooks), and their `CLAUDE.md` files and `.claude/rules/` don't load on their own;
+  the generated `/workspace/AGENTS.md` points at them by absolute path. That file reaches the agent
+  through the system prompt and is excluded from Claude Code's native `AGENTS.md` loading (under
+  both its path and its resolved path), so it appears once. After a Bash `cd` outside the start
+  directory and the added directories, Claude Code returns the shell to the start directory for the
+  next command; a chained `cd /workspace && …` works.
 - **Privacy.** The harness disables Claude Code's commit, pull request, and session-link
   attribution. It also disables nonessential Anthropic traffic, error reporting, feedback and
   surveys, and both Anthropic and OpenTelemetry usage telemetry. Model requests and Open-Inspect's

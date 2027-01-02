@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { describeAutomationSchedule } from "@/lib/automation-schedule";
-import { GITHUB_WEBHOOK_EVENT_CATALOG } from "@open-inspect/shared/triggers";
+import { GITHUB_WEBHOOK_EVENT_CATALOG, getGitHubCommand } from "@open-inspect/shared/triggers";
 import type { Automation, AutomationListItem } from "@open-inspect/shared/types/automations";
 import { AutomationStatusBadge } from "@/components/automations/automation-status-badge";
 import { ExecutionActivity } from "@/components/automations/execution-activity";
@@ -53,7 +53,14 @@ function describeTrigger(automation: Automation): string {
     return describeAutomationSchedule(automation);
   }
 
+  const command = getGitHubCommand(
+    automation.eventType,
+    automation.triggerConfig?.conditions ?? []
+  );
+  if (command !== null) return `GitHub command: ${command}`;
+
   const TRIGGER_LABELS: Record<string, string> = {
+    manual: "On demand",
     sentry: "Sentry alert",
     webhook: "Inbound webhook",
     github_event: "GitHub event",
@@ -277,11 +284,13 @@ export function AutomationsList({
                   </span>
                   <span className="hidden sm:inline">{describeTrigger(automation)}</span>
                 </span>
-                {automation.triggerType === "schedule" && automation.nextRunAt && (
-                  <span className="inline-flex items-center gap-1">
-                    Next: {formatFutureRelativeTime(automation.nextRunAt)}
-                  </span>
-                )}
+                {automation.triggerType === "schedule" &&
+                  automation.enabled &&
+                  automation.nextRunAt && (
+                    <span className="inline-flex items-center gap-1">
+                      Next: {formatFutureRelativeTime(automation.nextRunAt)}
+                    </span>
+                  )}
               </Link>
             </div>
           );

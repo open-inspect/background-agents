@@ -74,6 +74,7 @@ export function TerminalPanel({ url, token, onClose }: TerminalPanelProps) {
           src={authenticatedUrl}
           className="w-full h-full border-0"
           allow="clipboard-read; clipboard-write"
+          // react-doctor-disable-next-line react-doctor/iframe-missing-sandbox -- the frame loads the sandbox's ttyd tunnel host, never the dashboard origin, so allow-same-origin only keeps ttyd's own origin (its token fetch and WebSocket need it) and cannot reach this page.
           sandbox="allow-scripts allow-same-origin allow-popups"
           onLoad={() => setIsLoading(false)}
           onError={() => setHasError(true)}

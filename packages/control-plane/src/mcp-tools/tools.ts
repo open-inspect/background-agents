@@ -17,6 +17,7 @@ import {
   MAX_AUTOMATION_LIST_PAGE_SIZE,
   MAX_AUTOMATION_NAME_LENGTH,
   MAX_AUTOMATION_REPOSITORIES,
+  MAX_GITHUB_EVENT_AUTOMATION_REPOSITORIES,
   sentryClientSecretSchema,
   type CreateAutomationRequest,
 } from "@open-inspect/shared/types/automations";
@@ -473,6 +474,41 @@ export const TOOLS: ToolDefinition[] = [
       client.post(`/sessions/${encodeURIComponent(args.session_id)}/unarchive`, {}),
   }),
   defineTool({
+    name: "retire_session_sandbox",
+    scopes: ["sessions.read", "sessions.lifecycle"],
+    title: "Save and stop a session's sandbox",
+    readOnly: false,
+    destructive: true,
+    description:
+      "Save a session's work, stop its sandbox, and report whether the stop is confirmed. A " +
+      "prompt in progress is interrupted and ends unsuccessfully, and queued prompts wait until " +
+      "resume_session. Outcome stopped means nothing is running any more; stopping means it is " +
+      "still saving, so call again in about a minute. A 409 means the sandbox may still be " +
+      "running, and calling again tries again. If the work cannot be saved, or saving keeps " +
+      "failing for about 30 minutes, the sandbox is stopped anyway and changes since the last " +
+      "save are lost.",
+    inputSchema: { session_id: sessionId },
+    run: (client, args) =>
+      client.post(`/sessions/${encodeURIComponent(args.session_id)}/retire-sandbox`, {}),
+  }),
+  defineTool({
+    name: "resume_session",
+    scopes: ["sessions.read", "sessions.lifecycle"],
+    title: "Resume a paused session",
+    readOnly: false,
+    destructive: true,
+    description:
+      "Resume a session whose sandbox was saved and paused, as the web UI's Resume queued work " +
+      "button does: queued prompts then run from the saved state. An interrupted prompt is not " +
+      "run again, so send it again with send_prompt if it is still wanted. Outcome not_paused " +
+      "means there was nothing to resume. Refused with 409 for an archived or cancelled session, " +
+      "while the sandbox is still saving, and when a save failed, which a person must resolve in " +
+      "the web UI.",
+    inputSchema: { session_id: sessionId },
+    run: (client, args) =>
+      client.post(`/sessions/${encodeURIComponent(args.session_id)}/resume`, {}),
+  }),
+  defineTool({
     name: "rename_session",
     scopes: ["sessions.read", "sessions.lifecycle"],
     title: "Rename a session",
@@ -713,7 +749,10 @@ export const TOOLS: ToolDefinition[] = [
         .describe("The prompt every run of this automation executes"),
       trigger_type: automationTriggerTypeSchema
         .optional()
-        .describe("What starts a run. Defaults to schedule."),
+        .describe(
+          "What starts a run. Defaults to schedule. manual means on demand: no automatic " +
+            "trigger, runs start only through trigger_automation or the dashboard."
+        ),
       schedule_cron: z
         .string()
         .min(1)
@@ -759,12 +798,13 @@ export const TOOLS: ToolDefinition[] = [
               .describe("Branch each run starts from. Defaults to the repository's own default."),
           })
         )
-        .max(MAX_AUTOMATION_REPOSITORIES)
+        .max(MAX_GITHUB_EVENT_AUTOMATION_REPOSITORIES)
         .optional()
         .describe(
-          "Repositories to run against. A github_event trigger takes one or more (matching " +
-            "events on any selected repository); a linear_event trigger takes one; fanning out " +
-            "over several targets on a timer requires a schedule trigger."
+          "Repositories to run against. A github_event trigger takes one or more, up to " +
+            `${MAX_GITHUB_EVENT_AUTOMATION_REPOSITORIES} (matching events on any selected ` +
+            "repository); a linear_event trigger takes one; fanning out over several targets " +
+            `requires a schedule or manual trigger, up to ${MAX_AUTOMATION_REPOSITORIES}.`
         ),
       environment_ids: z
         .array(z.string().min(1))

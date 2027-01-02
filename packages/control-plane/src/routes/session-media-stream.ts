@@ -2,7 +2,11 @@ import { Hono } from "hono";
 import { admit } from "../routing/admit";
 import type { ControlPlaneHonoEnv } from "../routing/hono-env";
 import { createLogger } from "../logger";
-import { isSupportedScreenshotMimeType, isSupportedVideoMimeType } from "../media";
+import {
+  isSessionMediaObjectKey,
+  isSupportedScreenshotMimeType,
+  isSupportedVideoMimeType,
+} from "../media";
 import type { NormalizedArtifactResponse } from "../session/artifacts";
 import type { ObjectStorageMetadata } from "../storage/object-storage";
 import type { Env } from "../types";
@@ -68,6 +72,16 @@ export async function handleMediaGet(
   const artifact = await getSessionArtifactFromRuntime(sessionId, artifactId, ctx);
   if (artifact instanceof Response) return artifact;
   if (!artifact || (artifact.type !== "screenshot" && artifact.type !== "video") || !artifact.url) {
+    return error("Media artifact not found", 404);
+  }
+  // Access was checked for this session, so serve only this session's own media.
+  if (!isSessionMediaObjectKey(sessionId, artifact.url)) {
+    logger.warn("media.stream.foreign_object_key", {
+      session_id: sessionId,
+      artifact_id: artifactId,
+      request_id: ctx.request_id,
+      trace_id: ctx.trace_id,
+    });
     return error("Media artifact not found", 404);
   }
   const rangeHeader = request.headers.get("Range");
@@ -147,6 +161,8 @@ sessionMediaStreamRoutes.get(
     authorization: requireSession("read", {
       actorlessGrants: [{ service: "slack-bot" }],
     }),
+    // Uploading media stays closed to tokens.
+    personalAccessTokens: "accept",
   }),
   (c) => dispatchSession(c, handleMediaGet)
 );

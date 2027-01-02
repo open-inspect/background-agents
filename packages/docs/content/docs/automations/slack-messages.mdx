@@ -30,7 +30,7 @@ flowchart TB
     mention -->|No| conditions{"Slack Channel, Message Text, and Slack User conditions pass?"}
     conditions -->|No| nothing["Nothing happens"]
     conditions -->|Yes| run["Run starts, eyes reaction on the message"]
-    run --> session["Session: instructions, then the message context block"]
+    run --> session["Session: instructions plus the message context block"]
     session --> reply{"Final message is NO_REPLY?"}
     reply -->|No| posted["Response posted in the thread"]
     reply -->|Yes| cleared["Reaction cleared, nothing posted"]
@@ -96,7 +96,7 @@ The thread is fetched only after a run is admitted, so unmatched messages, threa
 
 ## What the agent receives
 
-The prompt is your instructions, then a context block, then a guardrail line. The block says which channel and author (a user or a bot) the message came from, includes a permalink when Slack returns one, includes any thread history, and wraps the message text in a `user_content` tag.
+The prompt is your instructions, then a context block, then a guardrail line. If your instructions contain `{{context}}`, the block goes there instead; see [Placing event details in the prompt](/automations#placing-event-details-in-the-prompt). The block says which channel and author (a user or a bot) the message came from, includes a permalink when Slack returns one, includes any thread history, and wraps the message text in a `user_content` tag.
 
 ## Run feedback
 

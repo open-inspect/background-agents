@@ -1,3 +1,4 @@
+import { composeEventlessAutomationPrompt } from "./event-prompt";
 import type { FirstPromptInput } from "./launch-contracts";
 import type {
   AutomationCallbackContext,
@@ -82,7 +83,7 @@ export async function isSessionPromptRequestQueued(
     `?clientRequestId=${encodeURIComponent(clientRequestId)}`
   );
   if (!response.ok) throw new Error(`Prompt request lookup failed with status ${response.status}`);
-  return promptRequestLookupSchema.parse(await response.json()).queued;
+  return promptRequestLookupSchema.parse(await response.json()).messageId !== null;
 }
 
 async function rejectionCode(response: Response): Promise<string | null> {
@@ -112,7 +113,7 @@ export async function enqueueAutomationFirstPrompt(
     env,
     sessionId,
     {
-      content: instructionsOverride ?? automation.instructions,
+      content: instructionsOverride ?? composeEventlessAutomationPrompt(automation.instructions),
       authorId: executionPrincipal.participantUserId,
       canonicalUserId: executionPrincipal.platformUserId,
       source: "automation",

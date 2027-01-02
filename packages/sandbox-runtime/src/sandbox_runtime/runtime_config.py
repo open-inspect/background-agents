@@ -215,7 +215,7 @@ class RuntimeConfig:
     def opencode_config(self) -> OpenCodeConfig:
         return OpenCodeConfig(
             provider=str(self.session_config.get("provider") or "anthropic"),
-            model=str(self.session_config.get("model") or "claude-sonnet-5-5"),
+            model=str(self.session_config.get("model") or "claude-sonnet-5-6"),
             mcp_servers=self._mcp_servers(),
             has_repository=self.has_repository,
             workspace_path=self.workspace_path,

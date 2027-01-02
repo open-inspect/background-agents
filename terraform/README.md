@@ -583,6 +583,9 @@ curl https://open-inspect-control-plane-prod.<subdomain>.workers.dev/health
 # 2. Sandbox backend health check
 # Modal exposes a health endpoint. Prefer the exact URL from terraform output verification_commands.
 # Manual form: https://<workspace>[-<modal_environment_web_suffix>]--open-inspect-api-health.modal.run
+# Modal shortens a host label (everything before `.modal.run`) over 63 characters to
+# its first 56 characters, "-", and the first 6 hex characters of its SHA-256, so
+# for long names use the terraform output instead of this manual form.
 MODAL_WORKSPACE_SLUG="<workspace>" # or "<workspace>-<modal_environment_web_suffix>"
 curl https://${MODAL_WORKSPACE_SLUG}--open-inspect-api-health.modal.run
 # Daytona, Vercel, E2B and Boat use their provider APIs directly, so there is no Open-Inspect shim health URL.

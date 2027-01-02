@@ -118,6 +118,18 @@
       "import": "./dist/types/github-identity.js",
       "types": "./dist/types/github-identity.d.ts"
     },
+    "./github-app-requirements": {
+      "import": "./dist/github-app-requirements.js",
+      "types": "./dist/github-app-requirements.d.ts"
+    },
+    "./types/github-app-configuration": {
+      "import": "./dist/types/github-app-configuration.js",
+      "types": "./dist/types/github-app-configuration.d.ts"
+    },
+    "./types/github-organization-membership": {
+      "import": "./dist/types/github-organization-membership.js",
+      "types": "./dist/types/github-organization-membership.d.ts"
+    },
     "./types/github-autofix": {
       "import": "./dist/types/github-autofix.js",
       "types": "./dist/types/github-autofix.d.ts"
@@ -282,14 +294,14 @@
     "generate:memory-contract": "UPDATE_MEMORY_CONTRACT=1 vitest run src/memory-tools.test.ts"
   },
   "devDependencies": {
-    "@octokit/webhooks": "^14.3.0",
+    "@octokit/webhooks": "^14.4.0",
     "@vitest/coverage-v8": "^5.1.0",
-    "oxc-parser": "^0.160.0",
-    "typescript": "^7.0.2",
+    "oxc-parser": "^0.164.0",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.0"
   },
   "dependencies": {
-    "cron-parser": "^5.10.6",
+    "cron-parser": "^5.11.0",
     "zod": "^4.6.7"
   }
 }

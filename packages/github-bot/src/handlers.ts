@@ -217,13 +217,17 @@ export async function handleIssueComment(
     return { outcome: "skipped", skip_reason: "no_mention" };
   }
 
+  // Checked before the self-comment guard, so the bot's own command counts: a commit pushed as the
+  // App can dismiss an approval, and this is how the App asks for a fresh review. It cannot loop on
+  // its own output, because a review session is told to submit a PR review and no comments. The
+  // App's login still has to pass the trigger-user gate in `startSession`.
+  if (reviewCommand) {
+    return handleReviewCommand(env, log, payload, traceId);
+  }
+
   if (isBotLogin(sender.login, env.GITHUB_BOT_USERNAME)) {
     log.debug("handler.self_comment_ignored", { trace_id: traceId });
     return { outcome: "skipped", skip_reason: "self_comment" };
-  }
-
-  if (reviewCommand) {
-    return handleReviewCommand(env, log, payload, traceId);
   }
 
   const inlineFlags = parseInlinePromptFlags(

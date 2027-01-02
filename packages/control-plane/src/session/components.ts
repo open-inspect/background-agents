@@ -418,7 +418,6 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
 
   const scheduler = createScheduler(db, env, backgroundTasks);
   const callbackService = new CallbackNotificationService({
-    repository: sessionCoreRepository,
     messageRepository,
     slackPostScope: {
       getSession: (sessionId) => sessionIndexStore.get(sessionId),
@@ -860,6 +859,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     sessionCoreRepository,
     sandboxRepository,
     messageRepository,
+    listPromptQueue: () => messageQueue.listPromptQueue(),
     artifactRepository,
     messageService,
     eventStream,
@@ -976,7 +976,10 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     budget: (request) => sessionBudgetHandler.update(request),
     archive: () => sessionLifecycleHandler.archive(),
     unarchive: () => sessionLifecycleHandler.unarchive(),
+    retireSandbox: () => sessionLifecycleHandler.retireSandbox(),
+    resume: () => sessionLifecycleHandler.resume(),
     expireDraft: () => sessionLifecycleHandler.expireDraft(),
+    expireSandbox: (request) => sessionLifecycleHandler.expireSandbox(request),
     mcpContext: (request) => mcpContext.handle(request),
     mcpClose: (request) => mcpContext.close(request),
     verifySandboxToken: (request, _url, requestLog) =>
@@ -1194,6 +1197,7 @@ function createLifecycleManager(deps: LifecycleManagerDeps): SandboxLifecycleMan
     getSessionId,
     inactivity: { ...DEFAULT_LIFECYCLE_CONFIG.inactivity, ...timeouts.inactivity },
     bootBudget: timeouts.bootBudget,
+    retention: timeouts.retention,
     mcpServerLookup,
     slackAgentNotifyLookup,
     recordWarning: deps.recordWarning,

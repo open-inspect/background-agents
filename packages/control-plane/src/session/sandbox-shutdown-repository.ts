@@ -44,6 +44,8 @@ const stateSchema = sandboxShutdownSchema
     providerObjectId: z.string().nullable(),
     // Proof about the current source, not the artifact's original source.
     sourceRetired: z.boolean().optional(),
+    /** The generation before this one was saved without its stop being confirmed. */
+    priorStopUnconfirmed: z.boolean().optional(),
     lifetimeKind: z.enum(["finite", "none", "unknown"]),
     lifetimeSource: z.enum(["provider", "conservative_start_bound"]).optional(),
     protocolVersion: z.literal(1).optional(),
@@ -62,6 +64,8 @@ const stateSchema = sandboxShutdownSchema
     captureFailure: z.boolean().optional(),
     /** A durably claimed discard; no other recovery may act while it is set. */
     discarding: z.string().optional(),
+    /** The state was deleted when its retention ended; the next startup says so. */
+    retentionEnded: z.boolean().optional(),
     operationId: z.string().optional(),
     messageId: z.string().optional(),
     stopByMs: z.number().optional(),

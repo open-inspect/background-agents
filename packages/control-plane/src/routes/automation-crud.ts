@@ -17,6 +17,7 @@ import {
 import type { AutomationTriggerType } from "@open-inspect/shared/triggers";
 import {
   DEFAULT_AUTOMATION_MAX_CONCURRENT_RUNS,
+  hasAutomationInstructionText,
   MAX_AUTOMATION_INSTRUCTIONS_LENGTH,
   MAX_AUTOMATION_NAME_LENGTH,
   updateAutomationRequestSchema,
@@ -79,6 +80,7 @@ import { getProviderConnections } from "../model-providers/connection-status";
 import {
   AUTOMATION_READ,
   AUTOMATION_MANAGE,
+  AUTOMATION_MANAGE_POLICY,
   admittedAutomation,
   hydrateAutomationResponse,
 } from "./automation-shared";
@@ -136,6 +138,14 @@ function exceedsSerializedConcurrency(maxConcurrentRuns: number | undefined): bo
 const COMMIT_STATUS_PR_EVENTS_ONLY_ERROR =
   "commitStatusContext is only valid for GitHub PR Opened, PR Updated and PR Ready for Review triggers";
 
+/** Trigger Now and scheduled runs drop {{context}}, so instructions need text besides it. */
+const INSTRUCTIONS_CONTEXT_ONLY_ERROR = "instructions need text besides {{context}}";
+
+/** Whether a trigger type fires on events, and so may carry an event type and trigger config. */
+function triggerTypeHasEvents(triggerType: AutomationTriggerType): boolean {
+  return triggerType !== "schedule" && triggerType !== "manual";
+}
+
 function commitStatusAllowed(
   triggerType: AutomationTriggerType,
   eventType: string | null | undefined
@@ -179,6 +189,9 @@ async function handleCreateAutomation(
   ) {
     return error("instructions is required", 400);
   }
+  if (!hasAutomationInstructionText(body.instructions)) {
+    return error(INSTRUCTIONS_CONTEXT_ONLY_ERROR, 400);
+  }
   if (body.instructions.length > MAX_AUTOMATION_INSTRUCTIONS_LENGTH) {
     return error(
       `instructions must be at most ${MAX_AUTOMATION_INSTRUCTIONS_LENGTH} characters`,
@@ -211,6 +224,7 @@ async function handleCreateAutomation(
     "github_event",
     "linear_event",
     "slack_event",
+    "manual",
   ];
   if (!validTriggerTypes.includes(triggerType)) {
     return error(`triggerType must be one of: ${validTriggerTypes.join(", ")}`, 400);
@@ -292,6 +306,9 @@ async function handleCreateAutomation(
     }
   }
 
+  if (triggerType === "manual" && (body.eventType !== undefined || body.triggerConfig)) {
+    return error("On demand automations take no eventType or triggerConfig", 400);
+  }
   const eventTypeError = getTriggerEventTypeError(triggerType, body.eventType);
   if (eventTypeError) return error(eventTypeError, 400);
   if (body.commitStatusContext && !commitStatusAllowed(triggerType, body.eventType)) {
@@ -558,8 +575,8 @@ async function handleUpdateAutomation(
   const { triggerType: existingTriggerType, triggerConfig: existingTriggerConfig } =
     existingTriggerFields;
 
-  if (body.triggerConfig !== undefined && existingTriggerType === "schedule") {
-    return error("Cannot set triggerConfig on schedule automations", 400);
+  if (body.triggerConfig !== undefined && !triggerTypeHasEvents(existingTriggerType)) {
+    return error(`Cannot set triggerConfig on ${existingTriggerType} automations`, 400);
   }
   if (body.maxRetries && existingTriggerType !== "schedule") {
     return error(MAX_RETRIES_SCHEDULE_ONLY_ERROR, 400);
@@ -604,6 +621,9 @@ async function handleUpdateAutomation(
   if (body.instructions !== undefined) {
     if (typeof body.instructions !== "string" || body.instructions.trim().length === 0) {
       return error("instructions cannot be empty", 400);
+    }
+    if (!hasAutomationInstructionText(body.instructions)) {
+      return error(INSTRUCTIONS_CONTEXT_ONLY_ERROR, 400);
     }
     if (body.instructions.length > MAX_AUTOMATION_INSTRUCTIONS_LENGTH) {
       return error(
@@ -837,8 +857,8 @@ async function handleUpdateAutomation(
 
   // Update event type — only for non-schedule types
   if (body.eventType !== undefined) {
-    if (existingTriggerType === "schedule") {
-      return error("Cannot set eventType on schedule automations", 400);
+    if (!triggerTypeHasEvents(existingTriggerType)) {
+      return error(`Cannot set eventType on ${existingTriggerType} automations`, 400);
     }
     updateFields.event_type = body.eventType;
   }
@@ -1034,8 +1054,20 @@ automationCrudRoutes.post(
 automationCrudRoutes.get("/automations/:id", AUTOMATION_READ, (c) =>
   dispatch(c, handleGetAutomation)
 );
-automationCrudRoutes.put("/automations/:id", AUTOMATION_MANAGE, (c) =>
-  dispatch(c, handleUpdateAutomation)
+automationCrudRoutes.put(
+  "/automations/:id",
+  admit({
+    ...AUTOMATION_MANAGE_POLICY,
+    // An edit decides what later runs do, so a token needs every permission a run can use. Both
+    // target permissions are required whatever the automation targets now: a concurrent edit may
+    // change its targets before this one is written.
+    // Deleting, pausing, reassigning, and rotating keys stay closed to tokens.
+    personalAccessTokens: {
+      accept: true,
+      requires: ["sessions.create", "repositories.use", "environments.use"],
+    },
+  }),
+  (c) => dispatch(c, handleUpdateAutomation)
 );
 automationCrudRoutes.delete("/automations/:id", AUTOMATION_MANAGE, (c) =>
   dispatch(c, handleDeleteAutomation)

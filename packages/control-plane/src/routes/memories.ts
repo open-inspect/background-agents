@@ -25,6 +25,7 @@ import { createMemoryManagementPolicy } from "../authorization/memory-access-fac
 import { EnvironmentStore } from "../db/environments";
 import { MemoryPreferenceStore } from "../db/memory-preferences";
 import { MemoryRecordStore } from "../db/memory-records";
+import { SettingTargetMissingError } from "../db/settings-store";
 import { TeamMembershipStore } from "../db/team-memberships";
 import { toMemoryDto, toSelectionSummary } from "../memory/dto";
 import { MEMORY_NOT_FOUND, MemoryError } from "../memory/errors";
@@ -343,9 +344,13 @@ async function getPreferences(
 /** Save the owner default for future sessions; existing sessions are unchanged. */
 async function setPreferences(request: Request, _env: Env, _params: object, ctx: UserRouteContext) {
   const body = await parseBody(request, memoryPreferencesSchema, "Invalid memory preferences");
-  return body instanceof Response
-    ? body
-    : json(await new MemoryPreferenceStore(ctx.db).set(ctx.principal.userId, body));
+  if (body instanceof Response) return body;
+  try {
+    return json(await new MemoryPreferenceStore(ctx.db).set(ctx.principal.userId, body));
+  } catch (e) {
+    if (e instanceof SettingTargetMissingError) return error("User not found", 404);
+    throw e;
+  }
 }
 
 export const memoryRoutes = new Hono<ControlPlaneHonoEnv>();

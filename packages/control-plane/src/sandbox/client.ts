@@ -7,6 +7,7 @@
 
 import type { HarnessId } from "@open-inspect/shared/harnesses";
 import { generateInternalToken } from "@open-inspect/shared/auth";
+import { sha256Hex } from "@open-inspect/shared/service-auth";
 import type { ImageBuildScopeKind } from "@open-inspect/shared/types/image-builds";
 import type {
   McpServerConfig,
@@ -120,11 +121,23 @@ export function buildModalWorkspaceSlug(workspace: string, environmentWebSuffix 
   return environmentWebSuffix === "" ? workspace : `${workspace}-${environmentWebSuffix}`;
 }
 
+/** A DNS label holds at most this many characters. */
+const MAX_DNS_LABEL_LENGTH = 63;
+const SHORTENED_LABEL_PREFIX_LENGTH = 56;
+const SHORTENED_LABEL_HASH_LENGTH = 6;
+
 /**
- * Construct the Modal base URL from workspace and environment web suffix.
+ * Apply Modal's rule for over-long web endpoint labels.
+ *
+ * `label` is the whole host label (`<source>--<app>-<function>`). Modal serves a label of more
+ * than 63 characters at `label[:56] + "-" + sha256(label).hex()[:6]`; the unshortened host does
+ * not resolve.
+ * See https://modal.com/docs/guide/webhook-urls#truncation
  */
-function getModalBaseUrl(workspace: string, environmentWebSuffix?: string): string {
-  return `https://${buildModalWorkspaceSlug(workspace, environmentWebSuffix)}--${MODAL_APP_NAME}`;
+export async function shortenModalEndpointLabel(label: string): Promise<string> {
+  if (label.length <= MAX_DNS_LABEL_LENGTH) return label;
+  const hash = await sha256Hex(label);
+  return `${label.slice(0, SHORTENED_LABEL_PREFIX_LENGTH)}-${hash.slice(0, SHORTENED_LABEL_HASH_LENGTH)}`;
 }
 
 /**
@@ -135,14 +148,17 @@ function getModalBaseUrl(workspace: string, environmentWebSuffix?: string): stri
  * path carries the same function names, which is how the other providers'
  * `*_API_URL` settings work and what a proxy or a stand-in server needs.
  */
-function modalEndpointUrl(
+async function modalEndpointUrl(
   functionName: string,
   workspace: string,
   environmentWebSuffix: string | undefined,
   apiUrl: string | undefined
-): string {
+): Promise<string> {
   if (apiUrl) return `${apiUrl.replace(/\/+$/, "")}/${functionName}`;
-  return `${getModalBaseUrl(workspace, environmentWebSuffix)}-${functionName}.modal.run`;
+  // Modal normalizes the source to lowercase before it shortens and hashes the label.
+  const source = buildModalWorkspaceSlug(workspace, environmentWebSuffix).toLowerCase();
+  const label = await shortenModalEndpointLabel(`${source}--${MODAL_APP_NAME}-${functionName}`);
+  return `https://${label}.modal.run`;
 }
 
 /**
@@ -332,11 +348,31 @@ export class ModalApiError extends Error {
   constructor(
     message: string,
     public readonly status: number,
-    public readonly detail?: string
+    public readonly detail?: string,
+    public readonly responseText?: string
   ) {
     super(message);
     this.name = "ModalApiError";
   }
+}
+
+/** Cloudflare's own refusal page: `error code: 1016`, or `Error 1016` in its HTML form. */
+const CLOUDFLARE_EDGE_ERROR_PATTERN = /\berror(?: code:?)?\s*1\d{3}\b/i;
+
+/**
+ * Whether Modal's function provably never received the request.
+ *
+ * Cloudflare answers HTTP 530 together with a 1xxx error code for failures it raises itself,
+ * such as an origin hostname that does not resolve, so nothing was forwarded. Every other
+ * failure (timeouts, lost responses, other 5xx) can leave the function running and is not
+ * covered.
+ */
+export function isModalRequestUndelivered(error: unknown): error is ModalApiError {
+  return (
+    error instanceof ModalApiError &&
+    error.status === 530 &&
+    CLOUDFLARE_EDGE_ERROR_PATTERN.test(error.responseText ?? "")
+  );
 }
 
 /**
@@ -366,16 +402,10 @@ export class ModalVmStartupError extends Error {
  * Requires MODAL_API_SECRET for authentication and MODAL_WORKSPACE for URL construction.
  */
 export class ModalClient {
-  private createSandboxUrl: string;
-  private snapshotSandboxUrl: string;
-  private snapshotVmSandboxUrl: string;
-  private snapshotBuildSandboxUrl: string;
-  private restoreSandboxUrl: string;
-  private resolveVmSandboxUrl: string;
-  private stopSandboxUrl: string;
-  private createImageBuildSandboxUrl: string;
-  private startImageBuildSandboxUrl: string;
-  private terminateImageBuildSandboxUrl: string;
+  private endpointUrls = new Map<string, Promise<string>>();
+  private workspace: string;
+  private environmentWebSuffix: string | undefined;
+  private apiUrl: string | undefined;
   private secret: string;
 
   private async postJson<T>(
@@ -423,7 +453,8 @@ export class ModalClient {
             throw new ModalApiError(
               `Modal API error: ${response.status} ${text}`,
               response.status,
-              detail
+              detail,
+              text
             );
           }
           return parseModalApiResponse(schema, await response.json());
@@ -457,18 +488,18 @@ export class ModalClient {
       throw new Error("ModalClient requires MODAL_WORKSPACE for URL construction");
     }
     this.secret = secret;
-    const url = (functionName: string) =>
-      modalEndpointUrl(functionName, workspace, environmentWebSuffix, apiUrl);
-    this.createSandboxUrl = url("api-create-sandbox");
-    this.snapshotSandboxUrl = url("api-snapshot-sandbox");
-    this.snapshotVmSandboxUrl = url("api-snapshot-vm-sandbox");
-    this.snapshotBuildSandboxUrl = url("api-snapshot-build-sandbox");
-    this.restoreSandboxUrl = url("api-restore-sandbox");
-    this.resolveVmSandboxUrl = url("api-resolve-vm-sandbox");
-    this.stopSandboxUrl = url("api-stop-sandbox");
-    this.createImageBuildSandboxUrl = url("api-create-build-sandbox");
-    this.startImageBuildSandboxUrl = url("api-start-build-sandbox");
-    this.terminateImageBuildSandboxUrl = url("api-terminate-build-sandbox");
+    this.workspace = workspace;
+    this.environmentWebSuffix = environmentWebSuffix;
+    this.apiUrl = apiUrl;
+  }
+
+  private endpointUrl(functionName: string): Promise<string> {
+    let url = this.endpointUrls.get(functionName);
+    if (!url) {
+      url = modalEndpointUrl(functionName, this.workspace, this.environmentWebSuffix, this.apiUrl);
+      this.endpointUrls.set(functionName, url);
+    }
+    return url;
   }
 
   /**
@@ -501,7 +532,7 @@ export class ModalClient {
 
     try {
       const result = await this.postJson(
-        this.createSandboxUrl,
+        await this.endpointUrl("api-create-sandbox"),
         endpoint,
         MODAL_SANDBOX_START_REQUEST_DEADLINE_MS,
         {
@@ -516,7 +547,7 @@ export class ModalClient {
           agent_session_id: request.agentSessionId || null,
           harness: request.harness,
           provider: request.provider || "anthropic",
-          model: request.model || "claude-sonnet-5-5",
+          model: request.model || "claude-sonnet-5-6",
           user_env_vars: request.userEnvVars || null,
           repo_image_id: request.prebuiltImageId || null,
           repo_image_sha: request.prebuiltImageSha || null,
@@ -587,7 +618,7 @@ export class ModalClient {
 
     try {
       const result = await this.postJson(
-        this.restoreSandboxUrl,
+        await this.endpointUrl("api-restore-sandbox"),
         endpoint,
         MODAL_SANDBOX_START_REQUEST_DEADLINE_MS,
         {
@@ -648,7 +679,7 @@ export class ModalClient {
     correlation?: CorrelationContext
   ): Promise<ResolveVmSandboxResponse> {
     const result = await this.postJson(
-      this.resolveVmSandboxUrl,
+      await this.endpointUrl("api-resolve-vm-sandbox"),
       "resolveVmSandbox",
       MODAL_SANDBOX_START_REQUEST_DEADLINE_MS,
       { session_id: request.sessionId, sandbox_id: request.sandboxId },
@@ -682,7 +713,9 @@ export class ModalClient {
 
     try {
       const result = await this.postJson(
-        request.sandboxBackend === "modal-vm" ? this.snapshotVmSandboxUrl : this.snapshotSandboxUrl,
+        await this.endpointUrl(
+          request.sandboxBackend === "modal-vm" ? "api-snapshot-vm-sandbox" : "api-snapshot-sandbox"
+        ),
         endpoint,
         request.deadlineAtMs === undefined
           ? MODAL_SNAPSHOT_REQUEST_DEADLINE_MS
@@ -723,7 +756,7 @@ export class ModalClient {
 
   async stopSandbox(request: StopSandboxRequest, correlation?: CorrelationContext): Promise<void> {
     await this.postJson(
-      this.stopSandboxUrl,
+      await this.endpointUrl("api-stop-sandbox"),
       "stopSandbox",
       MODAL_CLEANUP_REQUEST_DEADLINE_MS,
       { sandbox_id: request.providerObjectId },
@@ -748,7 +781,7 @@ export class ModalClient {
 
     try {
       const result = await this.postJson(
-        this.snapshotBuildSandboxUrl,
+        await this.endpointUrl("api-snapshot-build-sandbox"),
         endpoint,
         MODAL_SNAPSHOT_REQUEST_DEADLINE_MS,
         {
@@ -788,7 +821,7 @@ export class ModalClient {
 
     try {
       const result = await this.postJson(
-        this.createImageBuildSandboxUrl,
+        await this.endpointUrl("api-create-build-sandbox"),
         endpoint,
         MODAL_SANDBOX_START_REQUEST_DEADLINE_MS,
         {
@@ -839,7 +872,7 @@ export class ModalClient {
     correlation?: CorrelationContext
   ): Promise<void> {
     await this.postImageBuildOperation(
-      this.startImageBuildSandboxUrl,
+      await this.endpointUrl("api-start-build-sandbox"),
       "startImageBuildSandbox",
       MODAL_SANDBOX_START_REQUEST_DEADLINE_MS,
       request,
@@ -857,7 +890,7 @@ export class ModalClient {
     correlation?: CorrelationContext
   ): Promise<void> {
     await this.postImageBuildOperation(
-      this.terminateImageBuildSandboxUrl,
+      await this.endpointUrl("api-terminate-build-sandbox"),
       "terminateImageBuildSandbox",
       MODAL_CLEANUP_REQUEST_DEADLINE_MS,
       request,

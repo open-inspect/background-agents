@@ -8,6 +8,7 @@ import {
 import {
   extractOpenAIAccountId,
   extractOpenAIAccountProfile,
+  extractOpenAIUserId,
   openAIAccessTokenLifetimeMs,
   refreshOpenAIToken,
   OpenAITokenRefreshError,
@@ -73,6 +74,7 @@ export class OpenAIModelProviderAccountAdapter implements ModelProviderAccountAd
     return {
       credential: result.credential,
       externalAccountId: result.externalAccountId,
+      ...(result.externalUserId ? { externalUserId: result.externalUserId } : {}),
       accessTokenExpiresAt: result.accessTokenExpiresAt,
       ...(result.metadata ? { metadata: result.metadata } : {}),
     };
@@ -103,6 +105,7 @@ export class OpenAIModelProviderAccountAdapter implements ModelProviderAccountAd
       }
       const accessTokenExpiresAt = now + openAIAccessTokenLifetimeMs(tokens.expires_in);
       const accountId = extractOpenAIAccountId(tokens);
+      const externalUserId = extractOpenAIUserId(tokens);
       const metadata = extractOpenAIAccountProfile(tokens);
       return {
         credential: {
@@ -114,6 +117,7 @@ export class OpenAIModelProviderAccountAdapter implements ModelProviderAccountAd
         accessToken: tokens.access_token,
         accessTokenExpiresAt,
         externalAccountId: accountId,
+        ...(externalUserId ? { externalUserId } : {}),
         ...(metadata ? { metadata } : {}),
       };
     } catch (error) {

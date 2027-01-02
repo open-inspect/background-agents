@@ -79,6 +79,24 @@ Saved state and source retirement are separate facts. Successful shutdown requir
 evidence for an old execution cannot prove that a later, ambiguously invoked restore created no new
 execution.
 
+`stopConfirmed` in the public projection states retirement for the current generation only. It is
+set by a completed shutdown, a discard whose source was stopped, or a requested stop, and a new
+generation starts without it. It is not derived from the session's processing or sandbox status,
+which can change before the provider confirms anything.
+
+### A requested stop
+
+`POST /sessions/:id/retire-sandbox` runs the graceful shutdown with queued work paused. On a sandbox
+already held by a failed save it waits for the automatic retries, then stops the source, keeping any
+existing recovery point. Unsaved changes are lost only when no further save is possible, and the
+record then stays held rather than becoming `saved`: restoring the older recovery point gives that
+work up, so it remains a person's choice. A stopped sandbox that is itself the recovery point is
+never destroyed.
+
+A stop is reported as confirmed only on evidence about the current source. The handle left by an
+interrupted restore may name the source it replaced, so it is not accepted. Neither is a provider
+accepting the request (`stopPending`): repeating the call asks again until the stop has finished.
+
 ### Continuation is a session policy, not checkpoint cleanup
 
 If shutdown interrupts an active prompt, terminalize that prompt once using the existing failure
@@ -87,6 +105,13 @@ reconnects, alarms, new prompts, and runtime readiness do not clear it. The user
 authorize resume before queued work may restore and continue. Never automatically replay the
 interrupted prompt; restoring files cannot roll back external effects or establish that a partially
 completed task is safe to repeat.
+
+That authorization may come from a person in the web UI or from a personal access token holding
+`sessions.lifecycle` (`POST /sessions/:id/resume`), so that a tool managing sessions for its owner
+can continue them. This widens the original rule, which only a person's own browser session could
+satisfy. The token route releases a saved pause and nothing else: `retry`, `restore_saved` on a
+failed or unknown shutdown, and `discard` can lose work and remain choices made in the web UI. The
+interrupted prompt is still never replayed.
 
 If shutdown occurs at a clean prompt boundary, queued work may automatically restore into a new
 generation after checkpointing and retirement are confirmed. That generation must pass the usual

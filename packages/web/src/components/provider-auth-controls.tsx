@@ -86,6 +86,7 @@ export function ProviderAuthControls({
   harness,
   apiKey,
   hideUnusable = DEFAULT_HIDE_UNUSABLE,
+  apiKeyOnly = false,
   accountsKnown = true,
   defaultKnown = true,
   id = `provider-auth-${provider}`,
@@ -109,6 +110,8 @@ export function ProviderAuthControls({
    * always listed, so a pin that is no longer usable still shows.
    */
   hideUnusable?: boolean;
+  /** Accounts can never be chosen here, whichever the harness (a credential used outside sessions). */
+  apiKeyOnly?: boolean;
   /**
    * False when the caller may not read the account list (no `provider_accounts.read`): an account
    * pin is then shown as "Pinned account" rather than "Unavailable account", since it may be fine.
@@ -126,7 +129,8 @@ export function ProviderAuthControls({
   helpText?: string;
 }) {
   const accountsSelectable =
-    harness === undefined || harnessSupportsProviderAuth(harness, provider, "provider_account");
+    !apiKeyOnly &&
+    (harness === undefined || harnessSupportsProviderAuth(harness, provider, "provider_account"));
   const connected = accounts.filter(
     (account) => account.provider === provider && account.status === "active" && !account.archivedAt
   );

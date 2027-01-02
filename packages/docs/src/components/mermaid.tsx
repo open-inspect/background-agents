@@ -59,12 +59,33 @@ function withDistinctRootId(svg: string, id: string): string {
   return svg.replace(new RegExp(`(#|id=")${id}(?![\\w-])`, "g"), `$1${id}-root`);
 }
 
+/** Reads the viewBox width and height from a Mermaid SVG so the lightbox knows its aspect ratio. */
+function parseSvgDimensions(svg: string): { width: number; height: number } | undefined {
+  const match = /\bviewBox="([^"]+)"/.exec(svg);
+  if (!match) return undefined;
+  const parts = match[1]
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return undefined;
+  const width = Math.ceil(parts[2]);
+  const height = Math.ceil(parts[3]);
+  return width > 0 && height > 0 ? { width, height } : undefined;
+}
+
+/** Encodes a rendered SVG as a data URL for Fumadocs' lightbox viewer, without the inline max-width cap. */
+function toZoomDataUrl(svg: string): string {
+  const unCapped = svg.replace(/(<svg\b[^>]*\bstyle="[^"]*?)\bmax-width\s*:[^;"]*;?/i, "$1");
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(unCapped)}`;
+}
+
 export function Mermaid({ chart }: MermaidProps) {
   const reactId = useId();
   const { resolvedTheme } = useTheme();
   const [svg, setSvg] = useState<string>();
   const [error, setError] = useState<string>();
   const label = accessibleTitle(chart);
+  const dimensions = svg ? parseSvgDimensions(svg) : undefined;
 
   useEffect(() => {
     let cancelled = false;
@@ -107,12 +128,18 @@ export function Mermaid({ chart }: MermaidProps) {
     <figure className="not-prose my-6 overflow-hidden rounded-lg border border-fd-border bg-fd-card">
       <div
         aria-label={label}
-        className="w-full overflow-x-auto p-4 [&_svg]:mx-auto [&_svg]:block [&_svg]:h-auto [&_svg]:max-w-full [&_svg]:cursor-zoom-in"
+        className="w-full overflow-x-auto p-4 [&>[role=button]]:w-full [&_svg]:mx-auto [&_svg]:block [&_svg]:h-auto [&_svg]:max-w-full [&_svg]:cursor-zoom-in"
         role={label ? "img" : undefined}
       >
         {svg ? (
-          // The zoom binds to the SVG element it finds on mount, so a re-render remounts it.
-          <ImageZoom key={svg}>
+          <ImageZoom
+            alt={label ?? "Mermaid diagram"}
+            height={dimensions?.height}
+            key={svg}
+            src={toZoomDataUrl(svg)}
+            width={dimensions?.width}
+            zoomInProps={{ className: "size-full bg-fd-card p-4" }}
+          >
             <span className="block w-full" dangerouslySetInnerHTML={{ __html: svg }} />
           </ImageZoom>
         ) : error ? (

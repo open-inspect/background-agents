@@ -68,11 +68,11 @@ and, by absolute path, each member's own instructions (`AGENTS.md`, `CLAUDE.md`,
 web terminal start in `/workspace`. The Claude Agent harness starts in the primary checkout instead
 (or in `/workspace` if that checkout is missing), because Claude Code takes `.claude/settings.json`
 (hooks included) only from where it starts; the other members with a checkout are passed as
-`--add-dir` (one without is skipped), so their skills, commands and agents load too, as do the
-`enabledPlugins` and `extraKnownMarketplaces` keys of their settings. Hooks and other settings in
-non-primary members' `settings.json` don't run (a plugin a member enables brings its own hooks), and
-their `CLAUDE.md` files and rules don't load on their own: the agent reads them through the pointers
-in the generated `AGENTS.md`.
+`--add-dir` (one without is skipped), so their skills, commands and agents load too, as does the
+`enabledPlugins` key of their settings. Hooks and other settings in non-primary members'
+`settings.json`, `extraKnownMarketplaces` included, don't apply (a plugin a member enables brings
+its own hooks), and their `CLAUDE.md` files and rules don't load on their own: the agent reads them
+through the pointers in the generated `AGENTS.md`.
 
 GitHub-bot sessions open the webhook's repository, unless that repository's metadata names a default
 environment (`defaultEnvironmentId` via the repo-metadata API) — then a PR review or @mention opens
@@ -263,8 +263,7 @@ can make HTTP requests and maintain WebSocket connections can participate.
   or another MCP client can read sessions and automation runs, start and steer sessions, create and
   trigger automations, and import skills, signing in with OAuth (which issues the client a personal
   access token) or with a token the user creates. Each tool call is admitted by the API route it
-  reaches, exactly as a direct call with the token would be. A local stdio server
-  (`packages/mcp-server`) with the same tools is deprecated
+  reaches, exactly as a direct call with the token would be
 
 All clients see the same session state. Send a prompt from Slack or GitHub, watch the results on
 web. This works because state lives in the control plane, not the client.

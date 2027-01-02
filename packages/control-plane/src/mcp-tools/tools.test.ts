@@ -18,7 +18,7 @@ import { PERMISSION_IDS } from "@open-inspect/shared/rbac";
 import { TOOL_READ_SCOPES } from "./permissions";
 import type { ToolDefinition } from "./definition";
 import { TOOLS } from "./tools";
-import { fakeToolClient as fakeClient } from "./tool-surface.test-support";
+import { fakeToolClient as fakeClient } from "./fake-tool-client.test-support";
 
 function tool(name: string): ToolDefinition {
   const found = TOOLS.find((candidate) => candidate.name === name);
@@ -432,6 +432,8 @@ describe("session lifecycle", () => {
     ["stop_session", "stop", { status: "stopping" }],
     ["archive_session", "archive", { status: "archived", outcome: "archived" }],
     ["unarchive_session", "unarchive", { status: "completed" }],
+    ["retire_session_sandbox", "retire-sandbox", { outcome: "stopping" }],
+    ["resume_session", "resume", { outcome: "resumed" }],
   ] as const)("%s posts to the session's %s route", async (name, route, answer) => {
     const { client, post } = fakeClient({ post: () => answer });
 

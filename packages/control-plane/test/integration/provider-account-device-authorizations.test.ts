@@ -52,8 +52,9 @@ async function seedAccount(externalAccountId = "acct-integration"): Promise<void
   const now = Date.now();
   await env.DB.prepare(
     `INSERT INTO model_provider_accounts
-      (id, provider, display_name, external_account_id, status, created_at, updated_at)
-     VALUES (?, 'openai', 'Preserved name', ?, 'reconnect_required', ?, ?)`
+      (id, provider, display_name, external_account_id, external_user_id, status, created_at,
+       updated_at)
+     VALUES (?, 'openai', 'Preserved name', ?, 'user-integration', 'reconnect_required', ?, ?)`
   )
     .bind(ACCOUNT_ID, externalAccountId, now, now)
     .run();
@@ -504,6 +505,7 @@ describe("provider account device authorization routes", () => {
         {
           credential: { refreshToken: "new-secret" },
           externalAccountId: "acct-integration",
+          externalUserId: "user-integration",
         },
         new OpenAIModelProviderAccountAdapter(),
         now
@@ -722,6 +724,7 @@ describe("provider account device authorization routes", () => {
         {
           credential: { refreshToken: "new-secret" },
           externalAccountId: "acct-integration",
+          externalUserId: "user-integration",
         },
         new OpenAIModelProviderAccountAdapter(),
         now

@@ -252,6 +252,33 @@ describe("final graceful shutdown lifecycle integration", () => {
     );
   });
 
+  it("keeps a sandbox from expiring until the startup using it has settled", async () => {
+    let resumed!: () => void;
+    const resumeSandbox = vi.fn(
+      () =>
+        new Promise<ResumeResult>((resolve) => {
+          resumed = () => resolve({ success: true, lifetime: noLifetime() });
+        })
+    );
+    const f = fixture(
+      createMockProvider({ capabilities: { supportsPersistentResume: true }, resumeSandbox }),
+      createMockSandbox({ status: "stopped", modal_object_id: "retained-source" })
+    );
+    f.shutdown.expireStopped.mockReturnValue("expired");
+    const starting = f.manager.spawnSandbox();
+    await vi.waitFor(() => expect(resumeSandbox).toHaveBeenCalledOnce());
+
+    expect(f.manager.expireStoppedSandbox("retained-source")).toBe("in_use");
+    // The runtime can connect before the provider's call returns.
+    f.manager.onSandboxConnected();
+    expect(f.manager.expireStoppedSandbox("retained-source")).toBe("in_use");
+    expect(f.shutdown.expireStopped).not.toHaveBeenCalled();
+
+    resumed();
+    await starting;
+    expect(f.manager.expireStoppedSandbox("retained-source")).toBe("expired");
+  });
+
   it("holds saved resume when its terminal secret read fails before startup is committed", async () => {
     const f = fixture(
       createMockProvider({
@@ -623,6 +650,28 @@ describe("final graceful shutdown lifecycle integration", () => {
     );
     await f.manager.preserveForArchive();
     expect(f.shutdown.requestShutdown).toHaveBeenCalledExactlyOnceWith("session_archived");
+  });
+
+  it("does not retire a sandbox while the provider call that creates it is in flight", async () => {
+    let finishCreate!: () => void;
+    const created = new Promise<void>((resolve) => (finishCreate = resolve));
+    const createSandbox = vi.fn(async () => {
+      await created;
+      throw new Error("create failed");
+    });
+    const f = fixture(
+      createMockProvider({ createSandbox }),
+      createMockSandbox({ status: "pending", modal_object_id: null })
+    );
+    const spawning = f.manager.spawnSandbox();
+    await vi.waitFor(() => expect(createSandbox).toHaveBeenCalled());
+
+    expect(await f.manager.retireSandbox()).toBe("unconfirmed");
+    expect(f.shutdown.retireSandbox).not.toHaveBeenCalled();
+
+    finishCreate();
+    await spawning;
+    expect(await f.manager.retireSandbox()).toBe("stopped");
   });
 
   it("keeps a sandbox whose snapshots stop it running after a finished turn", async () => {

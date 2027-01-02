@@ -362,8 +362,8 @@ async function handleBudgetUpdate(
 }
 
 /**
- * Admission for renaming, archiving, and unarchiving a session: session lifecycle, open to
- * personal access tokens granted `sessions.lifecycle`.
+ * Admission for renaming, archiving, unarchiving, resuming, and stopping the sandbox of a session:
+ * session lifecycle, open to personal access tokens granted `sessions.lifecycle`.
  */
 const LIFECYCLE_WITH_TOKENS = admit({
   ...GITHUB_USER_OR_SERVICE_ROUTE,
@@ -457,13 +457,31 @@ sessionRuntimeProxyRoutes.get(
   "/sessions/:id/messages",
   admit({
     ...GITHUB_USER_OR_SERVICE_ROUTE,
-    authorization: requireSession("read"),
+    authorization: requireSession("read", {
+      // slack-bot: reads whether a Slack prompt is still queued or running
+      // before it clears the thread's Slack status, from a completion or a stop
+      // event, with no actor to assert. Only as a channel-scoped publication read.
+      actorlessGrants: [{ service: "slack-bot", slackPostOnly: true }],
+    }),
     personalAccessTokens: "accept",
   }),
   (c) =>
     dispatchSession(
       c,
       simpleProxy({ internalPath: SessionInternalPaths.messages, forwardSearch: true })
+    )
+);
+sessionRuntimeProxyRoutes.get(
+  "/sessions/:id/prompt-request",
+  admit({
+    ...GITHUB_USER_OR_SERVICE_ROUTE,
+    authorization: requireSession("read"),
+    personalAccessTokens: "accept",
+  }),
+  (c) =>
+    dispatchSession(
+      c,
+      simpleProxy({ internalPath: SessionInternalPaths.promptRequest, forwardSearch: true })
     )
 );
 sessionRuntimeProxyRoutes.post(
@@ -503,6 +521,12 @@ sessionRuntimeProxyRoutes.post("/sessions/:id/archive", LIFECYCLE_WITH_TOKENS, (
 );
 sessionRuntimeProxyRoutes.post("/sessions/:id/unarchive", LIFECYCLE_WITH_TOKENS, (c) =>
   dispatchSession(c, lifecycleProxy(SessionInternalPaths.unarchive))
+);
+sessionRuntimeProxyRoutes.post("/sessions/:id/retire-sandbox", LIFECYCLE_WITH_TOKENS, (c) =>
+  dispatchSession(c, lifecycleProxy(SessionInternalPaths.retireSandbox))
+);
+sessionRuntimeProxyRoutes.post("/sessions/:id/resume", LIFECYCLE_WITH_TOKENS, (c) =>
+  dispatchSession(c, lifecycleProxy(SessionInternalPaths.resume))
 );
 sessionRuntimeProxyRoutes.patch(
   "/sessions/:id/budget",

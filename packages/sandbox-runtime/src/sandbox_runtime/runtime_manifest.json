@@ -1,13 +1,13 @@
 {
-  "runtimeVersion": "v84-antigravity-harness",
-  "generation": 84,
+  "runtimeVersion": "v86-antigravity-harness",
+  "generation": 86,
   "minimumCompatibleGeneration": 62,
   "minimumPreservationGeneration": 71,
-  "minimumRebuildGeneration": 84,
+  "minimumRebuildGeneration": 86,
   "harnessMinimumGeneration": {
-    "claude": 76,
-    "opencode": 76,
+    "claude": 85,
+    "opencode": 85,
     "codex": 79,
-    "antigravity": 84
+    "antigravity": 86
   }
 }

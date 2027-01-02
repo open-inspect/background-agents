@@ -32,7 +32,7 @@ export const DEFAULTS = Object.freeze({
   APP_NAME: "Open-Inspect",
   SLACK_BOT_DEFAULT_MODEL: "claude-haiku-5-5",
   GH_BOT_DEFAULT_MODEL: "anthropic/claude-haiku-5-5",
-  LINEAR_BOT_DEFAULT_MODEL: "claude-sonnet-5-5",
+  LINEAR_BOT_DEFAULT_MODEL: "claude-sonnet-5-6",
   MODAL_ENVIRONMENT: "main",
   SANDBOX_INACTIVITY_TIMEOUT_MS: "600000",
   SANDBOX_UNATTENDED_INACTIVITY_TIMEOUT_MS: "120000",
@@ -87,10 +87,16 @@ const MIGRATIONS_WITH_SCHEDULER_RETIREMENT = [
 ];
 
 // The image-build schedule must match IMAGE_BUILD_SCHEDULER_CRON in
-// packages/control-plane/src/image-builds/scheduler.ts, and the draft sweep
-// ABANDONED_DRAFT_SWEEP_CRON in abandoned-draft-sweep.ts (scheduled-jobs.test.ts
-// checks both).
-export const CONTROL_PLANE_CRONS = Object.freeze(["* * * * *", "7,37 * * * *", "23 * * * *"]);
+// packages/control-plane/src/image-builds/scheduler.ts, the draft sweep
+// ABANDONED_DRAFT_SWEEP_CRON in abandoned-draft-sweep.ts, and the sandbox sweep
+// STOPPED_SANDBOX_SWEEP_CRON in stopped-sandbox-sweep.ts (scheduled-jobs.test.ts
+// checks them all). The sandbox sweep does nothing on Cloudflare.
+export const CONTROL_PLANE_CRONS = Object.freeze([
+  "* * * * *",
+  "7,37 * * * *",
+  "23 * * * *",
+  "53 * * * *",
+]);
 
 const COMPATIBILITY_DATE = "2024-09-23";
 const WEB_COMPATIBILITY_DATE = "2025-08-15";

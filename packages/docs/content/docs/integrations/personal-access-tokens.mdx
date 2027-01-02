@@ -44,7 +44,11 @@ A token's permissions are always the overlap of the permissions you granted it a
 
 A token also reaches only the parts of the API that accept tokens: today, specific session, automation, and skill routes explicitly marked to accept them, and the lists a new session is started from, including every route the [MCP server](/integrations/mcp-server) uses. Everything else refuses it, whatever it was granted. A token can never create, list, or revoke tokens, so a leaked token cannot issue itself a replacement.
 
+A token with **Read sessions** can also download the screenshots and recordings of the sessions you can see. Uploading media with a token is refused.
+
 Your teams and the workspace's model list are open to everyone signed in to the web UI, whatever their role. A token reads them only to choose where a new session goes, so it also needs **Create sessions** for them. The repository and environment lists need **Read repositories** and **Read environments**, as they do in the browser.
+
+A token can edit an automation with **Manage your automations** or **Manage any automation**. Because an edit changes what later runs do, the token also needs **Create sessions**, **Use repositories**, and **Use environments**, whatever the automation targets. Deleting, pausing, resuming, or reassigning an automation, and rotating its key, stay in the web UI.
 
 Within a granted permission, your role still decides what you see. For example, an administrator's token with **Read sessions** can read the sessions that administrator can read.
 

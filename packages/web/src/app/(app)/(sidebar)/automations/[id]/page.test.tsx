@@ -40,7 +40,7 @@ const automation = {
   model: TEST_MODELS.default,
   reasoningEffort: null,
   enabled: true,
-  nextRunAt: null,
+  nextRunAt: null as number | null,
   consecutiveFailures: 0,
   createdBy: CURRENT_USER_ID,
   userId: OTHER_USER_ID,
@@ -134,6 +134,8 @@ beforeEach(() => {
   detail.evicted = false;
   detail.loading = false;
   automation.scheduleOnceAt = null;
+  automation.enabled = true;
+  automation.nextRunAt = null;
 });
 afterEach(() => {
   cleanup();
@@ -159,6 +161,21 @@ describe("AutomationDetailPage one-shot time", () => {
     });
     expect(screen.getByText(`Once at ${expected}`)).toBeInTheDocument();
     expect(screen.getByText("UTC")).toBeInTheDocument();
+  });
+});
+
+describe("AutomationDetailPage next run", () => {
+  it("labels the next run as paused when the automation is paused", async () => {
+    automation.nextRunAt = Date.parse("2027-01-01T09:00:00Z");
+    automation.enabled = false;
+    await renderPage();
+    expect(screen.getByText("paused")).toBeInTheDocument();
+  });
+
+  it("does not label the next run when the automation is enabled", async () => {
+    automation.nextRunAt = Date.parse("2027-01-01T09:00:00Z");
+    await renderPage();
+    expect(screen.queryByText("paused")).not.toBeInTheDocument();
   });
 });
 

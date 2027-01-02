@@ -8,6 +8,11 @@ export const DEFAULT_PROVIDER_REFRESH_BUFFER_MS = 5 * 60 * 1000;
 export interface ProviderConnectionResult<TCredential> {
   credential: TCredential;
   externalAccountId?: string;
+  /**
+   * The person within `externalAccountId`, for providers whose account ID names a workspace that
+   * several people share. Absent when the account ID alone identifies the login.
+   */
+  externalUserId?: string;
   accessTokenExpiresAt?: number;
   /** Non-secret facts about the provider account; never tokens. Null clears what is stored. */
   metadata?: ProviderAccountMetadata | null;
@@ -102,6 +107,7 @@ export interface ProviderRefreshResult<TCredential> {
   accessToken: string;
   accessTokenExpiresAt: number;
   externalAccountId?: string;
+  externalUserId?: string;
   metadata?: ProviderAccountMetadata | null;
 }
 

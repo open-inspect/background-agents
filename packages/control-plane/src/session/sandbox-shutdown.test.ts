@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SandboxEvent } from "@open-inspect/shared/types/sandbox-events";
-import type { SandboxProvider } from "../sandbox/provider";
+import {
+  SandboxSnapshotNotDeliveredError,
+  type SandboxProvider,
+  type SnapshotResult,
+} from "../sandbox/provider";
 import { SandboxShutdownCoordinator } from "./sandbox-shutdown";
 import {
   SandboxShutdownRepository,
@@ -72,6 +76,7 @@ function fixture(providerValue = provider(), options: { durable?: boolean } = {}
     runtime_version: "runtime-1",
     status: "ready",
     last_heartbeat: 100_000 as number | null,
+    last_activity: null as number | null,
   };
   const deps = {
     store,
@@ -97,11 +102,15 @@ function fixture(providerValue = provider(), options: { durable?: boolean } = {}
         id: "session-1",
         session_name: "external-session-1",
         sandbox_settings: JSON.stringify({ finalSnapshotBufferMs: 600_000 }),
+        status: "completed",
+        spawn_source: "user",
+        updated_at: 0,
       })),
       transaction: vi.fn((fn: () => unknown) => fn()),
     },
     messages: {
       getProcessingMessage: vi.fn<() => { id: string } | null>(() => null),
+      getPendingOrProcessingCount: vi.fn(() => 0),
     },
     failures: { record: vi.fn(), deliver: vi.fn() },
     events: { createEventIfAbsent: vi.fn(() => true) },
@@ -556,6 +565,7 @@ describe("SandboxShutdownCoordinator", () => {
       }));
       const f = fixture(provider({ takeSnapshot }));
       f.deps.session.getSession.mockReturnValue({
+        ...f.deps.session.getSession(),
         id: "session-1",
         session_name: "external-session-1",
         sandbox_settings: JSON.stringify({ finalSnapshotBufferMs: bufferMs }),
@@ -1328,6 +1338,51 @@ describe("SandboxShutdownCoordinator", () => {
     expect(stopSandbox).toHaveBeenCalledWith(
       expect.objectContaining({ providerObjectId: "provider-object-1", intent: "destroy" })
     );
+  });
+
+  it("fails a shutdown save the provider never received, and retries it", async () => {
+    const takeSnapshot = vi
+      .fn<NonNullable<SandboxProvider["takeSnapshot"]>>()
+      .mockRejectedValueOnce(new SandboxSnapshotNotDeliveredError("request did not reach Modal"))
+      .mockResolvedValue({ success: true, imageId: "snapshot-2", sourceStopped: false });
+    const stopSandbox = vi.fn(async () => ({ success: true as const }));
+    const f = fixture(provider({ takeSnapshot, stopSandbox }));
+    await readyFinite(f);
+
+    await f.shutdown.requestShutdown("heartbeat_timeout", "emergency");
+
+    expect(f.store.value).toMatchObject({
+      phase: "failed",
+      captureFailure: true,
+      continuationPaused: true,
+      error: expect.stringContaining("nothing was captured and the sandbox is unchanged"),
+    });
+    expect(f.store.value?.receipt).toBeUndefined();
+    expect(f.store.value?.error).not.toContain("result is unknown");
+    expect(stopSandbox).not.toHaveBeenCalled();
+    expect(f.deps.messenger.broadcast).toHaveBeenCalledWith({
+      type: "sandbox_warning",
+      message: expect.stringContaining("Sandbox save failed"),
+    });
+    expect(recoveryActions(f.shutdown)).toEqual(["retry", "discard"]);
+    expect(f.deps.alarm.schedule).toHaveBeenLastCalledWith(f.store.value?.captureByMs);
+
+    await f.shutdown.recover("retry");
+
+    expect(takeSnapshot).toHaveBeenCalledTimes(2);
+    expect(f.store.value).toMatchObject({ phase: "saved", receipt: { artifactId: "snapshot-2" } });
+  });
+
+  it("keeps a shutdown save unknown when the provider may have received it", async () => {
+    const takeSnapshot = vi
+      .fn<NonNullable<SandboxProvider["takeSnapshot"]>>()
+      .mockRejectedValue(new Error("Modal API error: 502 "));
+    const f = fixture(provider({ takeSnapshot }));
+    await readyFinite(f);
+
+    await f.shutdown.requestShutdown("heartbeat_timeout", "emergency");
+
+    expect(f.store.value).toMatchObject({ phase: "unknown", captureFailure: true });
   });
 
   describe("alarm capture retries", () => {
@@ -2372,6 +2427,606 @@ describe("SandboxShutdownCoordinator", () => {
   });
 });
 
+describe("retiring a sandbox on request", () => {
+  const failingSave = (stopSandbox = vi.fn(async () => ({ success: true }))) =>
+    provider({
+      takeSnapshot: vi.fn(async () => ({ success: false as const, error: "no" })),
+      stopSandbox,
+    });
+
+  /** A shutdown whose save failed, held for recovery. */
+  async function heldAfterFailedSave(f: ReturnType<typeof fixture>) {
+    await readyFinite(f, 10_000_000);
+    await f.shutdown.requestShutdown("inactivity_timeout");
+    f.shutdown.prepared(preparedEvent(f.store.read()!));
+    await f.backgroundTasks.pop()!();
+    expect(f.shutdown.snapshot()).toMatchObject({ phase: "unknown", stopConfirmed: false });
+  }
+
+  it("saves and stops a running sandbox, and keeps queued work from restarting it", async () => {
+    const f = fixture(
+      provider({
+        takeSnapshot: vi.fn(async () => ({ success: true as const, imageId: "image-1" })),
+        stopSandbox: vi.fn(async () => ({ success: true })),
+      })
+    );
+    await readyFinite(f);
+
+    expect(await f.shutdown.retireSandbox()).toBe("stopping");
+    f.shutdown.prepared(preparedEvent(f.store.read()!));
+    await f.backgroundTasks.pop()!();
+
+    expect(await f.shutdown.retireSandbox()).toBe("stopped");
+    expect(f.shutdown.snapshot()).toMatchObject({
+      phase: "saved",
+      stopConfirmed: true,
+      hasRecoveryPoint: true,
+    });
+    expect(f.shutdown.admissionDecision()).toBe("held");
+    await f.shutdown.recover("restore_saved");
+    expect(f.shutdown.admissionDecision()).toBe("restore_required");
+  });
+
+  it("keeps the pause when asked while another shutdown is already saving", async () => {
+    let finishSave!: (result: { success: true; imageId: string }) => void;
+    const f = fixture(
+      provider({
+        takeSnapshot: vi.fn(() => new Promise((resolve) => (finishSave = resolve))) as never,
+        stopSandbox: vi.fn(async () => ({ success: true })),
+      })
+    );
+    await readyFinite(f);
+    await f.shutdown.requestShutdown("inactivity_timeout");
+    f.shutdown.prepared(preparedEvent(f.store.read()!));
+    const saving = f.backgroundTasks.pop()!();
+
+    expect(await f.shutdown.retireSandbox()).toBe("stopping");
+    finishSave({ success: true, imageId: "image-1" });
+    await saving;
+
+    expect(f.shutdown.snapshot()).toMatchObject({ phase: "saved", continuationPaused: true });
+  });
+
+  it("stops a sandbox that cannot be saved only once its save retries are over", async () => {
+    const stopSandbox = vi.fn(async () => ({ success: true }));
+    const f = fixture(failingSave(stopSandbox));
+    await heldAfterFailedSave(f);
+
+    expect(await f.shutdown.retireSandbox()).toBe("stopping");
+    expect(stopSandbox).not.toHaveBeenCalled();
+
+    f.setNow(100_000 + 60_000 + 30 * 60_000);
+    expect(await f.shutdown.retireSandbox()).toBe("stopped");
+    expect(stopSandbox).toHaveBeenCalledOnce();
+    expect(f.shutdown.snapshot()).toMatchObject({
+      phase: "unknown",
+      stopConfirmed: true,
+      hasRecoveryPoint: false,
+    });
+    expect(recoveryActions(f.shutdown)).toEqual(["discard"]);
+  });
+
+  it.each([undefined, "older-image"])(
+    "saves work a failed watchdog checkpoint left behind before stopping (recovery point: %s)",
+    async (olderImage) => {
+      const takeSnapshot = vi.fn<NonNullable<SandboxProvider["takeSnapshot"]>>(async () => ({
+        success: false,
+        error: "no",
+      }));
+      const stopSandbox = vi.fn(async () => ({ success: true }));
+      const f = fixture(provider({ takeSnapshot, stopSandbox }));
+      await readyFinite(f, 10_000_000);
+      if (olderImage)
+        f.store.write({
+          ...f.store.read()!,
+          receipt: {
+            kind: "snapshot",
+            captureKind: "checkpoint",
+            artifactId: olderImage,
+            provider: "modal",
+            savedAtMs: GENERATION.createdAt,
+            runtimeVersion: null,
+          },
+        });
+      await f.shutdown.captureCheckpoint(GENERATION, "heartbeat_timeout", "stop_source");
+      expect(f.shutdown.snapshot()?.phase).toBe("unknown");
+
+      expect(await f.shutdown.retireSandbox()).toBe("stopping");
+      expect(stopSandbox).not.toHaveBeenCalled();
+
+      takeSnapshot.mockResolvedValue({ success: true, imageId: "latest-image" });
+      f.setNow(f.store.read()!.captureByMs!);
+      await f.shutdown.handleAlarm();
+
+      expect(await f.shutdown.retireSandbox()).toBe("stopped");
+      expect(f.store.read()?.receipt?.artifactId).toBe("latest-image");
+    }
+  );
+
+  it("retries a save past an estimated expiry before it gives up on the work", async () => {
+    const takeSnapshot = vi.fn(async (): Promise<SnapshotResult> => ({
+      success: false,
+      error: "no",
+    }));
+    const stopSandbox = vi.fn(async () => ({ success: true }));
+    const f = fixture(provider({ takeSnapshot, stopSandbox }), { durable: true });
+    await readyFinite(f, 10_000_000);
+    f.store.write({ ...f.store.read()!, lifetimeSource: "conservative_start_bound" });
+    await f.shutdown.captureCheckpoint(GENERATION, "heartbeat_timeout", "stop_source");
+    f.setNow(10_000_001);
+
+    expect(await f.shutdown.retireSandbox()).toBe("stopping");
+    expect(await f.shutdown.retireSandbox()).toBe("stopping");
+    expect(stopSandbox).not.toHaveBeenCalled();
+
+    takeSnapshot.mockResolvedValue({ success: true, imageId: "latest-image" });
+    f.setNow(f.store.read()!.captureByMs!);
+    await f.shutdown.handleAlarm();
+    expect(f.shutdown.snapshot()).toMatchObject({ phase: "saved", stopConfirmed: true });
+  });
+
+  it("keeps the retry window of a failed shutdown save that an estimated expiry cuts short", async () => {
+    const takeSnapshot = vi.fn(async (): Promise<SnapshotResult> => ({
+      success: false,
+      error: "no",
+    }));
+    const stopSandbox = vi.fn(async () => ({ success: true }));
+    const f = fixture(provider({ takeSnapshot, stopSandbox }), { durable: true });
+    await heldAfterFailedSave(f);
+    const windowEndsAtMs = f.store.read()!.stopByMs! + 30 * 60_000;
+    const expiresAtMs = windowEndsAtMs - 10 * 60_000;
+    f.store.write({
+      ...f.store.read()!,
+      lifetimeSource: "conservative_start_bound",
+      expiresAtMs,
+    });
+    f.setNow(expiresAtMs - 1);
+
+    expect(await f.shutdown.retireSandbox()).toBe("stopping");
+    expect(takeSnapshot).toHaveBeenCalledTimes(2);
+    f.setNow(windowEndsAtMs - 1);
+    expect(await f.shutdown.retireSandbox()).toBe("stopping");
+    expect(stopSandbox).not.toHaveBeenCalled();
+
+    f.setNow(windowEndsAtMs);
+    expect(await f.shutdown.retireSandbox()).toBe("stopped");
+    expect(stopSandbox).toHaveBeenCalledOnce();
+  });
+
+  it("saves a sandbox that still runs long after its estimated expiry", async () => {
+    const takeSnapshot = vi.fn(async () => ({ success: true as const, imageId: "latest-image" }));
+    const stopSandbox = vi.fn(async () => ({ success: true }));
+    const f = fixture(provider({ takeSnapshot, stopSandbox }), { durable: true });
+    await readyFinite(f);
+    f.store.write({ ...f.store.read()!, lifetimeSource: "conservative_start_bound" });
+    f.setNow(f.store.read()!.expiresAtMs! + 60 * 60_000);
+
+    expect(await f.shutdown.retireSandbox()).toBe("stopping");
+    f.shutdown.prepared(preparedEvent(f.store.read()!));
+    await f.backgroundTasks.pop()!();
+    expect(await f.shutdown.retireSandbox()).toBe("stopped");
+    expect(f.store.read()?.receipt?.artifactId).toBe("latest-image");
+  });
+
+  it("continues a stop that a restart left without an alarm", async () => {
+    const stopSandbox = vi.fn(async () => ({ success: true }));
+    const f = fixture(provider({ stopSandbox }), { durable: true });
+    await readyFinite(f);
+    f.store.write({
+      ...f.store.read()!,
+      phase: "retiring",
+      operationId: "interrupted",
+      retireByMs: 130_000,
+      receipt: {
+        kind: "snapshot",
+        captureKind: "shutdown",
+        artifactId: "image-1",
+        provider: "modal",
+        savedAtMs: 100_000,
+        runtimeVersion: null,
+      },
+    });
+
+    const restarted = new SandboxShutdownCoordinator(f.deps as never);
+    expect(await restarted.retireSandbox()).toBe("stopped");
+    expect(stopSandbox).toHaveBeenCalledOnce();
+  });
+
+  it.each(["on the alarm", "by the retirement itself"])(
+    "waits out a watchdog checkpoint lost to a restart, noticed %s, then saves the work",
+    async (noticed) => {
+      const takeSnapshot = vi.fn(
+        (): Promise<SnapshotResult> => new Promise<SnapshotResult>(() => {})
+      );
+      const stopSandbox = vi.fn(async () => ({ success: true }));
+      const f = fixture(provider({ takeSnapshot, stopSandbox }), { durable: true });
+      await readyFinite(f, 10_000_000);
+      void f.shutdown.captureCheckpoint(GENERATION, "heartbeat_timeout", "stop_source");
+      await vi.waitFor(() => expect(takeSnapshot).toHaveBeenCalledOnce());
+      const settleAtMs = f.store.read()!.captureOp!.settleAtMs;
+      const restarted = new SandboxShutdownCoordinator(f.deps as never);
+      if (noticed === "on the alarm") await restarted.handleAlarm();
+
+      expect(await restarted.retireSandbox()).toBe("unconfirmed");
+      f.setNow(settleAtMs - 1);
+      expect(await restarted.retireSandbox()).toBe("unconfirmed");
+      expect(takeSnapshot).toHaveBeenCalledOnce();
+      expect(stopSandbox).not.toHaveBeenCalled();
+
+      takeSnapshot.mockResolvedValue({ success: true, imageId: "latest-image" });
+      f.setNow(settleAtMs);
+      expect(await restarted.retireSandbox()).toBe("stopped");
+      expect(f.store.read()?.receipt?.artifactId).toBe("latest-image");
+    }
+  );
+
+  it("does not claim a stop the provider did not confirm, and tries again when asked", async () => {
+    const stopSandbox = vi.fn(async () => ({ success: false }));
+    const f = fixture(failingSave(stopSandbox));
+    await heldAfterFailedSave(f);
+    f.setNow(100_000 + 60_000 + 30 * 60_000);
+
+    expect(await f.shutdown.retireSandbox()).toBe("unconfirmed");
+    expect(f.shutdown.snapshot()?.stopConfirmed).toBe(false);
+
+    stopSandbox.mockResolvedValue({ success: true });
+    expect(await f.shutdown.retireSandbox()).toBe("stopped");
+  });
+
+  it("gives a first save its own retries when an older shutdown's window has passed", async () => {
+    const stopSandbox = vi.fn(async () => ({ success: true }));
+    const f = fixture(failingSave(stopSandbox));
+    await heldAfterFailedSave(f);
+    f.store.write({ ...f.store.read()!, captureFailure: false });
+    f.setNow(100_000 + 60_000 + 30 * 60_000);
+
+    expect(await f.shutdown.retireSandbox()).toBe("stopping");
+    expect(await f.shutdown.retireSandbox()).toBe("stopping");
+    expect(stopSandbox).not.toHaveBeenCalled();
+  });
+
+  it("does not start another save round when only the stop after it failed", async () => {
+    const stopSandbox = vi.fn(async () => ({ success: false }));
+    const f = fixture(failingSave(stopSandbox));
+    await heldAfterFailedSave(f);
+    f.store.write({
+      ...f.store.read()!,
+      receipt: {
+        kind: "snapshot",
+        artifactId: "older-image",
+        provider: "modal",
+        savedAtMs: 1,
+        runtimeVersion: null,
+      },
+    });
+    f.setNow(100_000 + 60_000 + 30 * 60_000);
+    expect(await f.shutdown.retireSandbox()).toBe("unconfirmed");
+
+    stopSandbox.mockResolvedValue({ success: true });
+    expect(await f.shutdown.retireSandbox()).toBe("stopped");
+
+    // The older recovery point stays, but choosing it over the lost work is a person's decision.
+    expect(f.shutdown.snapshot()).toMatchObject({ phase: "unknown", hasRecoveryPoint: true });
+    expect(recoveryActions(f.shutdown)).toEqual(["restore_saved", "discard"]);
+  });
+
+  it.each([false, true])(
+    "stops an interrupted discard without releasing queued work (source already stopped: %s)",
+    async (stopConfirmed) => {
+      const takeSnapshot = vi.fn(async () => ({ success: false as const, error: "failed" }));
+      const stopSandbox = vi.fn(async () => ({ success: true }));
+      const f = fixture(provider({ takeSnapshot, stopSandbox }));
+      await heldAfterFailedSave(f);
+      f.store.write({ ...f.store.read()!, discarding: "claimed", stopConfirmed });
+      takeSnapshot.mockClear();
+      f.backgroundTasks.length = 0;
+      f.setNow(100_000 + 60_000 + 30 * 60_000);
+      const restarted = new SandboxShutdownCoordinator(f.deps as never);
+
+      expect(await restarted.retireSandbox()).toBe("stopped");
+      expect(stopSandbox).toHaveBeenCalledTimes(stopConfirmed ? 0 : 1);
+      expect(takeSnapshot).not.toHaveBeenCalled();
+      expect(restarted.admissionDecision()).toBe("held");
+      expect(f.backgroundTasks).toHaveLength(0);
+
+      // The person who chose to discard completes it, which starts fresh.
+      expect(recoveryActions(restarted)).toEqual(["discard"]);
+      await restarted.recover("discard");
+      expect(f.store.value).toMatchObject({ phase: "running", stopConfirmed: true });
+      expect(f.backgroundTasks).toHaveLength(1);
+    }
+  );
+
+  it("finishes a saved shutdown whose source stop was not confirmed", async () => {
+    const stopSandbox = vi.fn(async () => ({ success: false }));
+    const f = fixture(
+      provider({
+        takeSnapshot: vi.fn(async () => ({ success: true as const, imageId: "image-1" })),
+        stopSandbox,
+      })
+    );
+    await heldAfterFailedSave(f);
+
+    stopSandbox.mockResolvedValue({ success: true });
+    expect(await f.shutdown.retireSandbox()).toBe("stopped");
+    expect(f.shutdown.snapshot()).toMatchObject({
+      phase: "saved",
+      hasRecoveryPoint: true,
+      continuationPaused: true,
+    });
+  });
+
+  it("does not take the replaced source's stop as proof about an interrupted restore", async () => {
+    const stopSandbox = vi.fn(async () => ({ success: true }));
+    const f = fixture(provider({ stopSandbox }));
+    await readyFinite(f);
+    f.store.write({
+      ...f.store.read()!,
+      phase: "unknown",
+      restoreInvoked: true,
+      sourceRetired: true,
+      receipt: {
+        kind: "snapshot",
+        artifactId: "image-1",
+        provider: "modal",
+        savedAtMs: 1,
+        runtimeVersion: null,
+      },
+    });
+
+    expect(await f.shutdown.retireSandbox()).toBe("unconfirmed");
+    expect(stopSandbox).not.toHaveBeenCalled();
+
+    f.setNow(1_300_000);
+    expect(await f.shutdown.retireSandbox()).toBe("stopped");
+  });
+
+  it.each(["discard", "restore_saved"] as const)(
+    "does not claim a stop after a person chooses %s on an interrupted restore",
+    async (action) => {
+      const f = fixture(provider({ stopSandbox: vi.fn(async () => ({ success: true })) }));
+      await readyFinite(f);
+      f.store.write({
+        ...f.store.read()!,
+        phase: "unknown",
+        restoreInvoked: true,
+        sourceRetired: true,
+        receipt: {
+          kind: "snapshot",
+          artifactId: "image-1",
+          provider: "modal",
+          savedAtMs: 1,
+          runtimeVersion: null,
+        },
+      });
+
+      await f.shutdown.recover(action);
+
+      expect(f.shutdown.snapshot()?.stopConfirmed).toBe(false);
+      expect(await f.shutdown.retireSandbox()).toBe("unconfirmed");
+    }
+  );
+
+  it("leaves a start without a known handle alone, so the next prompt can still start one", async () => {
+    const f = fixture();
+    reserveGeneration(f, GENERATION, "confirmed");
+
+    expect(await f.shutdown.retireSandbox()).toBe("unconfirmed");
+    expect(f.shutdown.snapshot()?.phase).toBe("running");
+  });
+
+  it("confirms a restore that a restart ended before it reached the provider", async () => {
+    const f = fixture(
+      provider({
+        takeSnapshot: vi.fn(async () => ({ success: true as const, imageId: "image-1" })),
+        stopSandbox: vi.fn(async () => ({ success: true })),
+      })
+    );
+    await readyFinite(f);
+    await f.shutdown.requestShutdown("inactivity_timeout");
+    f.shutdown.prepared(preparedEvent(f.store.read()!));
+    await f.backgroundTasks.pop()!();
+    reserveGeneration(f, { sandboxId: "sandbox-2", createdAt: 200_000 }, "confirmed");
+    const restarted = new SandboxShutdownCoordinator(f.deps as never);
+
+    expect(await restarted.retireSandbox()).toBe("stopped");
+    expect(restarted.snapshot()).toMatchObject({ phase: "saved", continuationPaused: true });
+  });
+
+  describe("on a provider whose stop is its save", () => {
+    type Stop = NonNullable<SandboxProvider["stopSandbox"]>;
+    const retaining = (stopSandbox: Stop) =>
+      fixture(
+        provider({
+          capabilities: {
+            supportsSandboxTimeout: true,
+            supportsSnapshots: false,
+            supportsRestore: false,
+            supportsPersistentResume: true,
+            supportsExplicitStop: true,
+          },
+          stopSandbox,
+        })
+      );
+
+    it("still keeps the work past an expiry that is only an estimate", async () => {
+      const stopSandbox = vi.fn<Stop>(async () => ({ success: false }));
+      const f = retaining(stopSandbox);
+      await heldAfterFailedSave(f);
+      f.store.write({ ...f.store.read()!, lifetimeSource: "conservative_start_bound" });
+      f.setNow(f.store.read()!.expiresAtMs! + 1);
+      stopSandbox.mockResolvedValue({ success: true });
+
+      expect(await f.shutdown.retireSandbox()).toBe("stopped");
+      expect(f.shutdown.snapshot()).toMatchObject({ phase: "saved", hasRecoveryPoint: true });
+    });
+
+    it("gives up on keeping a sandbox that is gone once its retries are over", async () => {
+      const stopSandbox = vi.fn<Stop>(async ({ intent }) => ({ success: intent === "destroy" }));
+      const f = retaining(stopSandbox);
+      await heldAfterFailedSave(f);
+
+      expect(await f.shutdown.retireSandbox()).toBe("stopping");
+      f.setNow(100_000 + 60_000 + 30 * 60_000);
+      expect(await f.shutdown.retireSandbox()).toBe("stopped");
+      expect(f.shutdown.snapshot()).toMatchObject({ phase: "unknown", hasRecoveryPoint: false });
+    });
+
+    it("starts no save while the sandbox is being destroyed", async () => {
+      let finishDestroy!: (result: { success: true }) => void;
+      const stopSandbox = vi.fn<Stop>(async ({ intent }) =>
+        intent === "destroy"
+          ? new Promise((resolve) => (finishDestroy = resolve))
+          : { success: false }
+      );
+      const f = retaining(stopSandbox);
+      await heldAfterFailedSave(f);
+      f.setNow(100_000 + 60_000 + 30 * 60_000);
+      const first = f.shutdown.retireSandbox();
+      await vi.waitFor(() => expect(finishDestroy).toBeDefined());
+      const callsBefore = stopSandbox.mock.calls.length;
+
+      expect(await f.shutdown.retireSandbox()).toBe("stopping");
+      expect(stopSandbox).toHaveBeenCalledTimes(callsBefore);
+
+      finishDestroy({ success: true });
+      expect(await first).toBe("stopped");
+      expect(f.shutdown.snapshot()?.hasRecoveryPoint).toBe(false);
+    });
+
+    it("never destroys a sandbox that is itself the recovery point", async () => {
+      const stopSandbox = vi.fn<Stop>(async ({ intent }) => ({ success: intent === "destroy" }));
+      const f = retaining(stopSandbox);
+      await heldAfterFailedSave(f);
+      f.store.write({
+        ...f.store.read()!,
+        receipt: {
+          kind: "retained",
+          artifactId: "provider-object-1",
+          provider: "modal",
+          savedAtMs: 1,
+          runtimeVersion: null,
+        },
+      });
+      f.setNow(100_000 + 60_000 + 30 * 60_000);
+
+      expect(await f.shutdown.retireSandbox()).toBe("unconfirmed");
+      expect(stopSandbox).not.toHaveBeenCalledWith(expect.objectContaining({ intent: "destroy" }));
+    });
+
+    it("asks EC2 about a stop recorded before stops were confirmed", async () => {
+      const stopSandbox = vi.fn<Stop>(async () => ({ success: true, stopPending: true }));
+      const f = retaining(stopSandbox);
+      Object.assign(f.deps.provider, { name: "ec2" });
+      await readyFinite(f);
+      f.store.write({
+        ...f.store.read()!,
+        phase: "saved",
+        provider: "ec2",
+        stopConfirmed: undefined,
+        sourceRetired: true,
+        receipt: {
+          kind: "retained",
+          artifactId: "provider-object-1",
+          provider: "ec2",
+          savedAtMs: 1,
+          runtimeVersion: null,
+        },
+      });
+
+      expect(await f.shutdown.retireSandbox()).toBe("stopping");
+      stopSandbox.mockResolvedValue({ success: true });
+      expect(await f.shutdown.retireSandbox()).toBe("stopped");
+    });
+
+    it("stops a resume that failed on the known sandbox, however long the stop takes", async () => {
+      const stopSandbox = vi.fn<Stop>(async () => ({ success: true, stopPending: true }));
+      const f = retaining(stopSandbox);
+      await readyFinite(f);
+      f.store.write({
+        ...f.store.read()!,
+        phase: "unknown",
+        restoreInvoked: true,
+        receipt: {
+          kind: "retained",
+          artifactId: "provider-object-1",
+          provider: "modal",
+          savedAtMs: 1,
+          runtimeVersion: null,
+        },
+      });
+
+      expect(await f.shutdown.retireSandbox()).toBe("stopping");
+      stopSandbox.mockResolvedValue({ success: true });
+      expect(await f.shutdown.retireSandbox()).toBe("stopped");
+    });
+
+    it("keeps the sandbox when asking again about an unfinished stop fails", async () => {
+      const stopSandbox = vi.fn<Stop>(async () => ({ success: true, stopPending: true }));
+      const f = retaining(stopSandbox);
+      await readyFinite(f);
+      f.store.write({
+        ...f.store.read()!,
+        phase: "saved",
+        sourceRetired: true,
+        receipt: {
+          kind: "retained",
+          artifactId: "provider-object-1",
+          provider: "modal",
+          savedAtMs: 1,
+          runtimeVersion: null,
+        },
+      });
+      stopSandbox.mockResolvedValue({ success: false });
+
+      expect(await f.shutdown.retireSandbox()).toBe("unconfirmed");
+      expect(await f.shutdown.retireSandbox()).toBe("unconfirmed");
+      expect(stopSandbox).not.toHaveBeenCalledWith(expect.objectContaining({ intent: "destroy" }));
+    });
+
+    it("confirms a stop only once the provider has finished it", async () => {
+      const stopSandbox = vi.fn<Stop>(async () => ({ success: true, stopPending: true }));
+      const f = retaining(stopSandbox);
+      await readyFinite(f);
+      await f.shutdown.retireSandbox();
+      f.shutdown.prepared(preparedEvent(f.store.read()!));
+      await f.backgroundTasks.pop()!();
+      expect(f.shutdown.snapshot()).toMatchObject({ phase: "saved", stopConfirmed: false });
+
+      expect(await f.shutdown.retireSandbox()).toBe("stopping");
+      stopSandbox.mockResolvedValue({ success: true });
+      expect(await f.shutdown.retireSandbox()).toBe("stopped");
+      expect(f.shutdown.snapshot()).toMatchObject({ phase: "saved", continuationPaused: true });
+    });
+
+    it("does not let a restart before the next start hide an unfinished stop", async () => {
+      const f = retaining(vi.fn<Stop>(async () => ({ success: true, stopPending: true })));
+      await readyFinite(f);
+      await f.shutdown.requestShutdown("inactivity_timeout");
+      f.shutdown.prepared(preparedEvent(f.store.read()!));
+      await f.backgroundTasks.pop()!();
+      reserveGeneration(f, { sandboxId: "sandbox-2", createdAt: 200_000 }, "confirmed");
+
+      const restarted = new SandboxShutdownCoordinator(f.deps as never);
+      expect(await restarted.retireSandbox()).toBe("unconfirmed");
+    });
+  });
+
+  it("does not take the discarded sandbox's stop as proof about the start that followed", async () => {
+    const f = fixture(failingSave());
+    await heldAfterFailedSave(f);
+    await f.shutdown.recover("discard");
+    expect(f.shutdown.snapshot()?.stopConfirmed).toBe(true);
+    expect(await f.shutdown.retireSandbox()).toBe("stopped");
+
+    reserveGeneration(f, { sandboxId: "sandbox-2", createdAt: 200_000 }, "confirmed");
+    expect(f.shutdown.snapshot()?.stopConfirmed).toBe(false);
+    f.store.write({ ...f.store.read()!, phase: "unknown" });
+
+    expect(await f.shutdown.retireSandbox()).toBe("unconfirmed");
+  });
+});
+
 describe("unconfirmed routine checkpoint settlement", () => {
   const SETTLE_AT_MS = 430_000; // deadline (start + 300s) plus a 30s margin
   const LOST = "Checkpoint result was lost during a control-plane restart.";
@@ -2786,6 +3441,109 @@ describe("unconfirmed routine checkpoint settlement", () => {
     });
   });
 
+  describe("a checkpoint request the provider never received", () => {
+    const NOT_DELIVERED = "Snapshot request did not reach Modal (HTTP 530): error code: 1016";
+    const notDelivered = () => new SandboxSnapshotNotDeliveredError(NOT_DELIVERED);
+
+    it("releases a routine checkpoint at once with the real error, not after its settle time", async () => {
+      const f = settlementFixture();
+      await readyWithoutDeadline(f);
+      f.takeSnapshot.mockRejectedValueOnce(notDelivered());
+      f.deps.onLifecycleChange.mockClear();
+
+      const result = await f.shutdown.captureCheckpoint(
+        GENERATION,
+        "execution_complete",
+        "continue"
+      );
+
+      expect(result).toMatchObject({ outcome: "failed", error: expect.stringContaining("1016") });
+      expect(f.store.value).toMatchObject({ phase: "running", checkpointInFlight: false });
+      expect(f.store.value).not.toHaveProperty("captureOp");
+      expect(f.store.value?.error).toBeUndefined();
+      expect(f.sandboxRow.status).toBe("ready");
+      expect(f.shutdown.admissionDecision()).toBe("ready");
+      expect(f.deps.events.createEventIfAbsent).toHaveBeenCalledOnce();
+      const [event] = f.deps.events.createEventIfAbsent.mock.calls[0] as unknown as [
+        { id: string; data: string },
+      ];
+      expect(event.id).toMatch(/^capture:.+:failed$/);
+      expect(JSON.parse(event.data).message).toContain(NOT_DELIVERED);
+      expect(JSON.parse(event.data).message).not.toContain("could not be confirmed");
+      expect(f.deps.messenger.broadcast).toHaveBeenCalledWith({
+        type: "sandbox_status",
+        status: "ready",
+      });
+      expect(warned(f, "release")).toBe(true);
+      // Queued prompts are woken without waiting for a settle alarm.
+      await Promise.all(f.backgroundTasks.map((task) => task()));
+      expect(f.deps.onLifecycleChange).toHaveBeenCalled();
+
+      // Nothing is left to settle, and the next turn's checkpoint is not blocked.
+      f.setNow(SETTLE_AT_MS);
+      await expect(f.shutdown.handleAlarm()).resolves.toBe("continue");
+      expect(f.deps.events.createEventIfAbsent).toHaveBeenCalledOnce();
+      await expect(
+        f.shutdown.captureCheckpoint(GENERATION, "execution_complete", "continue")
+      ).resolves.toMatchObject({ outcome: "saved", imageId: "next-image" });
+    });
+
+    it("keeps a watchdog checkpoint held, as a failed save rather than an unknown one", async () => {
+      const f = settlementFixture();
+      await readyWithoutDeadline(f);
+      f.takeSnapshot.mockRejectedValueOnce(notDelivered());
+
+      await expect(
+        f.shutdown.captureCheckpoint(GENERATION, "heartbeat_timeout", "stop_source")
+      ).resolves.toMatchObject({ outcome: "failed" });
+
+      expect(f.store.value).toMatchObject({
+        phase: "failed",
+        checkpointInFlight: false,
+        error: expect.stringContaining(NOT_DELIVERED),
+      });
+      expect(f.stopSandbox).not.toHaveBeenCalled();
+      expect(f.shutdown.isHolding()).toBe(true);
+      expect(f.deps.messenger.broadcast).toHaveBeenCalledWith({
+        type: "sandbox_warning",
+        message: expect.stringContaining("Sandbox save failed"),
+      });
+    });
+
+    it("clears a checkpoint a shutdown claimed, so the drain no longer waits for it", async () => {
+      const f = settlementFixture();
+      await readyFinite(f);
+      let fail!: (error: Error) => void;
+      f.takeSnapshot.mockImplementationOnce(
+        () => new Promise((_resolve, reject) => (fail = reject))
+      );
+      const checkpoint = f.shutdown.captureCheckpoint(GENERATION, "execution_complete", "continue");
+      await vi.waitFor(() => expect(f.takeSnapshot).toHaveBeenCalledOnce());
+
+      await f.shutdown.requestShutdown("archive");
+      fail(notDelivered());
+      await expect(checkpoint).resolves.toMatchObject({ outcome: "failed" });
+
+      expect(f.store.value).toMatchObject({ phase: "draining", checkpointInFlight: false });
+      expect(f.store.value).not.toHaveProperty("captureOp");
+    });
+
+    it("still holds a lost response, a timeout and other 5xx failures for settlement", async () => {
+      for (const error of [new Error("fetch failed"), new Error("Modal API error: 502 ")]) {
+        const f = settlementFixture();
+        await readyWithoutDeadline(f);
+        f.takeSnapshot.mockRejectedValueOnce(error);
+        await expect(
+          f.shutdown.captureCheckpoint(GENERATION, "execution_complete", "continue")
+        ).resolves.toEqual({ outcome: "unknown" });
+        expect(f.store.value).toMatchObject({
+          checkpointInFlight: true,
+          captureOp: { uncertainAtMs: 100_000 },
+        });
+      }
+    });
+  });
+
   /** The production scheduler over one alarm slot, delivered as the Durable Object does. */
   function singleSlotAlarm() {
     let pending: number | null = null;
@@ -3026,5 +3784,258 @@ describe("unconfirmed routine checkpoint settlement", () => {
 
       expect(redrive).not.toHaveBeenCalled();
     });
+  });
+
+  describe("expiring a stopped sandbox", () => {
+    const OBJECT_ID = "provider-object-1";
+    const RETENTION = { retentionMs: 1_000_000, unattendedRetentionMs: 1_000_000 };
+    const STOPPED_AT = 100_000;
+    const RETENTION_ENDS_AT = STOPPED_AT + RETENTION.retentionMs;
+
+    /** Saved at STOPPED_AT, with nothing under way and its retention over. */
+    function expirable(record: Partial<ShutdownRecord> = {}) {
+      const f = fixture(
+        provider({
+          name: "ec2",
+          capabilities: {
+            supportsSandboxTimeout: true,
+            supportsSnapshots: false,
+            supportsRestore: false,
+            supportsPersistentResume: true,
+            supportsExplicitStop: true,
+          },
+          stopSandbox: vi.fn(async () => ({ success: true as const })),
+        })
+      );
+      f.sandboxRow.status = "stopped";
+      f.store.write({
+        phase: "saved",
+        generation: GENERATION,
+        provider: "ec2",
+        providerObjectId: OBJECT_ID,
+        sourceRetired: true,
+        lifetimeKind: "none",
+        expiresAtMs: null,
+        drainAtMs: null,
+        generationReady: true,
+        receipt: {
+          kind: "retained",
+          artifactId: OBJECT_ID,
+          provider: "ec2",
+          savedAtMs: STOPPED_AT,
+          runtimeVersion: null,
+        },
+        ...record,
+      });
+      f.setNow(RETENTION_ENDS_AT);
+      return f;
+    }
+
+    function expire(f: ReturnType<typeof fixture>, objectId = OBJECT_ID) {
+      return f.shutdown.expireStopped(objectId, RETENTION);
+    }
+
+    it("confirms the stop of a sandbox that expired before anyone asked again", async () => {
+      const f = expirable({ stopConfirmed: false });
+
+      expect(expire(f)).toBe("expired");
+      expect(await f.shutdown.retireSandbox()).toBe("stopped");
+    });
+
+    it("forgets the sandbox once its retention ends", () => {
+      const f = expirable();
+      f.setNow(RETENTION_ENDS_AT - 1);
+      expect(expire(f)).toBe("retained");
+      expect(f.deps.sandbox.discardSandboxState).not.toHaveBeenCalled();
+
+      f.setNow(RETENTION_ENDS_AT);
+      expect(expire(f)).toBe("expired");
+      expect(f.store.value).toMatchObject({ phase: "running", providerObjectId: null });
+      expect(f.store.value?.receipt).toBeUndefined();
+      expect(expire(f)).toBe("unreferenced");
+    });
+
+    it.each<[string, Partial<ShutdownRecord>]>([
+      ["a restore under way", { phase: "restoring", restoreInvoked: false }],
+      [
+        "a save under way",
+        { phase: "capturing", operationId: "op", stopByMs: 1, captureByMs: 2, retireByMs: 3 },
+      ],
+      ["another provider's sandbox", { provider: "modal" }],
+      ["a superseded generation", { generation: { ...GENERATION, createdAt: 2_000 } }],
+      [
+        "a checkpoint whose request may still be running",
+        {
+          phase: "running",
+          checkpointInFlight: true,
+          captureOp: {
+            id: "capture",
+            kind: "checkpoint",
+            reason: "execution_complete",
+            after: "continue",
+            attempt: 1,
+            deadlineAtMs: RETENTION_ENDS_AT + 1,
+            settleAtMs: RETENTION_ENDS_AT + 1,
+          },
+        },
+      ],
+      [
+        "a failed save that can still be retried",
+        {
+          phase: "failed",
+          sourceRetired: false,
+          receipt: undefined,
+          stopByMs: RETENTION_ENDS_AT,
+          captureByMs: RETENTION_ENDS_AT,
+        },
+      ],
+    ])("keeps %s", (_case, record) => {
+      const f = expirable(record);
+      expect(expire(f)).toBe("in_use");
+      expect(f.deps.sandbox.discardSandboxState).not.toHaveBeenCalled();
+    });
+
+    it("keeps a sandbox that is serving, whatever the provider listed", () => {
+      const f = expirable({ phase: "running", receipt: undefined });
+      f.sandboxRow.status = "ready";
+      expect(expire(f)).toBe("in_use");
+    });
+
+    it("keeps a sandbox while a prompt waits for it", () => {
+      const f = expirable();
+      f.deps.messages.getPendingOrProcessingCount.mockReturnValue(1);
+      expect(expire(f)).toBe("in_use");
+    });
+
+    it("keeps a sandbox the user is discarding", async () => {
+      const f = expirable({ phase: "failed", sourceRetired: false, receipt: undefined });
+      let stopped!: () => void;
+      const stopSandbox = vi.fn(
+        () =>
+          new Promise<{ success: true }>((resolve) => (stopped = () => resolve({ success: true })))
+      );
+      f.deps.provider.stopSandbox = stopSandbox;
+      const discarding = f.shutdown.recover("discard");
+      await vi.waitFor(() => expect(stopSandbox).toHaveBeenCalledOnce());
+
+      expect(expire(f)).toBe("in_use");
+
+      stopped();
+      await discarding;
+    });
+
+    it.each(["ready", "connecting"])(
+      "releases a sandbox whose save or restore outcome was lost while it was %s",
+      (status) => {
+        const f = expirable({ phase: "unknown", sourceRetired: false, receipt: undefined });
+        f.sandboxRow.status = status;
+        expect(expire(f)).toBe("expired");
+      }
+    );
+
+    it("recognizes a sandbox that only the shutdown record names", () => {
+      const f = expirable({ phase: "unknown", receipt: undefined });
+      f.sandboxRow.modal_object_id = null;
+      f.setNow(STOPPED_AT);
+      expect(expire(f)).toBe("retained");
+    });
+
+    it("recognizes a sandbox that only the recovery receipt names", () => {
+      const f = expirable({ providerObjectId: null });
+      f.sandboxRow.modal_object_id = null;
+      f.setNow(STOPPED_AT);
+      expect(expire(f)).toBe("retained");
+    });
+
+    it.each(["last_activity", "last_heartbeat"] as const)(
+      "counts from %s when that is the latest sign of life",
+      (field) => {
+        const f = expirable({ phase: "unknown", receipt: undefined });
+        f.sandboxRow.last_heartbeat = null;
+        f.sandboxRow[field] = STOPPED_AT + 500;
+        expect(expire(f)).toBe("retained");
+        f.setNow(RETENTION_ENDS_AT + 500);
+        expect(expire(f)).toBe("expired");
+      }
+    );
+
+    it("counts from the save when it came after the last sign of life", () => {
+      const f = expirable();
+      f.sandboxRow.last_heartbeat = STOPPED_AT - 50_000;
+      f.setNow(RETENTION_ENDS_AT - 1);
+      expect(expire(f)).toBe("retained");
+    });
+
+    it("warns when the next sandbox starts, even after a resume cleared the heartbeat", () => {
+      const f = expirable();
+      f.sandboxRow.last_heartbeat = null;
+      expect(expire(f)).toBe("expired");
+      expect(f.deps.events.createEventIfAbsent).not.toHaveBeenCalled();
+
+      reserveGeneration(f, { sandboxId: "sandbox-2", createdAt: 5_000 }, "confirmed");
+      reserveGeneration(f, { sandboxId: "sandbox-3", createdAt: 6_000 }, "confirmed");
+
+      expect(f.deps.events.createEventIfAbsent).toHaveBeenCalledOnce();
+      expect(f.deps.events.createEventIfAbsent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "sandbox-state-discarded:sandbox-1:1000",
+          type: "warning",
+          data: expect.stringContaining("Uncommitted changes"),
+        })
+      );
+    });
+  });
+});
+
+describe("resuming a paused session", () => {
+  async function shutDown(f: ReturnType<typeof fixture>): Promise<void> {
+    await readyFinite(f, 10_000_000);
+    await f.shutdown.requestShutdown("inactivity_timeout");
+    f.shutdown.prepared(preparedEvent(f.store.read()!));
+    await f.backgroundTasks.pop()!();
+  }
+
+  it("releases a saved pause once, and lets queued work restore the sandbox", async () => {
+    const f = fixture(
+      provider({
+        takeSnapshot: vi.fn(async () => ({ success: true as const, imageId: "image-1" })),
+        stopSandbox: vi.fn(async () => ({ success: true })),
+      })
+    );
+    await shutDown(f);
+    f.store.write({ ...f.store.read()!, continuationPaused: true });
+    f.backgroundTasks.length = 0;
+    expect(f.shutdown.admissionDecision()).toBe("held");
+
+    expect(f.shutdown.resumePaused()).toBe("resumed");
+    expect(f.shutdown.admissionDecision()).toBe("restore_required");
+    expect(f.backgroundTasks).toHaveLength(1);
+
+    expect(f.shutdown.resumePaused()).toBe("not_paused");
+    expect(f.backgroundTasks).toHaveLength(1);
+  });
+
+  it("refuses a hold whose recovery could lose unsaved work", async () => {
+    const f = fixture(
+      provider({
+        takeSnapshot: vi.fn(async () => ({ success: false as const, error: "failed" })),
+        stopSandbox: vi.fn(async () => ({ success: true })),
+      })
+    );
+    await shutDown(f);
+    f.store.write({
+      ...f.store.read()!,
+      receipt: {
+        kind: "snapshot",
+        artifactId: "older-image",
+        provider: "modal",
+        savedAtMs: 1,
+        runtimeVersion: null,
+      },
+    });
+    expect(f.shutdown.snapshot()?.availableRecoveryActions).toContain("restore_saved");
+
+    expect(f.shutdown.resumePaused()).toBe("unavailable");
+    expect(f.shutdown.snapshot()?.phase).toBe("unknown");
   });
 });

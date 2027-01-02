@@ -24,6 +24,10 @@ import { describeNoSelectableModel, subscriptionOnlyNote } from "@/lib/session-h
 export const MODEL_PROVIDERS_SETTINGS_HREF = "/settings?tab=model-providers";
 const DEFAULT_LINK_LABEL = "Settings › Model Providers";
 
+/** What a default model from an unconnected provider means for the bots that use it. */
+export const UNCONNECTED_DEFAULT_CONSEQUENCE =
+  "New sessions fall back to a connected model until it is connected.";
+
 /** Links to the Model Providers settings tab, where providers are connected. */
 export function ModelProvidersSettingsLink({
   children = DEFAULT_LINK_LABEL,

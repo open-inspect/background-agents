@@ -236,26 +236,37 @@ variable "repository_root" {
 variable "compose_plugin_version" {
   description = "Docker Compose plugin release the instance installs. Amazon Linux 2023 packages no Compose v2 plugin, so this is the only source. Needs to be at least 2.24, where the `!reset` and `!override` tags docker-compose.aws.yml uses were introduced."
   type        = string
-  default     = "2.31.0"
+  default     = "5.8.1"
 }
 
 variable "compose_plugin_sha256" {
   description = "Expected sha256 of the linux/aarch64 Compose plugin for compose_plugin_version. Checked on the instance before the binary is made executable; change both together."
   type        = string
-  default     = "a1f85584584d0c3c489f31f015c97eb543f1f0949fdc5ce3ded88c05a5188729"
+  default     = "e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce"
 }
 
 variable "ec2_sandboxes" {
-  description = "EC2 sandboxes in this account (SANDBOX_PROVIDER=ec2; docs/EC2_SANDBOX_PROVIDER.md). Null creates nothing. `{}` creates the sandbox subnet, security group and instance profile, which the AMI build needs. Setting `ami_id` (built by `npm run sandbox:images -- build --provider ec2`) also grants the control plane its EC2 permissions and switches the deployment to the ec2 provider. `instance_type` overrides the provider's default for every sandbox. `subnet_cidr` overrides the sandbox subnet, which otherwise is `cidrsubnet(vpc_cidr, 8, 2)`; set it when `vpc_cidr` or `subnet_cidr` is customised."
+  description = "EC2 sandboxes in this account (SANDBOX_PROVIDER=ec2; docs/EC2_SANDBOX_PROVIDER.md). Null creates nothing. `{}` creates the sandbox subnet, security group and instance profile, which the AMI build needs. Setting `ami_id` (built by `npm run sandbox:images -- build --provider ec2`) also grants the control plane its EC2 permissions and switches the deployment to the ec2 provider. `instance_type` overrides the provider's default for every sandbox. `subnet_cidr` overrides the sandbox subnet, which otherwise is `cidrsubnet(vpc_cidr, 8, 2)`; set it when `vpc_cidr` or `subnet_cidr` is customised. `retention_ms` and `unattended_retention_ms` override how long a stopped sandbox is kept before it is deleted; the second covers automation, GitHub bot, archived and cancelled sessions."
   type = object({
-    ami_id        = optional(string)
-    instance_type = optional(string)
-    subnet_cidr   = optional(string)
+    ami_id                  = optional(string)
+    instance_type           = optional(string)
+    subnet_cidr             = optional(string)
+    retention_ms            = optional(number)
+    unattended_retention_ms = optional(number)
   })
   default = null
 
   validation {
     condition     = var.ec2_sandboxes == null || try(var.ec2_sandboxes.ami_id == null || can(regex("^ami-[0-9a-f]+$", var.ec2_sandboxes.ami_id)), false)
     error_message = "ec2_sandboxes.ami_id must be an AMI id (ami-...)."
+  }
+
+  # The control plane replaces a value below MIN_SANDBOX_RETENTION_MS or above Number.MAX_SAFE_INTEGER with its default.
+  validation {
+    condition = alltrue([
+      for ms in [try(var.ec2_sandboxes.retention_ms, null), try(var.ec2_sandboxes.unattended_retention_ms, null)] :
+      ms == null || try(ms >= 60000 && ms <= 9007199254740991 && floor(ms) == ms, false)
+    ])
+    error_message = "ec2_sandboxes.retention_ms and unattended_retention_ms must be whole numbers from 60000 to 9007199254740991."
   }
 }

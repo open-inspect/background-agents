@@ -2,12 +2,147 @@
 
 New features, integrations, and notable improvements to Open-Inspect — newest first.
 
+## December 28, 2026
+
+**Kimi K3.2 Flash and Claude Sonnet 5.6 default.** Adds `opencode-go/kimi-k3.2-flash` and
+`kimi-code-plan-global/k3.2-flash` to the model picker, and moves the deployment default model (and
+Linear bot's default) from `anthropic/claude-sonnet-5-5` to `anthropic/claude-sonnet-5-6`. This
+changes the model for every session, automation, and integration that has no explicit model. See
+[Choosing a model](packages/docs/content/docs/models/choosing-a-model.mdx).
+
+**Personal access tokens can download session media.** Tokens with **Read sessions** can now
+download screenshots and video recordings from sessions their owner can see. See
+[Personal access tokens](packages/docs/content/docs/integrations/personal-access-tokens.mdx#what-a-token-can-do).
+
+**Review commands with a signature, and from the bot itself.** `/oi-review` and
+`@my-app[bot] review` now start a review even with a trailing signature below a Markdown rule line,
+and the bot honours its own review command so automations pushing as the App can request a fresh
+review. See [GitHub integration](docs/integrations/GITHUB.md#supported-workflows).
+
+**Retention for stopped EC2 sandboxes.** An hourly job now terminates stopped EC2 sandboxes and
+deletes their volumes after 7 days (or 1 hour for automation, GitHub bot, archived, and cancelled
+sessions), configurable with `SANDBOX_RETENTION_MS` and `SANDBOX_UNATTENDED_RETENTION_MS`. See
+[EC2 Sandbox Provider](docs/EC2_SANDBOX_PROVIDER.md#retention).
+
+## December 27, 2026
+
+**Personal access tokens can edit automations.** Tokens can now update automations through
+`PUT /automations/:id` when granted automation management along with **Create sessions**, **Use
+repositories**, and **Use environments**. See
+[Personal access tokens](packages/docs/content/docs/integrations/personal-access-tokens.mdx#what-a-token-can-do).
+
+## December 23, 2026
+
+**Claude Opus 5.6 and Sonnet 5.6.** Adds Claude Opus 5.6 and Sonnet 5.6 on Anthropic and Google
+Vertex AI, and updates the Claude Agent harness to `claude-agent-sdk` 0.2.203. See
+[Choosing a model](packages/docs/content/docs/models/choosing-a-model.mdx#anthropic).
+
+## December 21, 2026
+
+**Updated sandbox toolchain.** Prebuilt sandboxes update pinned tools including OpenCode 2.6.6,
+Codex 0.179.0, uv 0.14.0, Bun 1.5, and pnpm 12.30. See
+[sandbox images](packages/sandbox-images/README.md).
+
+## December 18, 2026
+
+**Auto-merge queued prompts into one turn.** Consecutive matching queued prompts—such as
+back-to-back web prompts or Autofix feedback from the same reviewer—now combine into a single turn,
+and queued and timeline messages show author, source, and model attribution. See
+[Merged turns](packages/docs/content/docs/sessions/follow-ups-and-stopping.mdx#merged-turns).
+
+## December 17, 2026
+
+**GitHub App configuration check.** Run **Check App configuration** under **Settings › Integrations
+› GitHub** to verify that your App installation has the webhook events, permissions, and delivery
+health required by your enabled features. See
+[GitHub](packages/docs/content/docs/integrations/github.mdx#troubleshooting).
+
+**Suggested review bot logins in Autofix settings.** Autofix settings now include one-click
+suggestions and inline guidance for entering exact third-party review bot `[bot]` logins such as
+GitHub Copilot. See
+[Third-party review bot logins](packages/docs/content/docs/integrations/github.mdx#third-party-review-bot-logins).
+
+**GitHub Command automations, comment text filter, and 250-repo limit.** Start automations from
+slash commands in PR or issue comments with the new **GitHub Command** trigger, filter comment
+events with **Comment Text**, and watch up to 250 repositories per GitHub Event automation. See
+[GitHub Command](packages/docs/content/docs/automations/github-events.mdx#github-command) and
+[Comment Text](packages/docs/content/docs/automations/github-events.mdx#comment-text).
+
+## December 16, 2026
+
+**Single-message Slack session start.** New Slack requests now acknowledge with an eyes reaction and
+attach **View Session** directly to the first progress plan instead of posting a separate "Starting
+work..." message. See
+[While the agent works](packages/docs/content/docs/integrations/slack.mdx#while-the-agent-works).
+
+## December 14, 2026
+
+**Setup output on failed image builds.** When `.openinspect/setup.sh` fails during a prebuilt image
+build, the build status now includes the last lines of script output with credential-like
+environment values masked. See
+[Repository lifecycle scripts](packages/docs/content/docs/configure/lifecycle-scripts.mdx#failure-semantics).
+
+**Slack agent sessions, live progress plans, and native Stop button.** Slack threads now run as
+Slack agent sessions with a live tool-call checklist and Slack's native Stop button (existing Slack
+apps need the `agent_session_stopped` event added under Event Subscriptions). See
+[While the agent works](packages/docs/content/docs/integrations/slack.mdx#while-the-agent-works).
+
+## December 13, 2026
+
+**The local MCP server is removed.** `packages/mcp-server`, deprecated since your OpenInspect web
+app began serving the same tools at `/mcp`, is gone. If you registered it with
+`OPEN_INSPECT_CONTROL_PLANE_URL` and `OPEN_INSPECT_TOKEN`, run `claude mcp remove open-inspect`
+(with the `-s` scope you added it in), then
+`claude mcp add --transport http open-inspect https://<your-open-inspect-web-app>/mcp`, and sign in
+with OAuth or add `--header "Authorization: Bearer oi_pat_..."` to keep using your token. Use the
+web app's URL, not the control plane URL you set before: the control plane does not answer `/mcp`
+itself, and **Settings › Access tokens** shows the exact URL. One behaviour differs: on the hosted
+server, cancelling a tool call that writes in several steps, such as `create_session` or a skill
+import, does not stop its later steps. See
+[MCP server](packages/docs/content/docs/integrations/mcp-server.mdx).
+
+**GPT-6.3 Astra on the Codex harness.** `openai/gpt-6.3-astra` now runs on the Codex harness as well
+as OpenCode. See [Choosing a model](packages/docs/content/docs/models/choosing-a-model.mdx#openai).
+
+## December 12, 2026
+
+**Updated sandbox toolchain.** Prebuilt sandboxes update pinned tools including OpenCode 2.5.1,
+Codex 0.177.4, Chrome 159, and pnpm 12. See [sandbox images](packages/sandbox-images/README.md).
+
+## December 11, 2026
+
+**GPT-6.3 Astra and model catalog sync.** Adds `openai/gpt-6.3-astra`, `opencode/amazon-ergo-1.0`,
+and `opencode/qwen3.8-omni-flash` to the model catalog, and removes deprecated models:
+`kimi-code-plan-global/k3` and `kimi-code-plan-global/k3-256k` (mapped to
+`kimi-code-plan-global/kimi-for-coding`), `opencode/minimax-m2.5` (mapped to `opencode/minimax-m3`),
+`opencode/gemini-4-argon` (mapped to `opencode/gemini-4-carbon`), and `opencode-go/gemini-4-argon`
+(falls back to the deployment default, as no other Gemini model is available on OpenCode Go).
+
+**Web intents for new sessions.** Links with query parameters (`prompt`, `repository`, `harness`,
+`model`) prefill the new-session form without starting a session. See
+[Web intents](packages/docs/content/docs/integrations/web-intents.mdx).
+
 ## December 9, 2026
+
+**Require linked GitHub account for Slack sessions.** Administrators can restrict Slack-started
+sessions to users with a linked GitHub account under **Settings › Integrations › Slack**. See
+[Slack](packages/docs/content/docs/integrations/slack.mdx).
 
 **GitHub mentions on PRs from workspace-owned sessions.** When the workspace requires a team for new
 sessions, mentions on a PR opened by a workspace-owned session (such as a workspace automation) now
 route to the sender's team instead of failing. If no team can be chosen, the bot replies on the PR
 instead of reacting with no session.
+
+**Hosted MCP endpoint moves to the web app.** The hosted `/mcp` server is now served by the web app
+instead of the control plane, so existing MCP clients configured with the control plane URL must
+switch to `https://<your-web-app>/mcp` (shown in **Settings › Access tokens**). See
+[MCP server](packages/docs/content/docs/integrations/mcp-server.mdx).
+
+## December 8, 2026
+
+**Connected profile tags and member detail view.** Workspace access shows each member's connected
+accounts and links to a detail page with their linked identities, teams, and account details. See
+[Workspace access and roles](packages/docs/content/docs/administration/workspace-access.mdx#managing-members).
 
 ## December 7, 2026
 
@@ -17,6 +152,10 @@ and the legacy scoped OAuth refresh is removed.
 **Upgrade note (provider cleanup).** `OPENAI_OAUTH_*` and `XAI_OAUTH_*` secrets are no longer read;
 after upgrading, run the secret migration in Settings > Migrations and reconnect accounts that used
 scoped secrets.
+
+**Multi-repository GitHub event automations.** A GitHub Event automation can watch up to 10
+repositories instead of one. See
+[GitHub event triggers](packages/docs/content/docs/automations/github-events.mdx#repositories-and-event-type).
 
 **Amazon Bedrock model provider.** Run Amazon Ergo and Nova models on OpenCode with a Bedrock API
 key or the sandbox's AWS default credentials.
@@ -209,7 +348,8 @@ and [Getting Started](docs/GETTING_STARTED.md).
 **Read sessions**. A session snapshot read with a token omits sandbox editor, terminal, and tunnel
 URLs, and stopping, archiving, and pull request creation still refuse tokens. A session started or
 prompted this way runs in a sandbox as you, so treat transcripts as untrusted. See the
-[MCP server README](packages/mcp-server/README.md) and [Access tokens](docs/AUTH.md).
+[MCP server](packages/docs/content/docs/integrations/mcp-server.mdx) and
+[Access tokens](docs/AUTH.md).
 
 **MCP server secrets stay off the Claude command line.** Claude Agent sessions used to pass each MCP
 server's headers and environment, including bearer tokens, inline on the Claude CLI command, where
@@ -284,7 +424,7 @@ the model as not found.
 local tools can call Open-Inspect as you. Each token expires, holds only the permissions you grant,
 and never exceeds your current role. The new `packages/mcp-server` uses a token to let Claude Code
 and other MCP clients work with sessions, automations, and skills. Requires D1 migration 0096. See
-the [MCP server README](packages/mcp-server/README.md).
+the [MCP server](packages/docs/content/docs/integrations/mcp-server.mdx).
 
 **Access token policy.** Administrators can turn all tokens off, cap their lifetime, limit the
 permissions they may hold, and revoke any member's tokens under **Settings › Access token policy**.

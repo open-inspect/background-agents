@@ -173,12 +173,50 @@ separate accounts remain possible and require an administrator to merge them.
 | `/sessions/:id/artifacts`       | GET       | List artifacts                       |
 | `/sessions/:id/participants`    | GET       | List runtime participants            |
 | `/sessions/:id/messages`        | GET       | List messages                        |
+| `/sessions/:id/prompt-request`  | GET       | Find a prompt by its request ID      |
 | `/sessions/:id/pr`              | POST      | Create pull request                  |
 | `/sessions/:id/scm-credentials` | POST      | Broker sandbox git credentials       |
 | `/sessions/:id/ws-token`        | POST      | Generate WebSocket token             |
 | `/sessions/:id/archive`         | POST      | Archive session                      |
 | `/sessions/:id/unarchive`       | POST      | Unarchive session                    |
+| `/sessions/:id/retire-sandbox`  | POST      | Save and stop the sandbox            |
+| `/sessions/:id/resume`          | POST      | Resume a saved, paused session       |
 | `/sessions/batch-archive`       | POST      | Archive explicitly selected sessions |
+
+### Stopping and Resuming a Sandbox
+
+`POST /sessions/:id/retire-sandbox` saves the session's work, stops its sandbox, and reports whether
+the provider confirmed the stop. `archive` starts the same save but does not report how it ended.
+Repeat the call until it answers `stopped`; repeating it is safe.
+
+| `outcome`     | Status | Meaning                                                                     |
+| ------------- | ------ | --------------------------------------------------------------------------- |
+| `stopped`     | 200    | The stop is confirmed, or no sandbox was ever started                       |
+| `stopping`    | 202    | A save, an automatic save retry, or a stop is under way                     |
+| `unconfirmed` | 409    | The sandbox may still be running, or is still starting; call again to retry |
+
+A processing prompt fails, and queued prompts wait for a resume. If the sandbox cannot be saved, or
+its automatic save retries run out, it is stopped anyway and changes since the last save are lost;
+an existing recovery point is always kept, and choosing it over the lost changes stays a decision
+for the web UI. Archive the session as well to refuse new prompts: a session whose sandbox was never
+started, or was discarded, has no saved state to pause and starts one for its next prompt.
+
+`POST /sessions/:id/resume` lifts the pause of a saved sandbox, as **Resume queued work** does in
+the web UI. It answers `resumed` or `not_paused` (200), or `unavailable` (409) while the sandbox is
+still saving and for a failed or unconfirmed save, whose recovery can lose work and stays a choice
+made in the web UI. An archived or cancelled session is refused with 409. An interrupted prompt is
+not replayed.
+
+Some sandboxes stay `unconfirmed` however often the call is repeated, because the provider handle
+was lost or never recorded: a restore or first start that failed or was interrupted after the
+provider was called, a discard the provider had not finished, and sandboxes older than confirmed
+shutdown. So does a sandbox that is itself the recovery point while the provider cannot stop it. A
+provider that limits a sandbox's lifetime still ends them, though the session cannot confirm it. One
+that does not, such as Daytona, may keep a busy sandbox running until someone stops it there.
+
+Both answers carry `sandboxPreservation` as `GET /sessions/:id` does. Its `stopConfirmed` is the
+field to read for whether the sandbox has stopped; `isProcessing` and `sandboxStatus` can change
+before the provider confirms anything.
 
 ### Prompt Payload
 
@@ -188,6 +226,20 @@ callers may send `web`, `slack`, `linear`, `extension`, or `github`. `automation
 minted only on internal paths and are rejected with 400, because a prompt's source decides who opens
 its pull request: the GitHub App for an `automation` prompt, otherwise the prompting user's OAuth
 identity when available, falling back to the App.
+
+`clientRequestId` (1 to 128 characters, unique within the session) makes a prompt safe to send again
+when its response was lost. The first request queues the prompt. A repeat, however late, queues
+nothing and answers 200 with the original `messageId` and `deduplicated: true`, even once the
+session is archived or refuses new prompts. The repeat must come from the same author with the same
+content, model, reasoning effort, and attachments; otherwise it is refused with 409 and
+`PROMPT_REQUEST_CONFLICT`. An ID is forgotten if a person cancels its prompt before it starts, so a
+repeat then queues it again. Prompts waiting together can be delivered in one turn: the `messageId`
+stays the one first returned, and `GET /sessions/:id/messages` lists it under `batchedMessages` of
+the message that delivers it.
+
+`GET /sessions/:id/prompt-request?clientRequestId=…` answers `{ "messageId": … }`, null when the
+session holds no prompt under that ID. An older deployment ignores `clientRequestId` and would queue
+a repeat twice; it answers 404 on this route, so call it before relying on a repeat.
 
 ### Create PR Payload
 
@@ -283,20 +335,6 @@ answered HTTP 401 or 403 to the stored key) and `classification_model_unavailabl
 provider has no such model for the key). Other provider failures (a timeout, another status, a
 refusal, or malformed output) answer 502 `classification_failed`; a settings or credential storage
 failure answers 503 `classification_unavailable`. See `@open-inspect/shared/classification`.
-
-**Rolling back to an image without classification settings:** the previous image's strict settings
-schema rejects `defaults.classificationModel`, so every read of the Slack and Linear settings rows
-fails there once a model is saved. Before restoring that image, remove only that key from both rows,
-which keeps the other settings:
-
-```sql
-UPDATE integration_settings
-SET settings = json_remove(settings, '$.defaults.classificationModel')
-WHERE integration_id IN ('slack', 'linear');
-```
-
-Run it with `wrangler d1 execute <database> --remote --command "…"`. After rolling forward again,
-choose the classification model in each integration's settings.
 
 ### Image Builds
 
@@ -638,9 +676,6 @@ sessions index, repo metadata, and encrypted secrets:
   Replaces the former `repo_images` and `environment_images` tables (dropped in migrations
   0039/0040). The control-plane scheduler naturally rebuilds enabled scopes; no legacy backfill job
   is required.
-- `integration_environment_settings`: environment-level integration-setting overrides (sandbox,
-  code-server), the top layer above `integration_settings` (global) and `integration_repo_settings`
-  (per-repo).
 
 Automations:
 
@@ -660,11 +695,22 @@ Automations:
   firing-time repository snapshot (`repo_owner/repo_name/repo_id/base_branch`) and the session
   linkage. Firing keys live on the invocation, not the run.
 
-Sign-in rules:
+Workspace settings (migration 0115):
 
-- `workspace_admission_policy`: the single row of managed sign-in rules (`rules_json`, `revision`,
-  `updated_at`, `updated_by_user_id_snapshot`), added in migration 0093. Migration 0094 dropped its
-  `writes_frozen` column.
+- `settings`: one row per setting, keyed by `(scope_type, scope_id, setting_category, key)`, holding
+  a JSON `value_json`, a row `version` (starts at 1, advances on every change), `created_at`,
+  `updated_at`, and `updated_by_user_id_snapshot`. A setting with no row reads as the default its
+  definition names (version 0), except `security` / `api_access_policy`, whose row is required: a
+  read without it fails, and `0115` may write it at version 0. See `src/db/setting-definitions.ts`
+  and `SettingsStore`.
+- `security` / `admission_rules`: the managed sign-in rules. This replaced the single-row
+  `workspace_admission_policy` table (migrations 0093 and 0094), which 0115 migrated and dropped.
+- `security` / `api_access_policy`: the API policy. Replaced
+  `workspace_personal_access_token_policy`.
+- `models` / `enabled_models`: the enabled model list. Replaced `model_preferences`.
+- `<integration id>` / `config`: integration settings, resolved global (workspace scope), then repo,
+  then environment (sandbox, code-server). Replaced the three `integration*_settings` tables.
+- `preferences` / `include_personal_memories`, `preferences` / `keyboard_shortcuts`: user scope.
 
 Managed MCP (migration 0095):
 
@@ -683,9 +729,6 @@ Personal access tokens:
   cleartext `display_prefix`, `expires_at` (required), and minute-resolution `last_used_at`.
   Deleting the owner deletes their tokens.
 - `personal_access_token_permissions`: a token's grant, one row per RBAC permission.
-- `workspace_personal_access_token_policy`: the single API policy row (`enabled`, `mcp_enabled`,
-  `oauth_enabled`, `oauth_client_ids_json`, `max_lifetime_days`, `allowed_permissions_json`,
-  `revision`); a `NULL` limit means the system's own.
 
 ## Browser Authentication
 
@@ -881,12 +924,14 @@ Two independent checks bound what a token can do, and both must pass:
   its grant or its owner, and loses a permission as soon as its owner does. A suspended owner's
   tokens are refused.
 
-Routes that accept tokens today are the ones the MCP server's tools use. `router.policy.test.ts`
-pins this list, so adding to it is a visible change:
+Most routes that accept tokens today are the ones the MCP server's tools use.
+`router.policy.test.ts` pins the full list, so adding to it is a visible change:
 
-- reading sessions: `GET /sessions` and `/sessions/:id{,/events,/messages,/diff}`
+- reading sessions: `GET /sessions` and `/sessions/:id{,/events,/messages,/prompt-request,/diff}`
+- downloading a session's screenshots and recordings: `GET /sessions/:id/media/:artifactId`, which
+  no MCP tool uses
 - creating a session (`POST /sessions`) and prompting one (`POST /sessions/:id/prompt`)
-- a session's lifecycle: `POST /sessions/:id/{stop,archive,unarchive}` and
+- a session's lifecycle: `POST /sessions/:id/{stop,archive,unarchive,retire-sandbox,resume}` and
   `PATCH /sessions/:id/title`
 - reading child sessions: `GET /sessions/:id/children` and `/sessions/:id/children/:childId`
 - what a new session is started from: `GET /me/teams` and `GET /model-preferences`, which a token
@@ -916,8 +961,7 @@ read-only `scope`, and a tool call by a token issued through sign-in that lacks 
 tool needs, which its owner could grant, answers `403` with `error="insufficient_scope"` and the
 full scope set instead of running. Each tool call is then a request to this same app, made
 in-process with the same bearer token, so the route it reaches admits, narrows, and audits it
-exactly as a direct API call. Tool arguments are never logged. The local stdio server in
-`packages/mcp-server` registers the same tools and is deprecated.
+exactly as a direct API call. Tool arguments are never logged.
 
 Five rules reach past route admission:
 

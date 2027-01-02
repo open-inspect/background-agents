@@ -33,6 +33,7 @@ function fakeApi(states: Array<Ec2InstanceState | null> = ["running"]) {
       launchTimeMs: null,
     })),
     describeInstance: describe,
+    listStoppedInstances: vi.fn(async () => []),
     startInstance: vi.fn(async () => {}),
     stopInstance: vi.fn(async () => {}),
     terminateInstance: vi.fn(async () => {}),
@@ -228,12 +229,15 @@ describe("Ec2SandboxProvider.stopSandbox", () => {
       intent: "preserve",
     });
 
-    expect(result).toEqual({ success: true });
+    expect(result).toEqual({ success: true, stopPending: true });
     expect(api.stopInstance).toHaveBeenCalledOnce();
     expect(api.terminateInstance).not.toHaveBeenCalled();
   });
 
-  it.each(["stopping", "stopped"] as const)("accepts an instance already %s", async (state) => {
+  it.each([
+    ["stopping", { success: true, stopPending: true }],
+    ["stopped", { success: true }],
+  ] as const)("accepts an instance already %s", async (state, expected) => {
     const api = fakeApi([state]);
 
     const result = await createProvider(api, fakeStore().store).stopSandbox({
@@ -241,7 +245,7 @@ describe("Ec2SandboxProvider.stopSandbox", () => {
       intent: "preserve",
     });
 
-    expect(result).toEqual({ success: true });
+    expect(result).toEqual(expected);
     expect(api.stopInstance).not.toHaveBeenCalled();
   });
 
@@ -264,9 +268,18 @@ describe("Ec2SandboxProvider.stopSandbox", () => {
         ...stopConfig,
         intent: "destroy",
       })
-    ).resolves.toEqual({ success: true });
+    ).resolves.toEqual({ success: true, stopPending: true });
 
     expect(notYetVisible.terminateInstance).toHaveBeenCalledOnce();
+  });
+
+  it("confirms a termination only once EC2 reports it finished", async () => {
+    await expect(
+      createProvider(fakeApi(["terminated"]), fakeStore().store).stopSandbox({
+        ...stopConfig,
+        intent: "destroy",
+      })
+    ).resolves.toEqual({ success: true });
   });
 
   it("treats an instance EC2 has forgotten as destroyed", async () => {

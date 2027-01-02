@@ -8,6 +8,8 @@ export interface SandboxGeneration {
 export type SandboxCheckpointOutcome =
   | { outcome: "saved"; imageId: string; sourceStopped: boolean }
   | { outcome: "held" }
+  /** The provider provably never received the request: no capture is running. */
+  | { outcome: "failed"; error: string }
   | { outcome: "unknown" };
 
 /**
@@ -48,12 +50,45 @@ export interface SandboxReadiness {
 }
 
 /**
- * Applies sandbox cancellation after session work has been cancelled, and
- * saves the sandbox of a session that is archived.
+ * - `stopped`: the provider confirmed the stop, or no sandbox was ever started.
+ * - `stopping`: a save or stop is still under way and continues by itself.
+ * - `unconfirmed`: the sandbox may still be running; asking again tries again.
  */
-export interface SandboxCancellation {
+export type SandboxRetirementOutcome = "stopped" | "stopping" | "unconfirmed";
+
+/** `unavailable` covers every hold that needs a recovery choice, or whose save has not finished. */
+export type SandboxResumeOutcome = "resumed" | "not_paused" | "unavailable";
+
+/** Session-level commands over the sandbox, applied after the caller was authorized. */
+export interface SandboxSessionCommands {
+  /** Applies sandbox cancellation after session work has been cancelled. */
   cancelSandbox(): Promise<void>;
+  /** Saves the sandbox of a session that is archived. */
   preserveForArchive(): Promise<void>;
+  /** Saves and stops the sandbox, and keeps it stopped until an explicit resume. */
+  retireSandbox(): Promise<SandboxRetirementOutcome>;
+  /** Releases only a saved sandbox's pause; it never chooses between saved and unsaved work. */
+  resumePaused(): SandboxResumeOutcome;
+}
+
+/**
+ * A session's answer about a stopped sandbox it was asked to let go of.
+ *
+ * - `expired`: its retention ended, and the session has forgotten it.
+ * - `unreferenced`: nothing in the session refers to it.
+ * - `retained`: it is still within its retention.
+ * - `in_use`: the session has work, or an unfinished operation on it.
+ *
+ * Only after the first two may the caller delete it.
+ */
+export type SandboxExpiryOutcome = "expired" | "unreferenced" | "retained" | "in_use";
+
+export interface SandboxExpiry {
+  /**
+   * Decides and applies in one synchronous step, so no prompt can be admitted
+   * against a sandbox the session has given up.
+   */
+  expireStoppedSandbox(providerObjectId: string): SandboxExpiryOutcome;
 }
 
 /** Transport attachment reports facts without granting ordinary command readiness. */

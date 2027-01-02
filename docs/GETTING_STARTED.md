@@ -549,8 +549,10 @@ The core path uses GitHub sign-in. To add or switch to Google, see
 > any configured username, email domain, exact email, or active GitHub org membership grants access.
 > Use `ALLOWED_EMAILS` for individual users on shared domains (e.g. a specific `person@gmail.com`)
 > where `ALLOWED_EMAIL_DOMAINS` would admit too many. `ALLOWED_GITHUB_ORGS` checks membership at
-> sign-in only with the signing-in user's OAuth token; existing sessions last until session expiry.
-> Org rules request no new OAuth scopes or `read:org`; GitHub Apps using org rules need Organization
+> sign-in with the signing-in user's OAuth token; existing sessions last until session expiry unless
+> the GitHub App also delivers the **Organization** event, which rechecks a removed member at once
+> (see [Organization membership changes](AUTH.md#organization-membership-changes)). Org rules
+> request no new OAuth scopes or `read:org`; GitHub Apps using org rules need Organization
 > permissions: Members read-only. After deployment, Owners and Administrators can add rules under
 > **Settings > Workspace access > Who can sign in**; those rules add to these lists and cannot
 > remove anything from them. See [Sign-In Allowlist](AUTH.md#sign-in-allowlist). The same rules
@@ -668,6 +670,9 @@ curl https://open-inspect-control-plane-{deployment_name}.YOUR-SUBDOMAIN.workers
 # 2. Sandbox backend health check
 # Modal exposes a health endpoint. Prefer the exact URL from terraform output verification_commands.
 # Manual form: https://<workspace>[-<modal_environment_web_suffix>]--open-inspect-api-health.modal.run
+# Modal shortens a host label (everything before `.modal.run`) over 63 characters to
+# its first 56 characters, "-", and the first 6 hex characters of its SHA-256, so
+# for long names use the terraform output instead of this manual form.
 MODAL_WORKSPACE_SLUG="YOUR-WORKSPACE" # or "YOUR-WORKSPACE-YOUR-MODAL-WEB-SUFFIX"
 curl https://${MODAL_WORKSPACE_SLUG}--open-inspect-api-health.modal.run
 # Daytona, Vercel, and E2B use their provider APIs directly, so there is no
@@ -927,9 +932,9 @@ For the full runtime, lifecycle, and configuration model, see
 ### EC2 (AWS-hosted control plane)
 
 When the control plane runs on AWS (see [AWS bring-up](AWS_BRING_UP.md)), sandboxes can run as EC2
-instances in the same account: one instance per session, stopped when idle and started again on the
-next prompt. Set `ec2_sandboxes` in the AWS Terraform environment, build the base AMI, and name it.
-See [EC2 Sandbox Provider](EC2_SANDBOX_PROVIDER.md).
+instances in the same account: one instance per session, stopped when idle, started again on the
+next prompt, and terminated once its retention passes. Set `ec2_sandboxes` in the AWS Terraform
+environment, build the base AMI, and name it. See [EC2 Sandbox Provider](EC2_SANDBOX_PROVIDER.md).
 
 ---
 
@@ -1081,6 +1086,7 @@ writable Messages tab lets users start direct-message sessions.
    your deployment name from terraform.tfvars)
 4. Wait for the green **"Verified"** checkmark
 5. Under **Subscribe to bot events**, add:
+   - `agent_session_stopped` (shows Slack's stop button while a session works)
    - `app_home_opened` (required for App Home settings)
    - `app_mention`
    - `message.channels` (optional - if you want the bot to see all channel messages)
@@ -1218,7 +1224,19 @@ After the GitHub bot worker is deployed, configure the GitHub App for webhook de
    - **Pull request review comments**
    - **Check suites**
    - **Workflow runs** _(required for GitHub workflow-run automations)_
+   - **Organization** _(recommended with `ALLOWED_GITHUB_ORGS` or organization sign-in rules, so
+     removing someone from the organization rechecks their access straight away and suspends them if
+     no other rule still admits them, see
+     [Organization membership changes](AUTH.md#organization-membership-changes); GitHub offers it
+     only once the App has the Organization permission Members: **Read-only**)_
 5. Click **Save changes**
+
+Then open **Settings > Integrations > GitHub** in the web app and run **Check GitHub App
+configuration**. It reads the App and its installation back from GitHub and lists any event or
+permission that is missing, with what stops working without it. Permission changes on an existing
+App only take effect once the installation's owner approves them, so the check also tells you when
+an update is still waiting. The events and permissions it checks are defined in
+`packages/shared/src/github-app-requirements.ts`; the lists in this guide are tested against them.
 
 ### Find Your Bot Username
 

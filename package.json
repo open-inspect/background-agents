@@ -43,17 +43,17 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "@vitest/coverage-istanbul": "^5.1.1",
+    "@vitest/coverage-istanbul": "^5.1.2",
     "@vitest/coverage-v8": "^5.1.0",
     "esbuild": "^0.28.1",
     "husky": "^9.1.7",
-    "knip": "^6.48.0",
-    "lint-staged": "^17.6.2",
-    "oxlint": "^1.95.0",
-    "prettier": "^3.10.1",
-    "typescript": "^7.0.2",
+    "knip": "^6.57.0",
+    "lint-staged": "^17.7.1",
+    "oxlint": "^1.99.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.0",
-    "wrangler": "^4.172.1"
+    "wrangler": "^4.177.0"
   },
   "engines": {
     "node": ">=24.0.0"
@@ -62,8 +62,9 @@
     "minimatch": "^11.0.4",
     "undici": "^7.29.1",
     "sharp": "^0.35.5",
-    "postcss-selector-parser": "^7.1.6",
-    "glob": "^14.0.3",
+    "postcss-selector-parser": "^7.1.8",
+    "glob": "^15.0.20",
+    "ws": "^8.23.4",
     "fflate": "^0.7.5",
     "terser": "^5.51.3"
   },

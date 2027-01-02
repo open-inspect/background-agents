@@ -16,6 +16,30 @@ from .configuration import IMAGE_PACKAGE, RUNTIME_PACKAGE, read_json, runtime_en
 from .locks import export_requirements, update_locks
 
 DOCKER_PACKAGES = ("engine", "cli", "containerd", "buildx", "compose")
+# Every pinned dependency names the page where its releases can be checked.
+REFERENCED_TOOLS = (
+    "docker",
+    "chrome",
+    "opencode",
+    "agentBrowser",
+    "chromeDevtoolsMcp",
+    "pnpm",
+    "bun",
+    "python",
+    "uv",
+    "hatchling",
+    "websockify",
+    "node",
+    "codeServer",
+    "ripgrep",
+    "ttyd",
+    "fluxbox",
+    "libvncserver",
+    "x11vnc",
+    "novnc",
+    "codex",
+    "antigravity",
+)
 PROVIDERS = ("modal", "daytona", "e2b", "vercel", "boat", "ec2")
 EXCLUDED = {
     ".terraform",
@@ -113,6 +137,12 @@ def validate_toolchain(tools: dict[str, Any]) -> None:
     # Antigravity release archives are addressed by version and build number.
     if not re.fullmatch(r"[0-9]+", str(tools["antigravity"].get("build", ""))):
         raise ValueError("Antigravity must pin a numeric release build")
+    missing = [name for name in REFERENCED_TOOLS if not tools.get("references", {}).get(name)]
+    if missing:
+        raise ValueError(f"Image tools must have a reference URL: {', '.join(missing)}")
+    for name, url in tools["references"].items():
+        if name not in REFERENCED_TOOLS or not re.fullmatch(r"https://[^\s]+", url):
+            raise ValueError(f"Invalid image tool reference: {name}")
     # The optional Docker variant installs pinned Debian packages, never a
     # convenience script or an unpinned apt repository.
     docker = tools.get("docker")

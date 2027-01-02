@@ -1,4 +1,10 @@
-import type { SandboxCancellation } from "../../../sandbox/lifecycle/ports";
+import type {
+  SandboxExpiry,
+  SandboxResumeOutcome,
+  SandboxRetirementOutcome,
+  SandboxSessionCommands,
+} from "../../../sandbox/lifecycle/ports";
+import type { SandboxShutdownState } from "@open-inspect/shared/types/sandbox-shutdown";
 import type { SessionStatus } from "@open-inspect/shared/types/sessions";
 import {
   SESSION_ARCHIVE_HTTP_STATUS,
@@ -35,6 +41,18 @@ function archiveResponse(
   return Response.json({ ...fields, outcome }, { status: SESSION_ARCHIVE_HTTP_STATUS[outcome] });
 }
 
+const RETIREMENT_HTTP_STATUS = {
+  stopped: 200,
+  stopping: 202,
+  unconfirmed: 409,
+} as const satisfies Record<SandboxRetirementOutcome, number>;
+
+const RESUME_HTTP_STATUS = {
+  resumed: 200,
+  not_paused: 200,
+  unavailable: 409,
+} as const satisfies Record<SandboxResumeOutcome, number>;
+
 function sessionTitleUpdateStatus(
   result: Extract<SessionTitleUpdateResult, { ok: false }>
 ): 400 | 404 | 409 {
@@ -52,11 +70,13 @@ const titleUpdateBodySchema = z.object({
   title: z.string().optional(),
 });
 
+const expireSandboxBodySchema = z.object({ providerObjectId: z.string().min(1) });
+
 type TitleUpdateBody = z.infer<typeof titleUpdateBodySchema>;
 
 /**
  * HTTP boundary for the session lifecycle endpoints: init, state reads, title
- * updates, archive/unarchive, draft expiry, and cancellation.
+ * updates, archive/unarchive, draft and stopped-sandbox expiry, and cancellation.
  */
 export class SessionLifecycleHandler {
   /** Create the session lifecycle HTTP handler with its persistence and lifecycle services. */
@@ -66,7 +86,10 @@ export class SessionLifecycleHandler {
     private readonly messageRepository: MessageRepository,
     private readonly statusService: SessionStatusService,
     private readonly titleService: SessionTitleService,
-    private readonly sandboxLifecycle: SandboxCancellation,
+    private readonly sandboxLifecycle: SandboxSessionCommands &
+      SandboxExpiry & {
+        shutdownSnapshot(): SandboxShutdownState | null;
+      },
     private readonly durableObjectId: string,
     private readonly cancelSession: () => Promise<void>
   ) {}
@@ -231,6 +254,24 @@ export class SessionLifecycleHandler {
     return Response.json({ outcome: "archived", status: "archived" });
   }
 
+  /**
+   * Let go of a stopped sandbox whose retention has ended. The sweep read its
+   * list from the provider, so this session, not the caller, decides whether the
+   * sandbox may still be needed.
+   */
+  async expireSandbox(request: Request): Promise<Response> {
+    if (!this.sessionCoreRepository.getSession()) {
+      return Response.json({ error: "Session not found" }, { status: 404 });
+    }
+    const body = expireSandboxBodySchema.safeParse(await request.json().catch(() => null));
+    if (!body.success) {
+      return Response.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    return Response.json({
+      outcome: this.sandboxLifecycle.expireStoppedSandbox(body.data.providerObjectId),
+    });
+  }
+
   /** Restore the session after route-level lifecycle authorization has succeeded. */
   async unarchive(): Promise<Response> {
     const session = this.sessionCoreRepository.getSession();
@@ -250,6 +291,46 @@ export class SessionLifecycleHandler {
     const settled = await this.statusService.settleFromMessageState();
 
     return Response.json({ status: settled });
+  }
+
+  /** Save and stop the sandbox after route-level lifecycle authorization has succeeded. */
+  async retireSandbox(): Promise<Response> {
+    if (!this.sessionCoreRepository.getSession()) {
+      return Response.json({ error: "Session not found" }, { status: 404 });
+    }
+    const outcome = await this.sandboxLifecycle.retireSandbox();
+    return this.sandboxCommandResponse(
+      outcome,
+      RETIREMENT_HTTP_STATUS[outcome],
+      "The sandbox stop could not be confirmed; it may still be running"
+    );
+  }
+
+  /** Continue a paused session after route-level lifecycle authorization has succeeded. */
+  resume(): Response {
+    const session = this.sessionCoreRepository.getSession();
+    if (!session) {
+      return Response.json({ error: "Session not found" }, { status: 404 });
+    }
+    if (session.status === "archived" || session.status === "cancelled") {
+      return Response.json({ error: `Session is ${session.status}` }, { status: 409 });
+    }
+    const outcome = this.sandboxLifecycle.resumePaused();
+    return this.sandboxCommandResponse(
+      outcome,
+      RESUME_HTTP_STATUS[outcome],
+      "The session cannot be resumed from its current sandbox state"
+    );
+  }
+
+  private sandboxCommandResponse(
+    outcome: SandboxRetirementOutcome | SandboxResumeOutcome,
+    status: 200 | 202 | 409,
+    refusal: string
+  ): Response {
+    const sandboxPreservation = this.sandboxLifecycle.shutdownSnapshot();
+    const error = status === 409 ? { error: refusal } : {};
+    return Response.json({ ...error, outcome, sandboxPreservation }, { status });
   }
 
   async cancel(): Promise<Response> {

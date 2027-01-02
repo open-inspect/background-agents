@@ -122,6 +122,8 @@ export function useProviderAccounts() {
     ] as ModelProviderAccountDefault[],
     /** False until the defaults have been read: without permission, or while the first read is pending or failed. */
     defaultsKnown: defaults.data !== undefined && personalDefaults.data !== undefined,
+    /** False until the accounts have been read, like `defaultsKnown`. */
+    accountsKnown: accounts.data !== undefined,
     loading: accounts.isLoading || defaults.isLoading || personalDefaults.isLoading,
     error: accounts.error ?? defaults.error ?? personalDefaults.error,
     refresh: async () =>

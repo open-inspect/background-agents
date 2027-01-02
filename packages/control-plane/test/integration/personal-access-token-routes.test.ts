@@ -6,7 +6,7 @@ import { TEST_MODELS } from "@open-inspect/shared/models";
  * lifecycle and reading its children have their own files.
  */
 
-import { env } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PermissionId } from "@open-inspect/shared/rbac";
 import { AutomationStore } from "../../src/db/automation-store";
@@ -120,6 +120,7 @@ describe("reading sessions with a token", () => {
       ["GET", `/sessions/${sessionName}/tunnel-urls`],
       ["GET", `/sessions/${sessionName}/sandbox-access`],
       ["POST", `/sessions/${sessionName}/pr`],
+      ["POST", `/sessions/${sessionName}/media`],
       ["DELETE", `/sessions/${sessionName}`],
       ["POST", "/sessions/batch-archive"],
       ["PATCH", `/sessions/${sessionName}/budget`],
@@ -257,6 +258,115 @@ describe("reading one session with a token", () => {
     // A private session its owner cannot see is not found, as it is for a browser session.
     expect((await withToken(token, `/sessions/${sessionName}`)).status).toBe(404);
   });
+});
+
+const PNG_BYTES = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const MP4_BYTES = Uint8Array.from([0x00, 0x00, 0x00, 0x0c, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73]);
+
+/** Store a media artifact and its object, and return the path that downloads it. */
+async function seedMedia(
+  { stub, sessionName }: Awaited<ReturnType<typeof initSession>>,
+  type: "screenshot" | "video",
+  mimeType: string,
+  bytes: Uint8Array
+): Promise<string> {
+  const artifactId = `${type}-1`;
+  const objectKey = `sessions/${sessionName}/media/${artifactId}`;
+  await env.MEDIA_BUCKET.put(objectKey, bytes, { httpMetadata: { contentType: mimeType } });
+  await queryDO(
+    stub,
+    `INSERT INTO artifacts (id, type, url, metadata, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 1, 1)`,
+    artifactId,
+    type,
+    objectKey,
+    JSON.stringify({ objectKey, mimeType })
+  );
+  return `/sessions/${sessionName}/media/${artifactId}`;
+}
+
+describe("downloading a session's media with a token", () => {
+  it("returns a screenshot's exact bytes with sessions.read, and is refused without it", async () => {
+    const path = await seedMedia(
+      await initSession({ userId: OWNER }),
+      "screenshot",
+      "image/png",
+      PNG_BYTES
+    );
+
+    const download = await withToken(await issueToken(OWNER, ["sessions.read"]), path);
+    expect(download.status).toBe(200);
+    expect(download.headers.get("Content-Type")).toBe("image/png");
+    expect(new Uint8Array(await download.arrayBuffer())).toEqual(PNG_BYTES);
+
+    await expectRefusal(
+      await withToken(await issueToken(OWNER, ["automations.read"]), path),
+      403,
+      "permission_required"
+    );
+  });
+
+  it("returns a recording, whole or by range", async () => {
+    const path = await seedMedia(
+      await initSession({ userId: OWNER }),
+      "video",
+      "video/mp4",
+      MP4_BYTES
+    );
+    const token = await issueToken(OWNER, ["sessions.read"]);
+
+    const whole = await withToken(token, path);
+    expect(whole.status).toBe(200);
+    expect(whole.headers.get("Content-Type")).toBe("video/mp4");
+    expect(new Uint8Array(await whole.arrayBuffer())).toEqual(MP4_BYTES);
+
+    const part = await SELF.fetch(`${BASE}${path}`, {
+      headers: { Authorization: `Bearer ${token}`, Range: "bytes=4-7" },
+    });
+    expect(part.status).toBe(206);
+    expect(new Uint8Array(await part.arrayBuffer())).toEqual(MP4_BYTES.slice(4, 8));
+  });
+
+  it("does not serve an object stored outside the session's own media", async () => {
+    const session = await initSession({ userId: OWNER });
+    const path = await seedMedia(session, "screenshot", "image/png", PNG_BYTES);
+    const token = await issueToken(OWNER, ["sessions.read"]);
+    const ownKey = `sessions/${session.sessionName}/media/screenshot-1`;
+
+    for (const objectKey of [
+      "sessions/another-session/media/screenshot-1",
+      `sessions/${session.sessionName}/attachments/screenshot-1`,
+      `sessions/${session.sessionName}/media/../screenshot-1`,
+    ]) {
+      await env.MEDIA_BUCKET.put(objectKey, PNG_BYTES, {
+        httpMetadata: { contentType: "image/png" },
+      });
+      await queryDO(session.stub, "UPDATE artifacts SET url = ?", objectKey);
+      expect((await withToken(token, path)).status).toBe(404);
+    }
+
+    await queryDO(session.stub, "UPDATE artifacts SET url = ?", ownKey);
+    expect((await withToken(token, path)).status).toBe(200);
+  });
+
+  it.each(["off", "shadow", "on"] as const)(
+    "does not find another member's private session with teams enforcement %s",
+    async (mode) => {
+      const session = await initSession({ userId: OWNER });
+      const path = await seedMedia(session, "screenshot", "image/png", PNG_BYTES);
+      await env.DB.prepare("UPDATE sessions SET visibility = 'private' WHERE id = ?")
+        .bind(session.sessionName)
+        .run();
+
+      const outsider = await issueToken(OTHER, ["sessions.read"]);
+      expect((await withTokenIn(mode, outsider, path)).status).toBe(404);
+
+      // The session's owner still downloads it, so visibility is what hides it.
+      const owner = await withTokenIn(mode, await issueToken(OWNER, ["sessions.read"]), path);
+      expect(owner.status).toBe(200);
+      expect(new Uint8Array(await owner.arrayBuffer())).toEqual(PNG_BYTES);
+    }
+  );
 });
 
 describe("creating a session with a token", () => {
@@ -455,6 +565,40 @@ describe("prompting a session with a token", () => {
     ).toEqual([{ mcp_eligible: 0 }]);
   });
 
+  it("queues a repeated clientRequestId once and finds it by that id", async () => {
+    const { stub, sessionName } = await initSession({ userId: OWNER });
+    const token = await issueToken(OWNER, ["sessions.read", "sessions.collaborate"]);
+    const send = (content: string) =>
+      withToken(token, `/sessions/${sessionName}/prompt`, {
+        method: "POST",
+        body: { content, clientRequestId: "send:1" },
+      });
+    const lookup = async () => {
+      const response = await withToken(
+        token,
+        `/sessions/${sessionName}/prompt-request?clientRequestId=${encodeURIComponent("send:1")}`
+      );
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect(await lookup()).toEqual({ messageId: null });
+
+    const [first, second] = await Promise.all([send("Fix the bug"), send("Fix the bug")]);
+    const { messageId } = await first.json<{ messageId: string }>();
+    await expect(second.json()).resolves.toMatchObject({ messageId });
+    expect(await lookup()).toEqual({ messageId });
+
+    const conflicting = await send("Fix a different bug");
+    expect(conflicting.status).toBe(409);
+    await expect(conflicting.json()).resolves.toMatchObject({ code: "PROMPT_REQUEST_CONFLICT" });
+
+    await queryDO(stub, "UPDATE session SET status = 'archived'");
+    const late = await send("Fix the bug");
+    expect(late.status).toBe(200);
+    await expect(late.json()).resolves.toMatchObject({ messageId, deduplicated: true });
+    expect(await queryDO(stub, "SELECT id FROM messages")).toEqual([{ id: messageId }]);
+  });
+
   it("loses sessions.collaborate without sessions.read, which every session's admission needs", async () => {
     const { stub, sessionName } = await initSession({ userId: OWNER });
     // Issued straight into storage: issuance refuses this grant, but a grant can outlive a rule.
@@ -579,6 +723,14 @@ describe("prompting a session with a token", () => {
     expect(await queryDO(stub, "SELECT id FROM messages")).toEqual([]);
   });
 });
+/** Everything a token needs to edit its owner's automations. */
+const EDIT_GRANT = [
+  "automations.manage.own",
+  "sessions.create",
+  "repositories.use",
+  "environments.use",
+] as const satisfies readonly PermissionId[];
+
 describe("automations with a token", () => {
   it("reads automations and their runs with automations.read", async () => {
     await saveAutomation("auto-read", OWNER);
@@ -706,20 +858,81 @@ describe("automations with a token", () => {
     }
   );
 
+  it("edits its owner's automation, but no one else's", async () => {
+    await saveAutomation("auto-own", OWNER);
+    await saveAutomation("auto-other", OTHER);
+    const token = await issueToken(OWNER, [...EDIT_GRANT]);
+
+    const edited = await withToken(token, "/automations/auto-own", {
+      method: "PUT",
+      body: { name: "Renamed" },
+    });
+    expect(edited.status).toBe(200);
+    // Fields the request leaves out keep their values, and the owner still executes it.
+    expect(await new AutomationStore(env.DB).getById("auto-own")).toMatchObject({
+      name: "Renamed",
+      instructions: "Run tests",
+      schedule_cron: "0 9 * * *",
+      user_id: OWNER,
+    });
+
+    await expectRefusal(
+      await withToken(token, "/automations/auto-other", {
+        method: "PUT",
+        body: { name: "Renamed" },
+      }),
+      403,
+      "automation_action_denied"
+    );
+    expect(await new AutomationStore(env.DB).getById("auto-other")).toMatchObject({
+      name: "auto-other",
+    });
+  });
+
   it.each([
-    ["PUT", "/automations/auto-own", { name: "Renamed" }],
+    ["automations.manage.own", "automation_action_denied"],
+    ["sessions.create", "permission_required"],
+    ["repositories.use", "permission_required"],
+    ["environments.use", "permission_required"],
+  ] as const)(
+    "edits nothing when the token lacks %s, though its owner holds it",
+    async (withheld, code) => {
+      await saveAutomation("auto-own", OWNER);
+      const token = await issueToken(
+        OWNER,
+        EDIT_GRANT.filter((permission) => permission !== withheld)
+      );
+      await expectRefusal(
+        await withToken(token, "/automations/auto-own", {
+          method: "PUT",
+          body: { instructions: "Do something else" },
+        }),
+        403,
+        code
+      );
+      expect(await new AutomationStore(env.DB).getById("auto-own")).toMatchObject({
+        instructions: "Run tests",
+      });
+    }
+  );
+
+  it.each([
+    ["PATCH", "/automations/auto-own", { userId: OTHER }],
     ["DELETE", "/automations/auto-own", undefined],
     ["POST", "/automations/auto-own/pause", undefined],
     ["POST", "/automations/auto-own/resume", undefined],
     ["POST", "/automations/auto-own/regenerate-key", undefined],
   ] as const)(
-    "never rewrites, removes, or pauses an automation: %s %s",
+    "never reassigns, removes, or pauses an automation: %s %s",
     async (method, path, body) => {
       await saveAutomation("auto-own", OWNER);
       const token = await issueToken(OWNER, [
         "automations.read",
         "automations.manage.own",
         "automations.trigger.own",
+        "sessions.create",
+        "repositories.use",
+        "environments.use",
       ]);
       await expectRefusal(
         await withToken(token, path, { method, body }),
