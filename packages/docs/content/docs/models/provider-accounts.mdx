@@ -160,6 +160,7 @@ The Google card in Settings › Model Providers lists your own Google accounts, 
 - A session can only add an account, never replace or reactivate one you have confirmed. If a saved sign-in stops working, remove the account here, then sign in again from a new Antigravity session. While a confirmed account with the same Google address is connected, a new sign-in works for its own session, but its credential is not saved and the existing account is left as it is. Unconfirmed accounts with the same address don't block a sign-in: each waits under its own session name, and confirming one removes the others. A session keeps one unconfirmed account: signing in again from it replaces the earlier one.
 - A session uses your default Google account and only asks you to sign in when you have no default. To add an account with a different Google address, choose **Clear default** first, then start an Antigravity session. To sign in again to an account you already have, remove it first, and if a different account is your default, clear that default too.
 - The Google address is a label within your own accounts, not an identity: another user signing in with the same address gets a separate account of their own.
+- Removing an account stops the sessions that use it from accepting prompts. A prompt already running can finish. Start a new session to sign in again.
 - **Verify** is not offered: OpenInspect never calls Google with the stored credential. The Antigravity CLI refreshes its own access tokens.
 
 ## Connection list

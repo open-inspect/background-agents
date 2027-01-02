@@ -177,8 +177,11 @@ Antigravity runs Google models through Google's Antigravity CLI inside the sandb
 
 - Antigravity runs only on the session owner's own Google AI subscription (Free, Pro, or Ultra). There is no API-key mode and no shared or installation-wide Google account.
 - A Google account belongs to the user who signed in with it. Only that user sees it under Settings › Model Providers, and only that user's sessions, automations, and integration launches can use it. Administrators cannot see, use, or change another user's Google account.
-- Only the session owner can send prompts to an Antigravity session, because every turn runs on the owner's subscription. A prompt from anyone else, including a collaborator, is refused with `Antigravity sessions run on the owner's Google AI subscription, so only the session owner can send prompts.` Child sessions of an Antigravity session therefore always run as the owner.
+- Only the session owner can send prompts to an Antigravity session, because every turn runs on the owner's subscription. A prompt from anyone else, including a collaborator, is refused with `Antigravity sessions run on the owner's Google AI subscription, so only the session owner can send prompts.` Child sessions of an Antigravity session therefore always run as the owner. [GitHub Autofix](/integrations/github#skip-reasons) does not queue review feedback to one.
+- Only the session owner can open the session's sandbox (terminal, editor, and forwarded ports), because the owner's Google credential is stored there. This applies whether or not team access is enforced.
+- An integration cannot pin one person's Google account for everyone. With a Google model chosen, each person's sessions use their own default account.
 - The stored credential is used only by the Antigravity CLI. OpenInspect keeps it encrypted and hands it to the owner's later sandboxes; it does not call Google with it.
+- Secrets and environment variables whose names start with `GOOGLE_`, `GEMINI_`, or `ANTIGRAVITY_` are not passed to the Antigravity CLI, so commands the agent runs do not see them either.
 
 ### Signing in
 
@@ -186,10 +189,10 @@ There is no Connect button for Google. The first time you start an Antigravity s
 
 1. The session starts as usual. The agent replies with a Google sign-in link.
 2. Open the link, sign in with the Google account whose subscription you want to use, and copy the code Google shows.
-3. Send the code as your next message in the session. It goes to the sandbox but is not kept in the session's history: the transcript, and anyone watching the session, sees **Sign-in code sent**.
+3. Send the code as your next message in the session. It goes to the sandbox but is not kept in the session's history: the transcript, and anyone watching the session, sees **Sign-in code sent**. Other messages you send before the code are kept, and run once you have signed in.
 4. Confirm the account under Settings › Model Providers. The Google card lists it as **Session `<id>`, `<time>` UTC**, marked **Needs confirmation**, with the address the session reported and a **Confirm** button. Confirming names the account with that address.
 
-The session continues on the account as soon as you send the code, and the agent reminds you to confirm it. If the link has expired by then, the agent discards the code and posts a new link. Choosing **Stop** after the link appears cancels the sign-in and the request waiting for it.
+The session continues on the account as soon as you send the code, and the agent reminds you to confirm it. If the link has expired by then, the agent discards the code and posts a new link. To cancel the sign-in and the requests waiting for it, call `POST /sessions/:id/stop` on the API. The composer has no **Stop** button while the session waits for a code, because no prompt is running.
 
 Until you confirm, only that session can use the account. Unattended runs can't use it at all, and the session can't start child sessions. Confirming it makes it your default Google account if you have none, and later Antigravity sessions use your default account without asking.
 
@@ -206,7 +209,7 @@ Manage your Google accounts under Settings › Model Providers: you can set or c
 - [Personal MCP servers](/configure/mcp-servers#personal-connections) are not loaded, because MCP servers bind once when the agent session starts. Session MCP servers configured under Settings › MCP Servers are passed through. OpenInspect's own tools reach the agent from an MCP server named `oi`, so the model sees them as `mcp_oi_<tool>`, for example `mcp_oi_memory_read`.
 - Unattended runs (automations, and sessions started by Slack, GitHub, Linear, or a personal access token) cannot complete a sign-in. They are refused with `Connect a Google AI subscription by starting an Antigravity session first.` until the owner has signed in from an interactive session and confirmed the account.
 - An account is one person's subscription. Do not share sign-in codes or ask another user to sign in for you.
-- Collaborators can watch an Antigravity session but cannot prompt it.
+- Collaborators can watch an Antigravity session but cannot prompt it or open its sandbox.
 
 ## OpenCode 2
 
