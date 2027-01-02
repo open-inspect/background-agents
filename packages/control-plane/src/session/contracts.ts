@@ -114,6 +114,7 @@ export const SessionInternalPaths = {
   archive: "/internal/archive",
   unarchive: "/internal/unarchive",
   retireSandbox: "/internal/retire-sandbox",
+  resume: "/internal/resume",
   expireDraft: "/internal/expire-draft",
   expireSandbox: "/internal/expire-sandbox",
   mcpContext: "/internal/mcp-context",

@@ -482,14 +482,31 @@ export const TOOLS: ToolDefinition[] = [
     description:
       "Save a session's work, stop its sandbox, and report whether the stop is confirmed. A " +
       "prompt in progress is interrupted and ends unsuccessfully, and queued prompts wait until " +
-      "a person resumes the session in the web UI. Outcome stopped means nothing is running any " +
-      "more; stopping means it is still saving, so call again in about a minute. A 409 means " +
-      "the sandbox may still be running, and calling again tries again. If the work cannot be " +
-      "saved, or saving keeps failing for about 30 minutes, the sandbox is stopped anyway and " +
-      "changes since the last save are lost.",
+      "resume_session. Outcome stopped means nothing is running any more; stopping means it is " +
+      "still saving, so call again in about a minute. A 409 means the sandbox may still be " +
+      "running, and calling again tries again. If the work cannot be saved, or saving keeps " +
+      "failing for about 30 minutes, the sandbox is stopped anyway and changes since the last " +
+      "save are lost.",
     inputSchema: { session_id: sessionId },
     run: (client, args) =>
       client.post(`/sessions/${encodeURIComponent(args.session_id)}/retire-sandbox`, {}),
+  }),
+  defineTool({
+    name: "resume_session",
+    scopes: ["sessions.read", "sessions.lifecycle"],
+    title: "Resume a paused session",
+    readOnly: false,
+    destructive: true,
+    description:
+      "Resume a session whose sandbox was saved and paused, as the web UI's Resume queued work " +
+      "button does: queued prompts then run from the saved state. An interrupted prompt is not " +
+      "run again, so send it again with send_prompt if it is still wanted. Outcome not_paused " +
+      "means there was nothing to resume. Refused with 409 for an archived or cancelled session, " +
+      "while the sandbox is still saving, and when a save failed, which a person must resolve in " +
+      "the web UI.",
+    inputSchema: { session_id: sessionId },
+    run: (client, args) =>
+      client.post(`/sessions/${encodeURIComponent(args.session_id)}/resume`, {}),
   }),
   defineTool({
     name: "rename_session",

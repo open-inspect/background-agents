@@ -56,6 +56,9 @@ export interface SandboxReadiness {
  */
 export type SandboxRetirementOutcome = "stopped" | "stopping" | "unconfirmed";
 
+/** `unavailable` covers every hold that needs a recovery choice, or whose save has not finished. */
+export type SandboxResumeOutcome = "resumed" | "not_paused" | "unavailable";
+
 /** Session-level commands over the sandbox, applied after the caller was authorized. */
 export interface SandboxSessionCommands {
   /** Applies sandbox cancellation after session work has been cancelled. */
@@ -64,6 +67,8 @@ export interface SandboxSessionCommands {
   preserveForArchive(): Promise<void>;
   /** Saves and stops the sandbox, and keeps it stopped until an explicit resume. */
   retireSandbox(): Promise<SandboxRetirementOutcome>;
+  /** Releases only a saved sandbox's pause; it never chooses between saved and unsaved work. */
+  resumePaused(): SandboxResumeOutcome;
 }
 
 /**

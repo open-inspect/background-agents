@@ -362,7 +362,7 @@ async function handleBudgetUpdate(
 }
 
 /**
- * Admission for renaming, archiving, unarchiving, and stopping the sandbox of a session:
+ * Admission for renaming, archiving, unarchiving, resuming, and stopping the sandbox of a session:
  * session lifecycle, open to personal access tokens granted `sessions.lifecycle`.
  */
 const LIFECYCLE_WITH_TOKENS = admit({
@@ -524,6 +524,9 @@ sessionRuntimeProxyRoutes.post("/sessions/:id/unarchive", LIFECYCLE_WITH_TOKENS,
 );
 sessionRuntimeProxyRoutes.post("/sessions/:id/retire-sandbox", LIFECYCLE_WITH_TOKENS, (c) =>
   dispatchSession(c, lifecycleProxy(SessionInternalPaths.retireSandbox))
+);
+sessionRuntimeProxyRoutes.post("/sessions/:id/resume", LIFECYCLE_WITH_TOKENS, (c) =>
+  dispatchSession(c, lifecycleProxy(SessionInternalPaths.resume))
 );
 sessionRuntimeProxyRoutes.patch(
   "/sessions/:id/budget",

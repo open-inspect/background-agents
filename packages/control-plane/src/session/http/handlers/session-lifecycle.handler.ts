@@ -1,5 +1,6 @@
 import type {
   SandboxExpiry,
+  SandboxResumeOutcome,
   SandboxRetirementOutcome,
   SandboxSessionCommands,
 } from "../../../sandbox/lifecycle/ports";
@@ -45,6 +46,12 @@ const RETIREMENT_HTTP_STATUS = {
   stopping: 202,
   unconfirmed: 409,
 } as const satisfies Record<SandboxRetirementOutcome, number>;
+
+const RESUME_HTTP_STATUS = {
+  resumed: 200,
+  not_paused: 200,
+  unavailable: 409,
+} as const satisfies Record<SandboxResumeOutcome, number>;
 
 function sessionTitleUpdateStatus(
   result: Extract<SessionTitleUpdateResult, { ok: false }>
@@ -292,15 +299,38 @@ export class SessionLifecycleHandler {
       return Response.json({ error: "Session not found" }, { status: 404 });
     }
     const outcome = await this.sandboxLifecycle.retireSandbox();
-    const sandboxPreservation = this.sandboxLifecycle.shutdownSnapshot();
-    const error =
-      outcome === "unconfirmed"
-        ? { error: "The sandbox stop could not be confirmed; it may still be running" }
-        : {};
-    return Response.json(
-      { ...error, outcome, sandboxPreservation },
-      { status: RETIREMENT_HTTP_STATUS[outcome] }
+    return this.sandboxCommandResponse(
+      outcome,
+      RETIREMENT_HTTP_STATUS[outcome],
+      "The sandbox stop could not be confirmed; it may still be running"
     );
+  }
+
+  /** Continue a paused session after route-level lifecycle authorization has succeeded. */
+  resume(): Response {
+    const session = this.sessionCoreRepository.getSession();
+    if (!session) {
+      return Response.json({ error: "Session not found" }, { status: 404 });
+    }
+    if (session.status === "archived" || session.status === "cancelled") {
+      return Response.json({ error: `Session is ${session.status}` }, { status: 409 });
+    }
+    const outcome = this.sandboxLifecycle.resumePaused();
+    return this.sandboxCommandResponse(
+      outcome,
+      RESUME_HTTP_STATUS[outcome],
+      "The session cannot be resumed from its current sandbox state"
+    );
+  }
+
+  private sandboxCommandResponse(
+    outcome: SandboxRetirementOutcome | SandboxResumeOutcome,
+    status: 200 | 202 | 409,
+    refusal: string
+  ): Response {
+    const sandboxPreservation = this.sandboxLifecycle.shutdownSnapshot();
+    const error = status === 409 ? { error: refusal } : {};
+    return Response.json({ ...error, outcome, sandboxPreservation }, { status });
   }
 
   async cancel(): Promise<Response> {

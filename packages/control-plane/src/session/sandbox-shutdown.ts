@@ -19,6 +19,7 @@ import type {
   SandboxCheckpointOutcome,
   SandboxExpiryOutcome,
   SandboxGeneration,
+  SandboxResumeOutcome,
   SandboxRetirementOutcome,
   SandboxStartupDecision,
   SandboxWorkAdmission,
@@ -548,8 +549,7 @@ export class SandboxShutdownCoordinator {
       return;
     }
     if (state.phase === "saved" && this.continuationPaused(state)) {
-      this.publish({ ...state, continuationPaused: false });
-      this.notifyLifecycleChange();
+      this.releasePause(state);
       return;
     }
     if (action === "retry") {
@@ -571,6 +571,25 @@ export class SandboxShutdownCoordinator {
         "unknown",
         "The source provider handle is unknown; retirement cannot be verified."
       );
+  }
+
+  private releasePause(state: ShutdownRecord): void {
+    this.publish({ ...state, continuationPaused: false });
+    this.notifyLifecycleChange();
+  }
+
+  /**
+   * Continues a saved, paused session. Unlike `recover`, it refuses every hold
+   * whose recovery could lose unsaved work, so it needs no human judgement.
+   */
+  resumePaused(): SandboxResumeOutcome {
+    const state = this.normalizeInterruptedRestore();
+    if (!state || state.phase === "running" || state.phase === "restoring") return "not_paused";
+    if (state.phase !== "saved") return "unavailable";
+    if (!this.continuationPaused(state)) return "not_paused";
+    if (!this.availableRecoveryActions(state).includes("restore_saved")) return "unavailable";
+    this.releasePause(state);
+    return "resumed";
   }
 
   /**

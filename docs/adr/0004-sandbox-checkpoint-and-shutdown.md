@@ -106,6 +106,13 @@ authorize resume before queued work may restore and continue. Never automaticall
 interrupted prompt; restoring files cannot roll back external effects or establish that a partially
 completed task is safe to repeat.
 
+That authorization may come from a person in the web UI or from a personal access token holding
+`sessions.lifecycle` (`POST /sessions/:id/resume`), so that a tool managing sessions for its owner
+can continue them. This widens the original rule, which only a person's own browser session could
+satisfy. The token route releases a saved pause and nothing else: `retry`, `restore_saved` on a
+failed or unknown shutdown, and `discard` can lose work and remain choices made in the web UI. The
+interrupted prompt is still never replayed.
+
 If shutdown occurs at a clean prompt boundary, queued work may automatically restore into a new
 generation after checkpointing and retirement are confirmed. That generation must pass the usual
 startup, lifetime, and runtime-readiness gates. The shutdown coordinator reports completion; the
