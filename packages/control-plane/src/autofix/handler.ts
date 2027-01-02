@@ -5,6 +5,7 @@ import {
   type ResolvedGitHubAutofixSettings,
 } from "@open-inspect/shared";
 import { getGitHubAppConfig } from "../auth/github-app";
+import { GitHubAutomationStore } from "../db/github-automation-store";
 import { IntegrationSettingsStore } from "../db/integration-settings";
 import { PrAutofixFeedbackStore } from "../db/pr-autofix-feedback-store";
 import { SessionPullRequestStore } from "../db/session-pull-request-store";
@@ -13,6 +14,7 @@ import { readCachedInstallationRepositories } from "../repos/cache";
 import { createSessionRuntimeClient } from "../session/runtime-client";
 import { GitHubSourceControlProvider } from "../source-control/providers/github-provider";
 import { resolveSessionCredentialScope } from "../source-control/session-scope";
+import { listAutomationCommands } from "./automation-command";
 import { AutofixJobHandler } from "./job-handler";
 import { AutofixService } from "./service";
 
@@ -43,6 +45,7 @@ export async function handleAutofixJob(
 ): Promise<JobOutcome> {
   const feedbackStore = new PrAutofixFeedbackStore(db);
   const integrationSettings = new IntegrationSettingsStore(db);
+  const automations = new GitHubAutomationStore(db);
   const appConfig = getGitHubAppConfig(env);
   const github = new GitHubSourceControlProvider({
     appConfig: appConfig ?? undefined,
@@ -68,7 +71,8 @@ export async function handleAutofixJob(
     sessions,
     env.GITHUB_BOT_USERNAME,
     () => Date.now(),
-    resolveCredentialScope
+    resolveCredentialScope,
+    (repositoryExternalId) => listAutomationCommands(automations, repositoryExternalId)
   );
   return new AutofixJobHandler(service, feedbackStore, () => Date.now()).handle(envelope, delivery);
 }
