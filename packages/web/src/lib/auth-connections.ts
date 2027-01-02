@@ -232,10 +232,14 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
     if (!pinnable) continue;
     const accountHarnesses = getHarnessesForProviderAuth(provider, "provider_account");
     if (isPersonalProvider(provider)) {
-      // Nobody may use another person's account, and only its owner can sign in to one.
+      // Nobody may use another person's account, and only its owner can sign in to one. A session
+      // also signs in when the default account is no longer active.
+      const defaultUsable = active.some(
+        (account) => account.id === providerDefault?.providerAccountId
+      );
       const followed = sources.forEveryone
         ? { id: `${provider}|own`, label: "Each person's own account" }
-        : !sources.unattended && accountsKnown && defaultsKnown && !providerDefault
+        : !sources.unattended && accountsKnown && defaultsKnown && !defaultUsable
           ? { id: `${provider}|sign-in`, label: SIGN_IN_LABEL }
           : undefined;
       if (followed) {

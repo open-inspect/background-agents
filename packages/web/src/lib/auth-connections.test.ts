@@ -150,6 +150,15 @@ describe("listAuthConnections", () => {
       ]);
     });
 
+    it("offers signing in when the default account can no longer be used", () => {
+      const other = "b".repeat(32);
+      const disabled = { ...account("google"), status: "disabled" as const };
+      expect(google({ accounts: [disabled], defaults: [savedDefault] })).toEqual([signIn]);
+      expect(
+        google({ accounts: [disabled, account("google", other)], defaults: [savedDefault] })
+      ).toEqual([signIn, { ...saved, selection: { mode: "provider_account", accountId: other } }]);
+    });
+
     it("offers an automation only saved accounts, since nobody is there to sign in", () => {
       expect(google({ unattended: true })).toEqual([]);
       expect(google({ unattended: true, accounts: [account("google")] })).toEqual([saved]);
