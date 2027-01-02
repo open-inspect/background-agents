@@ -13,26 +13,33 @@
  * suspend more members than `MAX_LEAVER_SHARE` allows, suspends nobody: a token
  * that lost the Members permission sees only public members, and that must
  * read as an outage rather than as most of the workspace having left. A member
- * it cannot prove is outside every other admission rule is left alone and
- * counted as unverified.
+ * it cannot prove is outside every other admission rule is left alone, but still
+ * counts toward that limit. Each remaining leaver's membership is read again
+ * directly before they are suspended.
  */
 
 import { z } from "zod";
 import type { AdmissionRules } from "@open-inspect/shared/admission-settings";
 import type { Logger } from "../../logger";
-import type {
-  LeaverSuspensionStatus,
-  OrganizationSweepCandidate,
-} from "../../db/organization-leaver-store";
+import type { AuthorizationStore } from "../../db/authorization-store";
+import type { OrganizationSweepCandidate } from "../../db/organization-leaver-store";
 
 /** Daily at 04:41 UTC; off every other job's minute so no two fire together. */
 export const ORGANIZATION_MEMBERSHIP_SWEEP_CRON = "41 4 * * *";
 
-/** Above this share of candidates leaving in one run, the sweep suspends nobody. */
+/** The service name recorded on the audit rows this sweep writes. */
+export const ORGANIZATION_SWEEP_SERVICE = "github-organization-sweep";
+export const ORGANIZATION_SWEEP_REASON_CODE = "github_organization_membership_lost";
+const ORGANIZATION_SWEEP_TRIGGER = "github_organization_membership_sweep";
+
+/** Above this share of non-Owner candidates leaving in one run, the sweep suspends nobody. */
 export const MAX_LEAVER_SHARE = 0.2;
 
 /** Leavers a run may suspend however large the workspace; a larger result waits for a person. */
 export const MAX_LEAVERS_PER_RUN = 25;
+
+/** User ids named in the log line when a run stops at the limit. */
+const MAX_LOGGED_LEAVERS = 50;
 
 const MEMBERS_PAGE_SIZE = 100;
 /** 100 pages of 100 members; an organization larger than this is not listed in one run. */
@@ -42,8 +49,12 @@ const GITHUB_TIMEOUT_MS = 10_000;
 /** Once a run's login lookups have taken this long, it starts no more and suspends nobody. */
 export const LOGIN_LOOKUP_DEADLINE_MS = 60_000;
 
+/** Once rechecking and suspending leavers has taken this long, the rest wait for the next run. */
+export const SUSPENSION_DEADLINE_MS = 60_000;
+
 const membersPageSchema = z.array(z.object({ id: z.number() }));
 const accountSchema = z.object({ login: z.string() });
+const membershipSchema = z.object({ state: z.enum(["active", "pending"]) });
 
 /** Reads organization membership and account logins from GitHub. */
 export interface OrganizationDirectory {
@@ -53,16 +64,12 @@ export interface OrganizationDirectory {
    * null when GitHub has no such account.
    */
   currentLogin(githubUserId: string, organization: string): Promise<string | null>;
+  /** Whether `login` is an active member of `organization` right now. */
+  isActiveMember(login: string, organization: string): Promise<boolean>;
 }
 
-export interface OrganizationLeaverPersistence {
+export interface OrganizationSweepCandidates {
   listCandidates(): Promise<OrganizationSweepCandidate[]>;
-  suspendLeaver(input: {
-    targetUserId: string;
-    organizations: readonly string[];
-    requestId: string;
-    now: number;
-  }): Promise<LeaverSuspensionStatus>;
 }
 
 export interface OrganizationSweepPolicy {
@@ -87,7 +94,7 @@ export interface OrganizationSweepResult {
   suspended: number;
   /** Owners who left; never suspended automatically. */
   ownersLeft: number;
-  /** Leavers another admission rule might still admit; left for a person. */
+  /** Leavers who could not be proven to have lost access; counted in `leavers`, never suspended. */
   unverified: number;
   errored: number;
 }
@@ -155,6 +162,23 @@ export class GitHubOrganizationDirectory implements OrganizationDirectory {
     }
     return accountSchema.parse(await response.json()).login;
   }
+
+  async isActiveMember(login: string, organization: string): Promise<boolean> {
+    const token = await this.tokenFor(organization);
+    const response = await this.get(
+      `https://api.github.com/orgs/${encodeURIComponent(organization)}` +
+        `/memberships/${encodeURIComponent(login)}`,
+      token
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status === 404) return false;
+      throw new Error(
+        `Reading a membership of ${organization} failed with status ${response.status}`
+      );
+    }
+    return membershipSchema.parse(await response.json()).state === "active";
+  }
 }
 
 function emailDomain(email: string): string | null {
@@ -201,6 +225,31 @@ async function liveLoginAllowed(
   return false;
 }
 
+/**
+ * Whether any of the user's accounts is an active member of an admitting
+ * organization, read one account at a time. The paged listing can miss someone
+ * when another member is removed while it is being read.
+ */
+async function isStillMember(
+  user: SweepUser,
+  organizations: readonly string[],
+  directory: OrganizationDirectory
+): Promise<boolean> {
+  for (const id of user.githubUserIds) {
+    const login = await directory.currentLogin(id, organizations[0]!);
+    if (login === null) continue;
+    for (const organization of organizations) {
+      if (await directory.isActiveMember(login, organization)) return true;
+    }
+  }
+  return false;
+}
+
+/** How many non-Owner leavers a run may suspend out of `candidates` non-Owners. */
+function leaverLimit(candidates: number): number {
+  return Math.min(MAX_LEAVERS_PER_RUN, Math.max(1, Math.floor(candidates * MAX_LEAVER_SHARE)));
+}
+
 /** Folds identity rows into one entry per user. */
 function groupByUser(rows: readonly OrganizationSweepCandidate[]): SweepUser[] {
   const users = new Map<string, SweepUser>();
@@ -221,7 +270,8 @@ export class OrganizationMembershipSweep {
   constructor(
     private readonly policy: () => Promise<OrganizationSweepPolicy>,
     private readonly directory: OrganizationDirectory | null,
-    private readonly store: OrganizationLeaverPersistence,
+    private readonly store: OrganizationSweepCandidates,
+    private readonly authorization: Pick<AuthorizationStore, "suspendMemberAsService">,
     private readonly log: Logger
   ) {}
 
@@ -280,6 +330,9 @@ export class OrganizationMembershipSweep {
     // is often missing or stale, so every outside user is looked up live. Past
     // this bound the run would stop at the leaver limit anyway, so skip lookups.
     const admittedByLogin = new Set<SweepUser>();
+    // Kept apart from the admitted: a failed lookup must not shrink the leaver
+    // count, or an outage would make the limit easier to pass.
+    const unverified = new Set<SweepUser>();
     const usernameRules = rules.allowedGitHubUsers.length;
     if (usernameRules > 0 && outside.length <= MAX_LEAVERS_PER_RUN + usernameRules) {
       const deadline = Date.now() + LOGIN_LOOKUP_DEADLINE_MS;
@@ -302,7 +355,7 @@ export class OrganizationMembershipSweep {
             });
             return skip("login_lookups_timed_out");
           }
-          admittedByLogin.add(user);
+          unverified.add(user);
           result.unverified += 1;
           this.log.warn("A leaver's login could not be read; not suspended", {
             event: "auth.organization_sweep_unverified",
@@ -327,7 +380,7 @@ export class OrganizationMembershipSweep {
     if (rules.allowedEmails.length > 0 || rules.allowedEmailDomains.length > 0) {
       // Sign-in admits by any verified email, but only the primary one is stored,
       // so no leaver can be proven unadmitted; report each for a person instead.
-      for (const leaver of leavers.filter((user) => !user.isOwner)) {
+      for (const leaver of leavers.filter((user) => !user.isOwner && !unverified.has(user))) {
         result.unverified += 1;
         this.log.warn("A leaver might still be admitted by another rule; not suspended", {
           event: "auth.organization_sweep_unverified",
@@ -337,23 +390,60 @@ export class OrganizationMembershipSweep {
       this.report(result);
       return result;
     }
-    if (
-      leavers.length > MAX_LEAVERS_PER_RUN ||
-      leavers.length > Math.max(1, Math.floor(candidates.length * MAX_LEAVER_SHARE))
-    ) {
+    // Owners are never suspended, so they neither use up the limit nor raise it.
+    const removable = leavers.filter((user) => !user.isOwner);
+    const limit = leaverLimit(candidates.filter((user) => !user.isOwner).length);
+    if (removable.length > limit) {
+      this.log.error("Organization membership sweep found too many leavers; suspended nobody", {
+        event: "auth.organization_sweep_too_many_leavers",
+        leavers: removable.length,
+        limit,
+        candidates: result.candidates,
+        unverified: result.unverified,
+        user_ids: removable.slice(0, MAX_LOGGED_LEAVERS).map((user) => user.userId),
+      });
       return skip("too_many_leavers");
     }
 
-    for (const leaver of leavers.filter((user) => !user.isOwner)) {
+    const deadline = Date.now() + SUSPENSION_DEADLINE_MS;
+    for (const leaver of removable.filter((user) => !unverified.has(user))) {
+      if (Date.now() >= deadline) {
+        result.unverified += 1;
+        this.log.warn("The sweep ran out of time before rechecking a leaver; not suspended", {
+          event: "auth.organization_sweep_unverified",
+          user_id: leaver.userId,
+        });
+        continue;
+      }
       try {
-        const status = await this.store.suspendLeaver({
+        if (await isStillMember(leaver, organizations, directory)) {
+          result.leavers -= 1;
+          continue;
+        }
+      } catch (error) {
+        result.unverified += 1;
+        this.log.warn("A leaver's membership could not be rechecked; not suspended", {
+          event: "auth.organization_sweep_unverified",
+          user_id: leaver.userId,
+          error: errorMessage(error),
+        });
+        continue;
+      }
+      try {
+        const { status } = await this.authorization.suspendMemberAsService({
           targetUserId: leaver.userId,
-          organizations,
+          service: ORGANIZATION_SWEEP_SERVICE,
           requestId,
           now,
+          reasonCode: ORGANIZATION_SWEEP_REASON_CODE,
+          cause: {
+            trigger: ORGANIZATION_SWEEP_TRIGGER,
+            organizations: organizations.join(","),
+          },
         });
         if (status === "applied") result.suspended += 1;
-        else if (status === "owner_conflict") result.ownersLeft += 1;
+        // Became an Owner after the candidates were read.
+        else if (status === "conflict") result.ownersLeft += 1;
       } catch (error) {
         result.errored += 1;
         this.log.warn("Organization membership sweep could not suspend a member", {

@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { checkAutofixQueueHealth } from "./autofix/queue-health";
+import { AuthorizationStore } from "./db/authorization-store";
 import { OrganizationLeaverStore } from "./db/organization-leaver-store";
 import { SessionIndexStore } from "./db/session-index";
 import type * as OrganizationSweepModule from "./auth/user/organization-membership-sweep";
@@ -162,9 +163,11 @@ describe("SCHEDULED_JOBS", () => {
 
     await findScheduledJob(ORGANIZATION_MEMBERSHIP_SWEEP_CRON)!.run(deps, 9_000);
 
-    const [, directory, store, log] = vi.mocked(OrganizationMembershipSweep).mock.calls[0]!;
+    const [, directory, store, authorization, log] = vi.mocked(OrganizationMembershipSweep).mock
+      .calls[0]!;
     expect(directory).toBeNull();
     expect(store).toBeInstanceOf(OrganizationLeaverStore);
+    expect(authorization).toBeInstanceOf(AuthorizationStore);
     expect(log).toBe(deps.log);
     expect(organizationSweepRun).toHaveBeenCalledWith(9_000, "request-1");
   });

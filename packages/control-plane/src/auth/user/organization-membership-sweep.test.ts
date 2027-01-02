@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
+import type { AuthorizationStore } from "../../db/authorization-store";
 import type { OrganizationSweepCandidate } from "../../db/organization-leaver-store";
 import type { Logger } from "../../logger";
 import {
   GitHubOrganizationDirectory,
   LOGIN_LOOKUP_DEADLINE_MS,
+  ORGANIZATION_SWEEP_REASON_CODE,
+  ORGANIZATION_SWEEP_SERVICE,
+  SUSPENSION_DEADLINE_MS,
   OrganizationMembershipSweep,
   type OrganizationDirectory,
-  type OrganizationLeaverPersistence,
   type OrganizationSweepPolicy,
 } from "./organization-membership-sweep";
 
@@ -35,9 +38,14 @@ function policy(overrides: Partial<OrganizationSweepPolicy["rules"]> = {}, allow
   });
 }
 
+/** A login for every account the tests use. */
+const LOGINS: Record<string, string> = Object.fromEntries(
+  Array.from({ length: 30 }, (_, i) => [String(i + 1), `login-${i + 1}`])
+);
+
 function directory(
   members: Record<string, number[]>,
-  logins: Record<string, string | null> = {}
+  logins: Record<string, string | null> = LOGINS
 ): OrganizationDirectory {
   return {
     async listMemberIds(organization) {
@@ -50,14 +58,17 @@ function directory(
       if (login === undefined) throw new Error("lookup failed");
       return login;
     },
+    async isActiveMember() {
+      return false;
+    },
   };
 }
 
 function store(candidates: OrganizationSweepCandidate[]) {
-  const suspendLeaver = vi.fn<OrganizationLeaverPersistence["suspendLeaver"]>(
-    async () => "applied"
-  );
-  return { listCandidates: async () => candidates, suspendLeaver };
+  const suspendMemberAsService = vi.fn<AuthorizationStore["suspendMemberAsService"]>(async () => ({
+    status: "applied",
+  }));
+  return { listCandidates: async () => candidates, suspendMemberAsService };
 }
 
 /** Ten members; the ones listed in `left` are in no organization. */
@@ -76,15 +87,18 @@ describe("OrganizationMembershipSweep", () => {
       policy(),
       directory({ acme: stay }),
       persistence,
+      persistence,
       log
     ).run(5_000, "req-1");
 
     expect(result).toMatchObject({ skipped: null, candidates: 10, leavers: 1, suspended: 1 });
-    expect(persistence.suspendLeaver).toHaveBeenCalledExactlyOnceWith({
+    expect(persistence.suspendMemberAsService).toHaveBeenCalledExactlyOnceWith({
       targetUserId: "user-3",
-      organizations: ["acme"],
+      service: ORGANIZATION_SWEEP_SERVICE,
       requestId: "req-1",
       now: 5_000,
+      reasonCode: ORGANIZATION_SWEEP_REASON_CODE,
+      cause: { trigger: "github_organization_membership_sweep", organizations: "acme" },
     });
   });
 
@@ -96,11 +110,12 @@ describe("OrganizationMembershipSweep", () => {
       policy({ allowedGitHubOrganizations: ["acme", "acme-labs"] }),
       directory({ acme: stay, "acme-labs": [3] }),
       persistence,
+      persistence,
       log
     ).run(5_000, "req-1");
 
     expect(result.leavers).toBe(0);
-    expect(persistence.suspendLeaver).not.toHaveBeenCalled();
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
   });
 
   it("keeps a member another admission rule still admits", async () => {
@@ -120,11 +135,12 @@ describe("OrganizationMembershipSweep", () => {
       }),
       directory({ acme: [1, 2, 3, 4, 5, 6, 7] }, { "8": "Contractor" }),
       persistence,
+      persistence,
       log
     ).run(5_000, "req-1");
 
     expect(result).toMatchObject({ candidates: 7, leavers: 0, unverified: 0 });
-    expect(persistence.suspendLeaver).not.toHaveBeenCalled();
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
   });
 
   it("treats a user's linked GitHub accounts as one member", async () => {
@@ -135,11 +151,12 @@ describe("OrganizationMembershipSweep", () => {
       policy(),
       directory({ acme: stay }),
       persistence,
+      persistence,
       log
     ).run(5_000, "req-1");
 
     expect(result).toMatchObject({ candidates: 10, leavers: 0 });
-    expect(persistence.suspendLeaver).not.toHaveBeenCalled();
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
   });
 
   it("checks a username rule against the account's live login", async () => {
@@ -150,11 +167,12 @@ describe("OrganizationMembershipSweep", () => {
       policy({ allowedGitHubUsers: ["contractor"] }),
       directory({ acme: stay }, { "3": "Contractor" }),
       persistence,
+      persistence,
       log
     ).run(5_000, "req-1");
 
     expect(result).toMatchObject({ candidates: 9, leavers: 0, suspended: 0, unverified: 0 });
-    expect(persistence.suspendLeaver).not.toHaveBeenCalled();
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -168,11 +186,12 @@ describe("OrganizationMembershipSweep", () => {
       policy({ allowedGitHubUsers: ["contractor"] }),
       directory({ acme: stay }, { "3": login }),
       persistence,
+      persistence,
       log
     ).run(5_000, "req-1");
 
     expect(result).toMatchObject({ candidates: 10, leavers: 1, suspended: 1, unverified: 0 });
-    expect(persistence.suspendLeaver).toHaveBeenCalledWith(
+    expect(persistence.suspendMemberAsService).toHaveBeenCalledWith(
       expect.objectContaining({ targetUserId: "user-3" })
     );
   });
@@ -185,11 +204,12 @@ describe("OrganizationMembershipSweep", () => {
       policy({ allowedGitHubUsers: ["contractor"] }),
       directory({ acme: stay }, { "3": null, "99": "Contractor" }),
       persistence,
+      persistence,
       log
     ).run(5_000, "req-1");
 
     expect(result).toMatchObject({ leavers: 0, suspended: 0, unverified: 0 });
-    expect(persistence.suspendLeaver).not.toHaveBeenCalled();
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
   });
 
   it("does not let username-admitted outsiders push a real leaver over the limit", async () => {
@@ -203,11 +223,12 @@ describe("OrganizationMembershipSweep", () => {
         { "3": "Alice", "4": "Bob", "5": "someone-else" }
       ),
       persistence,
+      persistence,
       log
     ).run(5_000, "req-1");
 
     expect(result).toMatchObject({ skipped: null, leavers: 1, suspended: 1 });
-    expect(persistence.suspendLeaver).toHaveBeenCalledWith(
+    expect(persistence.suspendMemberAsService).toHaveBeenCalledWith(
       expect.objectContaining({ targetUserId: "user-5" })
     );
   });
@@ -218,13 +239,14 @@ describe("OrganizationMembershipSweep", () => {
 
     const result = await new OrganizationMembershipSweep(
       policy({ allowedGitHubUsers: ["someone-else"] }),
-      directory({ acme: stay }),
+      directory({ acme: stay }, {}),
+      persistence,
       persistence,
       log
     ).run(5_000, "req-1");
 
-    expect(result).toMatchObject({ leavers: 0, suspended: 0, unverified: 1 });
-    expect(persistence.suspendLeaver).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ leavers: 1, suspended: 0, unverified: 1 });
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
     expect(log.warn).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
@@ -250,12 +272,13 @@ describe("OrganizationMembershipSweep", () => {
         policy({ allowedGitHubUsers: ["contractor"] }),
         { ...directory({ acme: stay }), currentLogin },
         persistence,
+        persistence,
         log
       ).run(5_000, "req-1");
 
       expect(result).toMatchObject({ skipped: "login_lookups_timed_out", suspended: 0 });
       expect(currentLogin).toHaveBeenCalledTimes(2);
-      expect(persistence.suspendLeaver).not.toHaveBeenCalled();
+      expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
     } finally {
       now.mockRestore();
     }
@@ -269,11 +292,12 @@ describe("OrganizationMembershipSweep", () => {
       policy({ allowedEmailDomains: ["corp.example"] }),
       directory({ acme: stay }),
       persistence,
+      persistence,
       log
     ).run(5_000, "req-1");
 
     expect(result).toMatchObject({ leavers: 1, suspended: 0, unverified: 1 });
-    expect(persistence.suspendLeaver).not.toHaveBeenCalled();
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
   });
 
   it("reports email-rule holds even when there are too many leavers", async () => {
@@ -282,6 +306,7 @@ describe("OrganizationMembershipSweep", () => {
     const result = await new OrganizationMembershipSweep(
       policy({ allowedEmailDomains: ["corp.example"] }),
       directory({ acme: stay }),
+      store(all),
       store(all),
       log
     ).run(5_000, "req-1");
@@ -296,6 +321,7 @@ describe("OrganizationMembershipSweep", () => {
     const result = await new OrganizationMembershipSweep(
       policy(),
       directory({ acme: stay }),
+      store(all),
       store(all),
       log
     ).run(5_000, "req-1");
@@ -312,11 +338,12 @@ describe("OrganizationMembershipSweep", () => {
       policy(),
       directory({ acme: stay }),
       persistence,
+      persistence,
       log
     ).run(5_000, "req-1");
 
     expect(result).toMatchObject({ leavers: 1, suspended: 0, ownersLeft: 1 });
-    expect(persistence.suspendLeaver).not.toHaveBeenCalled();
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -338,17 +365,19 @@ describe("OrganizationMembershipSweep", () => {
       sweepPolicy,
       directory({ acme: [] }),
       persistence,
+      persistence,
       log
     ).run(5_000, "req-1");
 
     expect(result.skipped).toBe(reason);
-    expect(persistence.suspendLeaver).not.toHaveBeenCalled();
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
   });
 
   it("logs why the policy could not be read", async () => {
     await new OrganizationMembershipSweep(
       async () => Promise.reject(new Error("policy row is invalid")),
       directory({ acme: [] }),
+      store([]),
       store([]),
       log
     ).run(5_000, "req-1");
@@ -365,13 +394,16 @@ describe("OrganizationMembershipSweep", () => {
   it("suspends nobody when the GitHub App is not configured", async () => {
     const persistence = store(workspace().all);
 
-    const result = await new OrganizationMembershipSweep(policy(), null, persistence, log).run(
-      5_000,
-      "req-1"
-    );
+    const result = await new OrganizationMembershipSweep(
+      policy(),
+      null,
+      persistence,
+      persistence,
+      log
+    ).run(5_000, "req-1");
 
     expect(result.skipped).toBe("directory_unavailable");
-    expect(persistence.suspendLeaver).not.toHaveBeenCalled();
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
   });
 
   it("suspends nobody when any admitting organization cannot be listed", async () => {
@@ -382,11 +414,12 @@ describe("OrganizationMembershipSweep", () => {
       policy({ allowedGitHubOrganizations: ["acme", "gone"] }),
       directory({ acme: stay }),
       persistence,
+      persistence,
       log
     ).run(5_000, "req-1");
 
     expect(result.skipped).toBe("organization_unavailable");
-    expect(persistence.suspendLeaver).not.toHaveBeenCalled();
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
   });
 
   it("suspends nobody when the result looks like a listing that lost its permission", async () => {
@@ -397,21 +430,152 @@ describe("OrganizationMembershipSweep", () => {
       policy(),
       directory({ acme: stay }),
       persistence,
+      persistence,
       log
     ).run(5_000, "req-1");
 
     expect(result).toMatchObject({ skipped: "too_many_leavers", leavers: 3 });
-    expect(persistence.suspendLeaver).not.toHaveBeenCalled();
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
+  });
+
+  it("counts leavers whose login cannot be read toward the limit", async () => {
+    const all = Array.from({ length: 30 }, (_, i) => member(i + 1));
+    const stay = all.slice(12).map((m) => Number(m.githubUserId));
+    const persistence = store(all);
+
+    const result = await new OrganizationMembershipSweep(
+      policy({ allowedGitHubUsers: ["contractor"] }),
+      directory({ acme: stay }, { "1": "login-1", "2": "login-2" }),
+      persistence,
+      persistence,
+      log
+    ).run(5_000, "req-1");
+
+    expect(result).toMatchObject({
+      skipped: "too_many_leavers",
+      candidates: 30,
+      leavers: 12,
+      unverified: 10,
+    });
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
+  });
+
+  it("logs an error naming the leavers when the limit stops the run", async () => {
+    const { all, stay } = workspace([2, 3, 4]);
+
+    await new OrganizationMembershipSweep(
+      policy(),
+      directory({ acme: stay }),
+      store(all),
+      store(all),
+      log
+    ).run(5_000, "req-1");
+
+    expect(log.error).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        event: "auth.organization_sweep_too_many_leavers",
+        leavers: 3,
+        limit: 2,
+        user_ids: ["user-2", "user-3", "user-4"],
+      })
+    );
+  });
+
+  it("does not let an outside owner use up a small workspace's limit", async () => {
+    const all = workspace()
+      .all.slice(0, 7)
+      .map((m, i) => (i === 0 ? { ...m, isOwner: true } : m));
+    const persistence = store(all);
+
+    const result = await new OrganizationMembershipSweep(
+      policy(),
+      directory({ acme: [3, 4, 5, 6, 7] }),
+      persistence,
+      persistence,
+      log
+    ).run(5_000, "req-1");
+
+    expect(result).toMatchObject({ skipped: null, leavers: 2, suspended: 1, ownersLeft: 1 });
+    expect(persistence.suspendMemberAsService).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ targetUserId: "user-2" })
+    );
+  });
+
+  it("keeps a member the listing missed but a direct check finds", async () => {
+    const { all, stay } = workspace([3]);
+    const persistence = store(all);
+    const isActiveMember = vi.fn(async (login: string, organization: string) => {
+      return login === "login-3" && organization === "acme-labs";
+    });
+
+    const result = await new OrganizationMembershipSweep(
+      policy({ allowedGitHubOrganizations: ["acme", "acme-labs"] }),
+      { ...directory({ acme: stay, "acme-labs": [] }), isActiveMember },
+      persistence,
+      persistence,
+      log
+    ).run(5_000, "req-1");
+
+    expect(result).toMatchObject({ leavers: 0, suspended: 0, unverified: 0 });
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
+  });
+
+  it("leaves a leaver alone when their membership cannot be rechecked", async () => {
+    const { all, stay } = workspace([3]);
+    const persistence = store(all);
+
+    const result = await new OrganizationMembershipSweep(
+      policy(),
+      {
+        ...directory({ acme: stay }),
+        isActiveMember: async () => Promise.reject(new Error("recheck failed")),
+      },
+      persistence,
+      persistence,
+      log
+    ).run(5_000, "req-1");
+
+    expect(result).toMatchObject({ leavers: 1, suspended: 0, unverified: 1 });
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalled();
+  });
+
+  it("leaves the remaining leavers for the next run when rechecking runs out of time", async () => {
+    const { all, stay } = workspace([3, 4]);
+    const persistence = store(all);
+    let clock = 0;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+
+    try {
+      const result = await new OrganizationMembershipSweep(
+        policy(),
+        {
+          ...directory({ acme: stay }),
+          isActiveMember: async () => {
+            clock += SUSPENSION_DEADLINE_MS;
+            return false;
+          },
+        },
+        persistence,
+        persistence,
+        log
+      ).run(5_000, "req-1");
+
+      expect(result).toMatchObject({ leavers: 2, suspended: 1, unverified: 1 });
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("carries on past a member it cannot suspend", async () => {
     const { all, stay } = workspace([3, 4]);
     const persistence = store(all);
-    persistence.suspendLeaver.mockRejectedValueOnce(new Error("busy"));
+    persistence.suspendMemberAsService.mockRejectedValueOnce(new Error("busy"));
 
     const result = await new OrganizationMembershipSweep(
       policy(),
       directory({ acme: stay }),
+      persistence,
       persistence,
       log
     ).run(5_000, "req-1");
@@ -477,5 +641,27 @@ describe("GitHubOrganizationDirectory", () => {
 
     expect(await answering(404).currentLogin("42", "acme")).toBeNull();
     await expect(answering(403).currentLogin("42", "acme")).rejects.toThrow(/403/);
+  });
+
+  it("reads one account's membership, and only an active one counts", async () => {
+    const answering = (body: string, status: number) => {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(body, { status }));
+      return {
+        fetcher,
+        directory: new GitHubOrganizationDirectory(async (org) => `tok-${org}`, fetcher),
+      };
+    };
+
+    const active = answering(JSON.stringify({ state: "active" }), 200);
+    expect(await active.directory.isActiveMember("mona", "acme")).toBe(true);
+    expect(String(active.fetcher.mock.calls[0]![0])).toBe(
+      "https://api.github.com/orgs/acme/memberships/mona"
+    );
+    const pending = answering(JSON.stringify({ state: "pending" }), 200);
+    expect(await pending.directory.isActiveMember("mona", "acme")).toBe(false);
+    expect(await answering("", 404).directory.isActiveMember("mona", "acme")).toBe(false);
+    await expect(answering("", 403).directory.isActiveMember("mona", "acme")).rejects.toThrow(
+      /403/
+    );
   });
 });
