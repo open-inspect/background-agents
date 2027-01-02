@@ -2138,7 +2138,7 @@ describe("SessionMessageQueue", () => {
     const sandboxWs = { readyState: 1 } as WebSocket;
     h.repository.getNextPendingMessage.mockReturnValue(createMessage());
     h.repository.getSession.mockReturnValue(
-      createSession({ model: "xai/grok-build-0.1", reasoning_effort: "high" })
+      createSession({ model: "deepseek/deepseek-flash", reasoning_effort: "high" })
     );
     h.wsManager.getSandboxSocket.mockReturnValue(sandboxWs);
 
@@ -2147,7 +2147,7 @@ describe("SessionMessageQueue", () => {
     expect(h.wsManager.send).toHaveBeenCalledWith(
       sandboxWs,
       expect.objectContaining({
-        model: "xai/grok-build-0.1",
+        model: "deepseek/deepseek-flash",
         reasoningEffort: undefined,
       })
     );

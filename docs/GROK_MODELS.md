@@ -49,7 +49,7 @@ moves existing such sessions.
 ### Step 3: Enable and Select Grok
 
 1. Open **Settings > Models**.
-2. Enable **Grok 4.7**, **Grok 4.6**, **Grok 4.5**, or **Grok Build 0.1** under **xAI / SuperGrok**.
+2. Enable **Grok 4.7**, **Grok 4.6**, or **Grok 4.5** under **xAI / SuperGrok**.
 3. Create a new session.
 4. Select the enabled Grok model and desired reasoning effort.
 5. Use **xAI authentication** to follow provider policy, select a specific account, or choose **Use
@@ -108,8 +108,8 @@ fall back to the default API key). See
 
 ### Grok does not appear in the model selector
 
-Enable **Grok 4.7**, **Grok 4.6**, **Grok 4.5**, or **Grok Build 0.1** under **Settings > Models**.
-The xAI group is opt-in and is not part of the default enabled model set.
+Enable **Grok 4.7**, **Grok 4.6**, or **Grok 4.5** under **Settings > Models**. The xAI group is
+opt-in and is not part of the default enabled model set.
 
 ### Session uses API-key mode unexpectedly
 
@@ -122,7 +122,7 @@ at sandbox start.
 The refresh token was revoked, expired, or already rotated elsewhere. Use **Reconnect** on the
 provider account and complete xAI device authorization again.
 
-### `Model not found: xai/grok-4.7`, `xai/grok-4.6`, `xai/grok-4.5`, or `xai/grok-build-0.1`
+### `Model not found: xai/grok-4.7`, `xai/grok-4.6`, or `xai/grok-4.5`
 
 Rebuild the sandbox image so it includes the provider-auth plugin and the OpenCode release pinned in
 `packages/sandbox-images/toolchain.json`.

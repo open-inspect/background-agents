@@ -662,11 +662,6 @@ export const MODEL_CATALOG = [
         description: "Latest Grok for chat, coding, and agentic tools",
         reasoning: { efforts: ["low", "medium", "high", "xhigh"], default: "high" },
       },
-      {
-        id: "xai/grok-build-0.1",
-        name: "Grok Build 0.1",
-        description: "Coding model for SuperGrok subscribers",
-      },
     ],
   },
   {
@@ -1024,6 +1019,7 @@ const RETIRED_MODEL_REPLACEMENTS: Readonly<Record<string, ValidModel>> = {
   "openai/gpt-5.3-codex-spark": "openai/gpt-6-sol",
   "anthropic/claude-sonnet-4-5": "anthropic/claude-sonnet-5-5",
   "anthropic/claude-opus-4-5": "anthropic/claude-opus-5-5",
+  "xai/grok-build-0.1": "xai/grok-4.7",
   "opencode/kimi-k2.5": "opencode/kimi-k3",
   "opencode/kimi-k2.6": "opencode/kimi-k3",
   "opencode/glm-5": "opencode/glm-5.3",
