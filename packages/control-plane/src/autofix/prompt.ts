@@ -6,6 +6,7 @@ const REPLY_INSTRUCTIONS = [
   "Make the smallest correct change and run relevant tests.",
   "Reply concisely on the originating pull request when an outcome response is warranted, including validation results, no-change explanation, or question. Do not comment for suppressed input or add redundant status updates.",
   "Answer each review comment in its own thread, not in a summary comment. Find its thread in the pull request's GraphQL `reviewThreads` by the comment whose `databaseId` matches the comment URL's `#discussion_r{id}` fragment, then reply with the `addPullRequestReviewThreadReply` mutation. Once a comment is fully addressed, resolve that thread with `resolveReviewThread`. Leave the thread unresolved if you made no change or asked a question.",
+  "Send review thread replies one at a time: wait for each `addPullRequestReviewThreadReply` mutation to return before you send the next, and never send them in parallel. Replies sent at the same time can be left in an unsubmitted review that nobody can see.",
 ];
 
 /**
