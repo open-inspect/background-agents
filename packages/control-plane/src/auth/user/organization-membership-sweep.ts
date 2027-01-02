@@ -334,7 +334,8 @@ export class OrganizationMembershipSweep {
     // count, or an outage would make the limit easier to pass.
     const unverified = new Set<SweepUser>();
     const usernameRules = rules.allowedGitHubUsers.length;
-    if (usernameRules > 0 && outside.length <= MAX_LEAVERS_PER_RUN + usernameRules) {
+    const outsideNonOwners = outside.filter((user) => !user.isOwner).length;
+    if (usernameRules > 0 && outsideNonOwners <= MAX_LEAVERS_PER_RUN + usernameRules) {
       const deadline = Date.now() + LOGIN_LOOKUP_DEADLINE_MS;
       for (const user of outside) {
         try {

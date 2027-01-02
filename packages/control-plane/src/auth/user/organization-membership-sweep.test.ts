@@ -502,6 +502,28 @@ describe("OrganizationMembershipSweep", () => {
     );
   });
 
+  it("still reads logins when outside owners push the total past the lookup bound", async () => {
+    const all = Array.from({ length: 100 }, (_, i) => member(i + 1, { isOwner: i < 10 }));
+    const logins = Object.fromEntries(
+      all.map((m) => [m.githubUserId, m.githubUserId === "11" ? "Contractor" : `l${m.userId}`])
+    );
+    const persistence = store(all);
+
+    // Ten owners and seventeen others are outside; a username rule admits one of the others.
+    const result = await new OrganizationMembershipSweep(
+      policy({ allowedGitHubUsers: ["contractor"] }),
+      directory({ acme: all.slice(27).map((m) => Number(m.githubUserId)) }, logins),
+      persistence,
+      persistence,
+      log
+    ).run(5_000, "req-1");
+
+    expect(result).toMatchObject({ skipped: null, suspended: 16, ownersLeft: 10 });
+    expect(persistence.suspendMemberAsService).not.toHaveBeenCalledWith(
+      expect.objectContaining({ targetUserId: "user-11" })
+    );
+  });
+
   it("keeps a member the listing missed but a direct check finds", async () => {
     const { all, stay } = workspace([3]);
     const persistence = store(all);
