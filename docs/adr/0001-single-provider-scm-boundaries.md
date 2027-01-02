@@ -22,6 +22,9 @@ existing GitHub behavior and prevents unsafe coupling during future provider con
 2. **Fail fast for unimplemented providers**
    - If `SCM_PROVIDER` resolves to a provider without implementation (currently `bitbucket`),
      control-plane returns explicit `501 Not Implemented` responses for non-public routes.
+   - Work that starts outside a route must make the same check: automations refuse to open
+     repositories, and scheduled image rebuilds are skipped, when the provider cannot serve sandbox
+     git credentials.
 
 3. **Provider/auth boundary rules**
    - Provider-specific PR URL, push-transport construction, and sandbox credential-helper auth must

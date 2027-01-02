@@ -4,6 +4,7 @@ import { env } from "cloudflare:test";
 import * as automationRepositories from "../../src/automation/repository";
 import { AutomationModelProviderAuthStore } from "../../src/db/automation-model-provider-auth";
 import { AutomationStore, type AutomationRow } from "../../src/db/automation-store";
+import { EnvironmentStore } from "../../src/db/environments";
 import { ModelProviderAccountStore } from "../../src/db/model-provider-accounts";
 import { createScheduler } from "../../src/scheduler/factory";
 import { createCloudflareEnv } from "../../src/cloudflare/platform";
@@ -29,7 +30,7 @@ function requestPath(input: RequestInfo | URL): string {
 }
 
 /** Schedulers whose session Durable Object starts and takes prompts as `behavior` says. */
-function sessionStub() {
+function sessionStub(overrides: Partial<typeof env> = {}) {
   const behavior = { initOk: false, promptOk: true };
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const path = requestPath(input);
@@ -47,6 +48,7 @@ function sessionStub() {
   });
   const schedulerEnv = createCloudflareEnv({
     ...env,
+    ...overrides,
     SESSION: {
       idFromName: vi.fn((name: string) => name),
       get: vi.fn(() => ({ fetch })),
@@ -130,6 +132,38 @@ describe.each(["recurring", "one-shot"] as const)("%s scheduled launch retries",
       completedAt: null,
       runs: [expect.objectContaining({ status: "retrying", attempt: 1, retryAt: run.retry_at })],
     });
+  });
+
+  it("fails at once when the SCM provider cannot open the run's environment", async () => {
+    const session = sessionStub({ SCM_PROVIDER: "bitbucket" });
+    const now = Date.now();
+    await new EnvironmentStore(env.DB).create(
+      {
+        id: "env-1",
+        owner_team_id: null,
+        name: "Web",
+        description: null,
+        prebuild_enabled: 0,
+        channel_associations: null,
+        created_at: now,
+        updated_at: now,
+      },
+      [{ position: 0, repo_owner: "acme", repo_name: "web", repo_id: null, base_branch: "main" }]
+    );
+    await createOverdueAutomation({ max_retries: 2 });
+    await env.DB.batch(
+      store().bindReplaceEnvironments(AUTOMATION_ID, ["env-1"], now) as D1PreparedStatement[]
+    );
+
+    await session.scheduler().tick();
+
+    expect(await onlyRun()).toMatchObject({
+      status: "failed",
+      attempt: 1,
+      failure_reason: "Automations cannot open repositories yet with SCM provider 'bitbucket'.",
+      retry_at: null,
+    });
+    expect(session.calls("/internal/init")).toHaveLength(0);
   });
 
   it("relaunches the same run once its wait is over, and its success clears the streak", async () => {
