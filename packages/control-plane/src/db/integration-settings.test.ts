@@ -1751,6 +1751,23 @@ describe("IntegrationSettingsStore connection checks", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("refuses to pin one person's account for everyone", async () => {
+    const providerSelections = {
+      google: { mode: "provider_account" as const, accountId: ACCOUNT_ID },
+    };
+    const defaults = {
+      harness: "antigravity" as const,
+      model: "google/gemini-4-neon",
+      providerSelections,
+    };
+    await expect(store.setGlobal("github", { defaults })).rejects.toThrow(
+      "Google AI accounts are personal"
+    );
+    await expect(store.setRepoSettings("linear", "acme/app", defaults)).rejects.toThrow(
+      IntegrationSettingsValidationError
+    );
+  });
+
   it("reports a removed pinned account as a validation error", async () => {
     const { ProviderAccountSelectionPolicyError } =
       await import("../model-provider-accounts/selection-policy");

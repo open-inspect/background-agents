@@ -1479,6 +1479,27 @@ describe("ProviderAccountsSettings personal Google accounts", () => {
     expect(removingOther).not.toHaveTextContent("sign in again");
   });
 
+  it("says what removing an account does to the sessions on it", async () => {
+    render(<ProviderAccountsSettings />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Sessions that use this account stop accepting prompts.");
+    expect(dialog).not.toHaveTextContent("keep the credential");
+  });
+
+  it("does not count a provider people sign in to themselves as connected", () => {
+    allowedPermissions = new Set([
+      "provider_accounts.read",
+      "provider_accounts.manage",
+      "provider_accounts.manage_own",
+      "global_secrets.manage",
+    ]);
+    accountsResult = [];
+    defaultsResult = [];
+    render(<ProviderAccountsSettings />);
+    expect(screen.getByText(/No providers are connected/)).toBeInTheDocument();
+  });
+
   it("lets the owner clear their default so the next session signs in", async () => {
     render(<ProviderAccountsSettings />);
     // Only the default account offers it.

@@ -44,6 +44,9 @@ export function subscriptionLabel(provider: SubscriptionProviderId): string {
     : SUBSCRIPTION_PROVIDER_DISPLAY_METADATA[provider].subscriptionName;
 }
 
+/** A personal subscription with no default account: the session asks its owner to sign in. */
+export const SIGN_IN_LABEL = "Sign in during the session";
+
 /** "subscription" for OAuth providers, the keyless connection's name for keyless ones. */
 export function subscriptionNoun(provider: string): string {
   return isKeylessSubscriptionKind(getModelProvider(provider)?.subscription?.kind)

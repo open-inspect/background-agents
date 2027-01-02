@@ -1067,6 +1067,10 @@ export function ProviderAccountsSettings() {
     return <ErrorBanner role="alert">Failed to load model providers.</ErrorBanner>;
   }
   const apiKeyDialogProvider = apiKeyDialog ? getModelProvider(apiKeyDialog.provider) : undefined;
+  // A personal provider always reports as connected: each person signs in to it themselves.
+  const hasSharedConnection = statuses.some(
+    (status) => isProviderConnected(status) && !isPersonalProvider(status.id)
+  );
   const apiKeyDialogKey =
     apiKeyDialog?.keyId === undefined
       ? null
@@ -1084,7 +1088,7 @@ export function ProviderAccountsSettings() {
         </p>
       </div>
 
-      {canMigrate && statuses.length > 0 && !statuses.some(isProviderConnected) && (
+      {canMigrate && statuses.length > 0 && !hasSharedConnection && (
         <p
           role="note"
           className="rounded-md border border-warning/40 bg-warning-muted px-4 py-3 text-sm text-foreground"
@@ -1245,7 +1249,7 @@ export function ProviderAccountsSettings() {
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirm && isPersonalProvider(confirm.account.provider)
-                ? `Running sessions keep the credential they already have. ${
+                ? `Sessions that use this account stop accepting prompts. ${
                     keepsUsableDefault(confirm.account)
                       ? "New sessions keep using your default account."
                       : "New sessions will ask you to sign in again."

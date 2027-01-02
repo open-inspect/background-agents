@@ -23,7 +23,7 @@ import {
   type ModelProviderApiKeyStatus,
   type ModelProviderConnectionStatus,
 } from "@open-inspect/shared/model-providers";
-import { credentialLabel } from "@/lib/credential-copy";
+import { SIGN_IN_LABEL, credentialLabel } from "@/lib/credential-copy";
 import { Label } from "@/components/ui/label";
 import { SubscriptionProviderIcon } from "@/components/subscription-provider-icon";
 import {
@@ -55,7 +55,6 @@ const ACCOUNT_PREFIX = "account:";
 const KEY_PREFIX = "key:";
 /** A personal subscription with no default account: the session asks its owner to sign in. */
 const SIGN_IN = "sign_in";
-const SIGN_IN_LABEL = "Sign in during the session";
 
 const DEFAULT_VARIANT = "select";
 const DEFAULT_DISABLED = false;

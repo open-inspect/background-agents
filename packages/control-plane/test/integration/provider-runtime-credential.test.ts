@@ -580,6 +580,10 @@ describe("in-session Google sign-in", () => {
       displayName: "owner@example.com",
       status: "active",
     });
+    // The session that signed in to the retired one goes on, on the confirmed account.
+    expect(
+      await new SessionIndexStore(env.DB).getProviderAuthForProvider(first, "google")
+    ).toMatchObject({ authMode: "provider_account", providerAccountId: own.accountId });
     expect((await confirmAccount(stray.accountId)).status).toBe(404);
   });
 

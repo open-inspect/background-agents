@@ -45,7 +45,12 @@ import {
   isClassificationIntegrationId,
   type ClassificationIntegrationId,
 } from "@open-inspect/shared/classification";
-import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
+import {
+  isPersonalProvider,
+  SUBSCRIPTION_PROVIDER_DISPLAY_METADATA,
+  SUBSCRIPTION_PROVIDER_IDS,
+  type ModelProviderSelections,
+} from "@open-inspect/shared/types/provider-accounts";
 import { normalizeSandboxSettings } from "../sandbox/settings";
 import {
   assertProviderSelectionsFitHarness,
@@ -559,6 +564,16 @@ export class IntegrationSettingsStore {
     )
       return;
     const selections = next.providerSelections!;
+    const personal = SUBSCRIPTION_PROVIDER_IDS.find(
+      (provider) =>
+        isPersonalProvider(provider) && selections[provider]?.mode === "provider_account"
+    );
+    if (personal) {
+      const { subscriptionName } = SUBSCRIPTION_PROVIDER_DISPLAY_METADATA[personal];
+      throw new IntegrationSettingsValidationError(
+        `${subscriptionName} accounts are personal, so an integration cannot pin one for everyone. Each person's sessions use their own default account.`
+      );
+    }
     try {
       await parseAndValidateProviderSelections(this.db, selections);
       assertProviderSelectionsFitHarness(await effectiveHarness(), selections);

@@ -171,6 +171,17 @@ function toLifecycleSnapshot(row: AccountRow): ModelProviderAccountLifecycleSnap
   };
 }
 
+/** Binds: the confirmed account, its owner, the confirmed account, its owner, the confirmed account. */
+const OTHER_PENDING_WITH_SAME_REPORT = `
+  id != ? AND created_by = ? AND archived_at IS NULL AND status = 'disabled'
+  AND pending_confirmation_session_id IS NOT NULL
+  AND reported_email = (
+    SELECT reported_email FROM model_provider_accounts
+    WHERE id = ? AND created_by = ? AND archived_at IS NULL AND status = 'disabled'
+      AND pending_confirmation_session_id IS NOT NULL
+  )
+  AND provider = (SELECT provider FROM model_provider_accounts WHERE id = ?)`;
+
 export class ModelProviderAccountStore {
   constructor(private readonly db: SqlDatabase) {}
 
@@ -229,31 +240,36 @@ export class ModelProviderAccountStore {
   }
 
   /**
-   * When the owner confirms a session sign-in, archive their other unconfirmed
-   * accounts that reported the same address. Runs before the confirmation in
-   * the same batch, while the confirmed account still carries the address.
-   * Only the owner's own confirmation calls this; an upload never archives.
+   * When the owner confirms a session sign-in, retire their other unconfirmed
+   * accounts that reported the same address: the sessions that signed in to them
+   * move to the confirmed account, then they are archived. Runs before the
+   * confirmation in the same batch, while the confirmed account still carries the
+   * address. Only the owner's own confirmation calls this; an upload never archives.
    */
-  bindArchiveOtherPendingWithSameReport(
+  bindRetireOtherPendingWithSameReport(
     confirmedId: string,
     ownerUserId: string,
     now = Date.now()
-  ): SqlStatement {
-    return this.db
-      .prepare(
-        `UPDATE model_provider_accounts
-         SET archived_at = ?, updated_by = ?, updated_at = ?,
-             lifecycle_version = lifecycle_version + 1
-         WHERE id != ? AND created_by = ? AND archived_at IS NULL AND status = 'disabled'
-           AND pending_confirmation_session_id IS NOT NULL
-           AND reported_email = (
-             SELECT reported_email FROM model_provider_accounts
-             WHERE id = ? AND created_by = ? AND archived_at IS NULL AND status = 'disabled'
-               AND pending_confirmation_session_id IS NOT NULL
-           )
-           AND provider = (SELECT provider FROM model_provider_accounts WHERE id = ?)`
-      )
-      .bind(now, ownerUserId, now, confirmedId, ownerUserId, confirmedId, ownerUserId, confirmedId);
+  ): [rebind: SqlStatement, archive: SqlStatement] {
+    const duplicates = [confirmedId, ownerUserId, confirmedId, ownerUserId, confirmedId];
+    return [
+      this.db
+        .prepare(
+          `UPDATE session_model_provider_auth SET provider_account_id = ?
+           WHERE provider_account_id IN (
+             SELECT id FROM model_provider_accounts WHERE ${OTHER_PENDING_WITH_SAME_REPORT}
+           )`
+        )
+        .bind(confirmedId, ...duplicates),
+      this.db
+        .prepare(
+          `UPDATE model_provider_accounts
+           SET archived_at = ?, updated_by = ?, updated_at = ?,
+               lifecycle_version = lifecycle_version + 1
+           WHERE ${OTHER_PENDING_WITH_SAME_REPORT}`
+        )
+        .bind(now, ownerUserId, now, ...duplicates),
+    ];
   }
 
   /** The session an unconfirmed sandbox sign-in came from, or null once confirmed. */
