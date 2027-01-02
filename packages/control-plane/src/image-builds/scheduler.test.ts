@@ -10,7 +10,7 @@ import type { SourceControlProvider } from "../source-control";
 import type { Env } from "../types";
 import type { ImageBuildScope } from "./model";
 import type { ImageBuildAdapterFactory } from "./provider-factory";
-import { ImageBuildScheduler } from "./scheduler";
+import { ImageBuildScheduler, resolveRebuildSourceControl } from "./scheduler";
 import type { ResolvedImageBuildTarget } from "./scope";
 import { COMPATIBLE_RUNTIME_VERSION } from "./test-helpers";
 import type { ImageBuildWorkflow } from "./workflow";
@@ -431,6 +431,17 @@ describe("ImageBuildScheduler", () => {
     expect(store.deleteOldFailedBuilds).toHaveBeenCalledOnce();
   });
 
+  it("skips rebuilds but keeps maintaining when only source control is unavailable", async () => {
+    const { scheduler, store, listScopes, workflow } = harness({ sourceControl: null });
+
+    const stats = await scheduler.run({ request_id: "cron-1", trace_id: "cron-1" });
+
+    expect(stats.cleanupAttempted).toBe(2);
+    expect(store.deleteOldFailedBuilds).toHaveBeenCalledOnce();
+    expect(listScopes).not.toHaveBeenCalled();
+    expect(workflow.triggerBuildWithTarget).not.toHaveBeenCalled();
+  });
+
   it("republishes persisted artifacts left behind by exhausted Queue delivery", async () => {
     const send = vi.fn(async () => undefined);
     const { scheduler, listRecoverableFinalizations } = harness({
@@ -478,6 +489,31 @@ describe("ImageBuildScheduler", () => {
       kind: "image_build.finalize",
       payload: { version: 1, buildId: "build-21", completionHash: "21".repeat(32) },
     });
+  });
+});
+
+describe("resolveRebuildSourceControl", () => {
+  it.each([
+    ["github", {}],
+    ["gitlab", { GITLAB_ACCESS_TOKEN: "gl-test-token" }],
+  ])("rebuilds with %s", (provider, config) => {
+    const env = createTestEnv({ SCM_PROVIDER: provider, ...config });
+    expect(resolveRebuildSourceControl(env)?.name).toBe(provider);
+  });
+
+  it.each([
+    [
+      "bitbucket, whose credentials sandboxes cannot get yet",
+      {
+        SCM_PROVIDER: "bitbucket",
+        BITBUCKET_ACCESS_TOKEN: "bb-test-token",
+        BITBUCKET_WORKSPACE: "acme",
+      },
+    ],
+    ["a provider without its configuration", { SCM_PROVIDER: "gitlab" }],
+    ["an unknown provider", { SCM_PROVIDER: "other" }],
+  ])("does not rebuild with %s", (_case, config) => {
+    expect(resolveRebuildSourceControl(createTestEnv(config))).toBeNull();
   });
 });
 

@@ -340,6 +340,7 @@ export interface PullRequestSnapshot {
  * App-level credential scope:
  * - GitHub honors CredentialScope when minting installation tokens.
  * - GitLab uses a deployment-wide PAT and does not narrow it by scope.
+ * - Bitbucket uses a deployment-wide access token and does not narrow it by scope.
  *
  * Error handling:
  * - Methods should throw SourceControlProviderError with appropriate errorType

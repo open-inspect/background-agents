@@ -12,7 +12,7 @@ vi.mock("../auth/github-app", async (importOriginal) => ({
   listRepositoryBranches: vi.fn(),
 }));
 
-describe.each(["github", "gitlab"])(
+describe.each(["github", "gitlab", "bitbucket"])(
   "%s provider branch caching from environment",
   (providerName) => {
     const branches = [{ name: "main" }];
@@ -29,6 +29,8 @@ describe.each(["github", "gitlab"])(
       GITHUB_APP_PRIVATE_KEY: "test-key",
       GITLAB_ACCESS_TOKEN: "test-token",
       GITLAB_NAMESPACE: "acme/platform",
+      BITBUCKET_ACCESS_TOKEN: "test-token",
+      BITBUCKET_WORKSPACE: "acme",
       REPOS_CACHE: store,
     } as unknown as Env;
 
@@ -39,14 +41,19 @@ describe.each(["github", "gitlab"])(
         store.get.mockResolvedValue(JSON.parse(value));
       });
       vi.mocked(listRepositoryBranches).mockResolvedValue(branches);
-      fetchMock.mockImplementation(async () => Response.json(branches));
+      fetchMock.mockImplementation(async () =>
+        Response.json(providerName === "bitbucket" ? { values: branches } : branches)
+      );
       vi.stubGlobal("fetch", fetchMock);
     });
 
     afterEach(() => vi.unstubAllGlobals());
 
     it("caches branch lists across provider instances without involving a route", async () => {
-      const repository = { owner: "acme/platform", name: "widgets" };
+      const repository = {
+        owner: providerName === "gitlab" ? "acme/platform" : "acme",
+        name: "widgets",
+      };
       const first = await createSourceControlProviderFromEnv(env).listBranches(
         repository,
         context()
@@ -69,6 +76,7 @@ describe.each(["github", "gitlab"])(
         ...env,
         GITHUB_APP_INSTALLATION_ID: "installation-2",
         GITLAB_ACCESS_TOKEN: "rotated-token",
+        BITBUCKET_ACCESS_TOKEN: "rotated-token",
       };
       const result = await createSourceControlProviderFromEnv(changed).listBranches(
         repository,

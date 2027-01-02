@@ -4,9 +4,10 @@
 
 import { SourceControlProviderError } from "../errors";
 import type { SourceControlProvider, SourceControlProviderName } from "../types";
+import { createBitbucketProvider } from "./bitbucket-provider";
 import { createGitHubProvider } from "./github-provider";
 import { createGitLabProvider } from "./gitlab-provider";
-import type { GitHubProviderConfig, GitLabProviderConfig } from "./types";
+import type { BitbucketProviderConfig, GitHubProviderConfig, GitLabProviderConfig } from "./types";
 
 // Types
 export type { GitHubProviderConfig } from "./types";
@@ -21,6 +22,7 @@ export interface SourceControlProviderFactoryConfig {
   provider: SourceControlProviderName;
   github?: GitHubProviderConfig;
   gitlab?: GitLabProviderConfig;
+  bitbucket?: BitbucketProviderConfig;
 }
 
 /**
@@ -41,10 +43,13 @@ export function createSourceControlProvider(
       }
       return createGitLabProvider(config.gitlab);
     case "bitbucket":
-      throw new SourceControlProviderError(
-        "SCM provider 'bitbucket' is configured but not implemented.",
-        "permanent"
-      );
+      if (!config.bitbucket) {
+        throw new SourceControlProviderError(
+          "SCM provider 'bitbucket' requires bitbucket configuration.",
+          "permanent"
+        );
+      }
+      return createBitbucketProvider(config.bitbucket);
     default: {
       const runtimeProvider = String(config.provider);
       const _exhaustive: never = config.provider;

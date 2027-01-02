@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createSourceControlProvider } from "./index";
+import { BitbucketSourceControlProvider } from "./bitbucket-provider";
 import { GitHubSourceControlProvider } from "./github-provider";
 import { GitLabSourceControlProvider } from "./gitlab-provider";
 import { SourceControlProviderError } from "../errors";
@@ -27,15 +28,20 @@ describe("createSourceControlProvider", () => {
     );
   });
 
-  it("throws explicit not-implemented error for bitbucket", () => {
-    const createBitbucketProvider = () =>
-      createSourceControlProvider({
-        provider: "bitbucket",
-      });
+  it("creates bitbucket provider when config is provided", () => {
+    const provider = createSourceControlProvider({
+      provider: "bitbucket",
+      bitbucket: { accessToken: "bb-test", workspace: "acme" },
+    });
+    expect(provider).toBeInstanceOf(BitbucketSourceControlProvider);
+  });
+
+  it("throws for bitbucket without configuration", () => {
+    const createBitbucketProvider = () => createSourceControlProvider({ provider: "bitbucket" });
 
     expect(createBitbucketProvider).toThrow(SourceControlProviderError);
     expect(createBitbucketProvider).toThrow(
-      "SCM provider 'bitbucket' is configured but not implemented."
+      "SCM provider 'bitbucket' requires bitbucket configuration."
     );
   });
 

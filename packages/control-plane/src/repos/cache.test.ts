@@ -116,6 +116,24 @@ describe("readCachedInstallationRepositories", () => {
       },
       requestedConfig: { GITLAB_ACCESS_TOKEN: "token-2" },
     },
+    {
+      name: "a rotated Bitbucket token",
+      cachedConfig: {
+        SCM_PROVIDER: "bitbucket",
+        BITBUCKET_WORKSPACE: "acme",
+        BITBUCKET_ACCESS_TOKEN: "token-1",
+      },
+      requestedConfig: { BITBUCKET_ACCESS_TOKEN: "token-2" },
+    },
+    {
+      name: "a different Bitbucket workspace",
+      cachedConfig: {
+        SCM_PROVIDER: "bitbucket",
+        BITBUCKET_WORKSPACE: "acme",
+        BITBUCKET_ACCESS_TOKEN: "token-1",
+      },
+      requestedConfig: { BITBUCKET_WORKSPACE: "other" },
+    },
   ])("fails closed for $name", async ({ cachedConfig, requestedConfig }) => {
     cacheStore.get.mockResolvedValue(await cachedCatalog(createEnv(cachedConfig)));
 

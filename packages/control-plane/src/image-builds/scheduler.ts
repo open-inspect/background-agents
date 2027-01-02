@@ -1,6 +1,7 @@
 import { ImageBuildStore } from "../db/image-builds";
 import { createLogger, type CorrelationContext } from "../logger";
 import { readCachedInstallationRepositories } from "../repos/cache";
+import { supportsSandboxScmCredentials } from "../sandbox/scm-credentials-support";
 import { createSourceControlProviderFromEnv, type SourceControlProvider } from "../source-control";
 import { errorMessage } from "./errors";
 import { imageBuildFinalizationJob } from "./finalization-job";
@@ -312,6 +313,27 @@ export class ImageBuildScheduler {
   }
 }
 
+/**
+ * The provider that rebuilds read branches from, or null when this deployment cannot rebuild:
+ * its provider is misconfigured, or build sandboxes may not receive its git credentials.
+ */
+export function resolveRebuildSourceControl(env: Env): SourceControlProvider | null {
+  try {
+    if (!supportsSandboxScmCredentials(env)) {
+      logger.info("image_build.scheduler_scm_provider_unsupported", {
+        scm_provider: env.SCM_PROVIDER,
+      });
+      return null;
+    }
+    return createSourceControlProviderFromEnv(env);
+  } catch (error) {
+    logger.warn("image_build.scheduler_source_control_unavailable", {
+      error: errorMessage(error),
+    });
+    return null;
+  }
+}
+
 export async function runImageBuildScheduler(
   env: Env,
   db: SqlDatabase,
@@ -319,16 +341,7 @@ export async function runImageBuildScheduler(
 ): Promise<ImageBuildSchedulerStats> {
   const provider = resolveImageBuildProvider(env.SANDBOX_PROVIDER);
   const store = new ImageBuildStore(db);
-  let sourceControl: SourceControlProvider | null = null;
-  if (provider) {
-    try {
-      sourceControl = createSourceControlProviderFromEnv(env);
-    } catch (error) {
-      logger.warn("image_build.scheduler_source_control_unavailable", {
-        error: errorMessage(error),
-      });
-    }
-  }
+  const sourceControl = provider ? resolveRebuildSourceControl(env) : null;
   return new ImageBuildScheduler(
     env,
     db,

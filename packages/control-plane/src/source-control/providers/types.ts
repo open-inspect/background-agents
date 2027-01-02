@@ -31,3 +31,16 @@ export interface GitLabProviderConfig {
   /** User-Agent value sent on outbound GitLab API requests */
   userAgent?: string;
 }
+
+/**
+ * Configuration for BitbucketSourceControlProvider.
+ */
+export interface BitbucketProviderConfig {
+  branchesCache?: BranchCacheConfig;
+  /** Repository, project, or workspace access token for Bitbucket Cloud */
+  accessToken: string;
+  /** Workspace slug every repository must belong to */
+  workspace: string;
+  /** User-Agent value sent on outbound Bitbucket API requests */
+  userAgent?: string;
+}

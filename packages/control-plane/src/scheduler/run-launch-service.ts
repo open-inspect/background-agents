@@ -1,6 +1,7 @@
 import type { SandboxSettings } from "@open-inspect/shared/types/integrations";
 import type { SessionContinuityService } from "./session-continuity-service";
 import type * as Crypto from "../auth/crypto";
+import { UnsupportedScmProviderError } from "../automation/scm-support";
 import type { AutomationRow, AutomationRunRow, AutomationStore } from "../db/automation-store";
 import { HarnessAdmissionError } from "../harness-admission";
 import { ProviderAccountSelectionPolicyError } from "../model-provider-accounts/selection-policy";
@@ -179,11 +180,12 @@ export class AutomationRunLaunchService {
         : { status: "failed", failure_reason: message };
     try {
       const failedAt = this.deps.clock.now();
-      // A harness or provider-account configuration that cannot run fails every attempt alike,
-      // so it is not retried.
+      // A harness, provider-account or SCM provider configuration that cannot run fails every
+      // attempt alike, so it is not retried.
       const configurationError =
         error instanceof HarnessAdmissionError ||
-        error instanceof ProviderAccountSelectionPolicyError;
+        error instanceof ProviderAccountSelectionPolicyError ||
+        error instanceof UnsupportedScmProviderError;
       if (outcome.status === "failed" && retryable && !configurationError) {
         const retryAt = failedAt + launchRetryDelayMs(child.attempt ?? 1);
         if (
