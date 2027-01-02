@@ -555,6 +555,16 @@ export function ProviderAccountsSettings() {
     if (!operationInFlightRef.current) setConfirm(next);
   }
 
+  /** Whether new sessions still have an account to use once `account` is removed. */
+  function keepsUsableDefault(account: ModelProviderAccount): boolean {
+    const defaultId = defaults.find(
+      (item) => item.provider === account.provider
+    )?.providerAccountId;
+    return accounts.some(
+      (item) => item.id === defaultId && item.id !== account.id && item.status === "active"
+    );
+  }
+
   function renderAccount(account: ModelProviderAccount) {
     const providerDefault = defaults.find((item) => item.provider === account.provider);
     const isDefault = providerDefault?.providerAccountId === account.id;
@@ -1235,7 +1245,11 @@ export function ProviderAccountsSettings() {
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirm && isPersonalProvider(confirm.account.provider)
-                ? "Running sessions keep the credential they already have. New sessions will ask you to sign in again."
+                ? `Running sessions keep the credential they already have. ${
+                    keepsUsableDefault(confirm.account)
+                      ? "New sessions keep using your default account."
+                      : "New sessions will ask you to sign in again."
+                  }`
                 : `${
                     confirm?.account.provider === "anthropic"
                       ? `${ANTHROPIC_CREDENTIAL_ROTATION_WARNING} `

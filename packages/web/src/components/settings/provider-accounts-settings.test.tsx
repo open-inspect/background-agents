@@ -1462,6 +1462,23 @@ describe("ProviderAccountsSettings personal Google accounts", () => {
     await waitFor(() => expect(archiveAccount).toHaveBeenCalledWith(googleAccount.id, "google"));
   });
 
+  it("says new sessions will ask for a sign-in only when the default goes", async () => {
+    render(<ProviderAccountsSettings />);
+    const askRemove = async (index: number) => {
+      fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[index]);
+      return screen.findByRole("alertdialog");
+    };
+
+    const removingDefault = await askRemove(0);
+    expect(removingDefault).toHaveTextContent("New sessions will ask you to sign in again.");
+    fireEvent.click(within(removingDefault).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+
+    const removingOther = await askRemove(1);
+    expect(removingOther).toHaveTextContent("New sessions keep using your default account.");
+    expect(removingOther).not.toHaveTextContent("sign in again");
+  });
+
   it("lets the owner clear their default so the next session signs in", async () => {
     render(<ProviderAccountsSettings />);
     // Only the default account offers it.
