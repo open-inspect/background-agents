@@ -43,7 +43,7 @@ const ACCOUNT_ID = "a".repeat(32);
 const KEY_ID = "1".repeat(32);
 const OTHER_KEY_ID = "2".repeat(32);
 
-function account(provider: "anthropic" | "openai", id = ACCOUNT_ID, name = "Work") {
+function account(provider: "anthropic" | "openai" | "google", id = ACCOUNT_ID, name = "Work") {
   return {
     id,
     provider,
@@ -101,6 +101,88 @@ describe("listAuthConnections", () => {
       ["anthropic", "api_key", ["opencode", "claude"]],
       ["anthropic", "provider_account", ["claude"]],
     ]);
+  });
+
+  describe("for a provider each person signs in to", () => {
+    const GEMINI = "google/gemini-4-neon";
+    const google = (overrides: Partial<AuthConnectionSources> = {}) =>
+      listAuthConnections(
+        sources({
+          enabledModels: [GEMINI],
+          providerStatuses: [
+            { id: "google", subscription: { connected: true, accounts: 0 }, apiKey: null },
+          ],
+          ...overrides,
+        })
+      ).map(({ label, selection, isDefault, harnesses }) => ({
+        label,
+        selection,
+        isDefault,
+        harnesses,
+      }));
+    const signIn = {
+      label: "Sign in during the session",
+      selection: undefined,
+      isDefault: true,
+      harnesses: ["antigravity"],
+    };
+    const saved = {
+      label: "Google AI",
+      selection: { mode: "provider_account", accountId: ACCOUNT_ID },
+      isDefault: false,
+      harnesses: ["antigravity"],
+    };
+    const savedDefault = {
+      provider: "google" as const,
+      providerAccountId: ACCOUNT_ID,
+      defaultApiKeyAccountId: null,
+      createdBy: null,
+      updatedBy: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    it("offers signing in during the session until there is a default account", () => {
+      expect(google()).toEqual([signIn]);
+      expect(google({ accounts: [account("google")] })).toEqual([signIn, saved]);
+      expect(google({ accounts: [account("google")], defaults: [savedDefault] })).toEqual([
+        { ...saved, isDefault: true },
+      ]);
+    });
+
+    it("offers signing in when the default account can no longer be used", () => {
+      const other = "b".repeat(32);
+      const disabled = { ...account("google"), status: "disabled" as const };
+      expect(google({ accounts: [disabled], defaults: [savedDefault] })).toEqual([signIn]);
+      expect(
+        google({ accounts: [disabled, account("google", other)], defaults: [savedDefault] })
+      ).toEqual([signIn, { ...saved, selection: { mode: "provider_account", accountId: other } }]);
+    });
+
+    it("offers an automation only saved accounts, since nobody is there to sign in", () => {
+      expect(google({ unattended: true })).toEqual([]);
+      expect(google({ unattended: true, accounts: [account("google")] })).toEqual([saved]);
+    });
+
+    it("offers a configuration everyone uses no account of one person", () => {
+      const everyone = {
+        label: "Each person's own account",
+        selection: undefined,
+        isDefault: true,
+        harnesses: ["antigravity"],
+      };
+      for (const accounts of [[], [account("google")]]) {
+        expect(google({ unattended: true, forEveryone: true, accounts })).toEqual([everyone]);
+      }
+      expect(
+        google({
+          unattended: true,
+          forEveryone: true,
+          accounts: [account("google")],
+          defaults: [savedDefault],
+        })
+      ).toEqual([everyone]);
+    });
   });
 
   it("lists only providers with an enabled model", () => {
@@ -373,7 +455,7 @@ describe("resolveAgentConfig", () => {
   it("offers every harness and runnable model while no provider is chosen", () => {
     const view = resolveAgentConfig(selection({ model: "" }), context);
     expect(view.provider).toBeUndefined();
-    expect(view.harnessOptions).toEqual(["opencode", "claude", "codex"]);
+    expect(view.harnessOptions).toEqual(["opencode", "claude", "codex", "antigravity"]);
     expect(view.modelOptions.map((group) => group.category)).toEqual(["Anthropic", "OpenAI"]);
   });
 

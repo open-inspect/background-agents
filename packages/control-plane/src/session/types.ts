@@ -138,6 +138,8 @@ export const messageRowSchema = z.object({
   error_message: z.string().nullable(),
   stop_confirmation_deadline: z.number().nullable(),
   reported_cost_usd: z.number(),
+  // A sign-in code held out of `content` until it is sent to the sandbox.
+  sign_in_code: z.string().nullable().optional(),
   created_at: z.number(),
   started_at: z.number().nullable(),
   completed_at: z.number().nullable(),
@@ -240,6 +242,8 @@ export const sandboxRowSchema = z.object({
    */
   fenced: z.number(),
   startup_rejected: z.number().default(0),
+  /** 1 from the harness posting a sign-in link until it reports the sign-in over (Antigravity). */
+  sign_in_pending: z.number().optional(),
   created_at: z.number(),
 });
 
@@ -259,6 +263,10 @@ interface PromptCommand {
   type: "prompt";
   messageId: string;
   content: string;
+  /** Set when `content` is an in-session sign-in code, which must never reach the model. */
+  signInCode?: true;
+  /** Set when nobody is watching this prompt run, so the harness must not wait for a person. */
+  unattended?: true;
   model?: string; // LLM model for per-message override
   reasoningEffort?: string; // Reasoning effort level
   author: {

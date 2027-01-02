@@ -7,6 +7,7 @@ const API_KEY_MODES = {
   anthropic: "api_key",
   "google-vertex": "api_key",
   "amazon-bedrock": "api_key",
+  google: "api_key",
 } as const;
 
 describe("prepareManagedProviderEnv", () => {
@@ -32,6 +33,7 @@ describe("prepareManagedProviderEnv", () => {
           anthropic: "api_key",
           "google-vertex": "api_key",
           "amazon-bedrock": "api_key",
+          google: "api_key",
         },
       });
       expect(result).toEqual(
@@ -53,6 +55,7 @@ describe("prepareManagedProviderEnv", () => {
           anthropic: "api_key",
           "google-vertex": "api_key",
           "amazon-bedrock": "api_key",
+          google: "api_key",
         },
         providerApiKeyEnv: {
           anthropic: { ANTHROPIC_API_KEY: "anthropic-key" },
@@ -107,6 +110,7 @@ describe("prepareManagedProviderEnv", () => {
           anthropic: "provider_account",
           "google-vertex": "api_key",
           "amazon-bedrock": "api_key",
+          google: "api_key",
         },
       })
     ).toEqual({
@@ -265,5 +269,63 @@ describe("amazon-bedrock managed env", () => {
     expect(issue("api_key", { AWS_BEDROCK_DEFAULT_CREDENTIALS_MANAGED: "1" })).not.toBeNull();
     expect(issue("provider_account", { AWS_BEDROCK_DEFAULT_CREDENTIALS_MANAGED: "1" })).toBeNull();
     expect(issue("provider_account", { AWS_BEARER_TOKEN_BEDROCK: "ABSK" })).not.toBeNull();
+  });
+
+  it("marks a connected Google account and never exposes a forged marker", () => {
+    const modes = {
+      openai: "api_key",
+      xai: "api_key",
+      anthropic: "api_key",
+      "google-vertex": "api_key",
+      "amazon-bedrock": "api_key",
+    } as const;
+    expect(
+      prepareManagedProviderEnv({
+        harness: "antigravity",
+        exposedSecrets: { GOOGLE_OAUTH_MANAGED: "1", USER_BUILD_VAR: "keep" },
+        providerAuthModes: { ...modes, google: "api_key" },
+      })
+    ).toEqual({ USER_BUILD_VAR: "keep" });
+    expect(
+      prepareManagedProviderEnv({
+        harness: "antigravity",
+        exposedSecrets: { USER_BUILD_VAR: "keep" },
+        providerAuthModes: { ...modes, google: "provider_account" },
+      })
+    ).toEqual({ GOOGLE_OAUTH_MANAGED: "1", USER_BUILD_VAR: "keep" });
+  });
+});
+
+describe("getProviderAuthenticationError for Google", () => {
+  const modes = {
+    openai: "api_key",
+    xai: "api_key",
+    anthropic: "api_key",
+    "google-vertex": "api_key",
+    "amazon-bedrock": "api_key",
+  } as const;
+
+  it("lets a session without a connected account through to the in-session sign-in", () => {
+    // A session with no Google row resolves to the default mode, which for Google means sign in.
+    expect(
+      getProviderAuthenticationError("google/gemini-4-neon", {}, { ...modes, google: "api_key" })
+    ).toBeNull();
+  });
+
+  it("requires the marker for a connected account", () => {
+    expect(
+      getProviderAuthenticationError(
+        "google/gemini-4-neon",
+        { GOOGLE_OAUTH_MANAGED: "1" },
+        { ...modes, google: "provider_account" }
+      )
+    ).toBeNull();
+    expect(
+      getProviderAuthenticationError(
+        "google/gemini-4-neon",
+        { GOOGLE_API_KEY: "key" },
+        { ...modes, google: "provider_account" }
+      )?.provider
+    ).toBe("google");
   });
 });

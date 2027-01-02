@@ -404,7 +404,7 @@ async function handleCreateAutomation(
   );
   if (harnessAuthIncompatibility) return error(harnessAuthIncompatibility.message, 400);
   try {
-    await validateHarnessAutomationAuth(ctx.db, harness, model, providerSelections);
+    await validateHarnessAutomationAuth(ctx.db, harness, model, providerSelections, resolvedUserId);
   } catch (cause) {
     if (cause instanceof HarnessAdmissionError) return harnessErrorResponse(cause);
     if (cause instanceof ProviderAccountSelectionPolicyError)
@@ -703,7 +703,8 @@ async function handleUpdateAutomation(
         ctx.db,
         nextHarness,
         updatedSelection.model,
-        nextProviderSelections ?? {}
+        nextProviderSelections ?? {},
+        existing.user_id
       );
   } catch (cause) {
     if (cause instanceof HarnessAdmissionError) return harnessErrorResponse(cause);

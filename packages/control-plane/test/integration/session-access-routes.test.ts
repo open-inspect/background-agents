@@ -966,6 +966,46 @@ describe("HTTP session access by enforcement mode", () => {
     }
   );
 
+  it.each(["off", "shadow", "on"])(
+    "opens an Antigravity session's sandbox only to its owner in %s mode",
+    async (mode) => {
+      const { sessionName } = await initSession({ userId: CREATOR });
+      await env.DB.prepare("UPDATE sessions SET harness = 'antigravity' WHERE id = ?")
+        .bind(sessionName)
+        .run();
+      const canSandbox = async (userId: string, role: "owner" | "administrator" | "member") => {
+        const as = { userId, role };
+        const access = await fetchMode(`/sessions/${sessionName}/sandbox-access`, mode, { as });
+        const snapshot = await fetchMode(`/sessions/${sessionName}`, mode, { as });
+        expect(snapshot.status).toBe(200);
+        const { session: shown } = await snapshot.json<{
+          session: { capabilities: { canSandbox: boolean; canRead: boolean } };
+        }>();
+        const list = await fetchMode("/sessions?limit=10", mode, { as });
+        const { sessions } = await list.json<{
+          sessions: Array<{ id: string; capabilities: { canSandbox: boolean } }>;
+        }>();
+        return {
+          route: access.status,
+          snapshot: shown.capabilities.canSandbox,
+          list: sessions.find((row) => row.id === sessionName)?.capabilities.canSandbox,
+        };
+      };
+      // Admitted: this session has no sandbox running, which the route reports as a conflict.
+      const open = { route: 409, snapshot: true, list: true };
+      const closed = { route: 403, snapshot: false, list: false };
+
+      expect(await canSandbox(CREATOR, "member")).toEqual(open);
+      expect(await canSandbox(MEMBER, "member")).toEqual(closed);
+      expect(await canSandbox(OWNER, "owner")).toEqual(closed);
+
+      await env.DB.prepare("UPDATE sessions SET harness = 'opencode' WHERE id = ?")
+        .bind(sessionName)
+        .run();
+      expect(await canSandbox(MEMBER, "member")).toEqual(open);
+    }
+  );
+
   it("loads memberships for snapshot capabilities even in off mode", async () => {
     const { sessionName } = await session("team");
     const list = vi.spyOn(TeamMembershipStore.prototype, "listForUser");

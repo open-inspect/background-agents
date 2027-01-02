@@ -38,6 +38,7 @@ REFERENCED_TOOLS = (
     "x11vnc",
     "novnc",
     "codex",
+    "antigravity",
 )
 PROVIDERS = ("modal", "daytona", "e2b", "vercel", "boat", "ec2")
 EXCLUDED = {
@@ -117,6 +118,7 @@ def validate_toolchain(tools: dict[str, Any]) -> None:
         for name in (
             "uv",
             "codex",
+            "antigravity",
             "codeServer",
             "ripgrep",
             "ttyd",
@@ -132,6 +134,9 @@ def validate_toolchain(tools: dict[str, Any]) -> None:
         version(pin["version"])
         if not re.fullmatch(r"[a-f0-9]{64}", pin["sha256"]):
             raise ValueError("Downloaded image tools must have a SHA-256 pin")
+    # Antigravity release archives are addressed by version and build number.
+    if not re.fullmatch(r"[0-9]+", str(tools["antigravity"].get("build", ""))):
+        raise ValueError("Antigravity must pin a numeric release build")
     missing = [name for name in REFERENCED_TOOLS if not tools.get("references", {}).get(name)]
     if missing:
         raise ValueError(f"Image tools must have a reference URL: {', '.join(missing)}")
@@ -254,6 +259,7 @@ def pack_bundle(root: Path, provider: str, output_root: Path) -> PackedBundle:
             ("UV", "uv"),
             ("CODE_SERVER", "codeServer"),
             ("CODEX", "codex"),
+            ("ANTIGRAVITY", "antigravity"),
             ("RIPGREP", "ripgrep"),
             ("TTYD", "ttyd"),
             ("FLUXBOX", "fluxbox"),
@@ -265,6 +271,7 @@ def pack_bundle(root: Path, provider: str, output_root: Path) -> PackedBundle:
             pin = toolchain[key][plan["target"]["node"]] if key == "node" else toolchain[key]
             variables[f"{name}_VERSION"] = pin["version"]
             variables[f"{name}_SHA256"] = pin["sha256"]
+        variables["ANTIGRAVITY_BUILD"] = str(toolchain["antigravity"]["build"])
         for package in DOCKER_PACKAGES:
             pin = toolchain["docker"][package]
             variables[f"DOCKER_{package.upper()}_FILE"] = pin["file"]

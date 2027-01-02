@@ -1,5 +1,9 @@
 import type { PermissionId } from "@open-inspect/shared/rbac";
-import type { SessionAccessRow, SessionAction } from "@open-inspect/shared";
+import {
+  isSandboxOwnerOnly,
+  type SessionAccessRow,
+  type SessionAction,
+} from "@open-inspect/shared";
 
 export type TeamsEnforcementMode = "off" | "shadow" | "on";
 
@@ -9,14 +13,18 @@ export function parseTeamsEnforcementMode(value: string | undefined): TeamsEnfor
   throw new Error(`Invalid TEAMS_ENFORCEMENT: ${value}`);
 }
 
-/** Private access and team-owned actions are never gated by the rollout mode. */
+/** Private access, team-owned actions and owner-only sandboxes are never gated by the rollout mode. */
 export function resolverDecides(
   mode: TeamsEnforcementMode,
-  row: Pick<SessionAccessRow, "ownerTeamId" | "visibility">,
+  row: Pick<SessionAccessRow, "ownerTeamId" | "visibility"> &
+    Partial<Pick<SessionAccessRow, "harness">>,
   action: SessionAction
 ): boolean {
   return (
-    mode === "on" || row.visibility === "private" || (row.ownerTeamId !== null && action !== "read")
+    mode === "on" ||
+    row.visibility === "private" ||
+    (row.ownerTeamId !== null && action !== "read") ||
+    (action === "sandbox" && isSandboxOwnerOnly({ harness: row.harness }))
   );
 }
 

@@ -19,6 +19,15 @@ export interface SandboxRuntimeFacts {
   recordReportedSandboxRuntimeVersion(runtimeVersion: string | null): void;
   recordBootProgress(phase: SandboxBootPhase, bootSeq: number): boolean;
   updateSandboxGitSyncStatus(status: GitSyncStatus): void;
+  setSignInPending(pending: boolean): void;
+}
+
+/**
+ * Whether the session waits for an in-session sign-in code. Only the harness changes it: it knows
+ * whether Google took a code, and the one in a replacement sandbox reports on its first turn.
+ */
+export interface SandboxSignInState {
+  isSignInPending(): boolean;
 }
 
 /** Persistence used by final graceful shutdown without exposing the repository aggregate. */

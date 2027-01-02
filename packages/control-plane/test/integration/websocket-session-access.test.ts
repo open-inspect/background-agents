@@ -372,6 +372,32 @@ describe("session WebSocket D1 access", () => {
     await expect(closed).resolves.toBe(4010);
   });
 
+  it.each(["off", "shadow", "on"])(
+    "reports an Antigravity session's sandbox as closed to everyone but its owner in %s mode",
+    async (mode) => {
+      const name = `ws-agy-${crypto.randomUUID()}`;
+      const owner = `agy-owner-${crypto.randomUUID()}`;
+      const { stub } = await initNamedSession(
+        name,
+        { harness: "antigravity", userId: owner, canonicalUserId: owner },
+        (sessionStub) => setSessionTeamsEnforcementMode(sessionStub, mode)
+      );
+      await waitForSandboxStatus(stub, "failed");
+      const canSandbox = async (userId: string) => {
+        const { token } = await issueClientWsToken(name, { userId, canonicalUserId: userId });
+        const { ws } = await openClientWs(name);
+        const received = collectMessages(ws, { until: (message) => message.type === "subscribed" });
+        ws.send(JSON.stringify({ type: "subscribe", token, clientId: userId }));
+        const subscribed = (await received).find((message) => message.type === "subscribed") as
+          { session: { capabilities: { canSandbox: boolean } } } | undefined;
+        return subscribed?.session.capabilities.canSandbox;
+      };
+
+      expect(await canSandbox(owner)).toBe(true);
+      expect(await canSandbox(`agy-watcher-${crypto.randomUUID()}`)).toBe(false);
+    }
+  );
+
   it("denies a member of another team at subscribe with enforcement on", async () => {
     const { name } = await scopedSession("team", "on");
     const otherTeam = await new TeamStore(env.DB).create({

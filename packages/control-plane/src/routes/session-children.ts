@@ -108,6 +108,7 @@ function sandboxChildAccess(
         ownerTeamId: child.ownerTeamId,
         visibility: child.visibility,
         collaboratorIds,
+        harness: child.harness,
       },
       action
     ).allowed;

@@ -1,12 +1,13 @@
 {
-  "runtimeVersion": "v85-claude-5-6",
-  "generation": 85,
+  "runtimeVersion": "v86-antigravity-harness",
+  "generation": 86,
   "minimumCompatibleGeneration": 62,
   "minimumPreservationGeneration": 71,
-  "minimumRebuildGeneration": 85,
+  "minimumRebuildGeneration": 86,
   "harnessMinimumGeneration": {
     "claude": 85,
     "opencode": 85,
-    "codex": 79
+    "codex": 79,
+    "antigravity": 86
   }
 }

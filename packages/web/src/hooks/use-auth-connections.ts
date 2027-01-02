@@ -19,11 +19,14 @@ export function useAuthConnections({
   enabledModels,
   providerConnections,
   unattended = false,
+  forEveryone = false,
 }: {
   enabledModels: readonly string[];
   providerConnections: readonly ProviderConnection[] | undefined;
   /** Whether the connections configure unattended sessions (automations and integrations). */
   unattended?: boolean;
+  /** Whether everyone's sessions use the connections (integrations), not one person's. */
+  forEveryone?: boolean;
 }): { connections: AuthConnection[]; loading: boolean } {
   const providerAccounts = useProviderAccounts();
   const { providers, loading: loadingProviders } = useModelProviders();
@@ -39,6 +42,7 @@ export function useAuthConnections({
         accountsKnown,
         providerConnections,
         unattended,
+        forEveryone,
       }),
     [
       enabledModels,
@@ -49,6 +53,7 @@ export function useAuthConnections({
       accountsKnown,
       providerConnections,
       unattended,
+      forEveryone,
     ]
   );
   return { connections, loading: providerAccounts.loading || loadingProviders };
@@ -79,6 +84,7 @@ export function useAgentConfigContext({
     enabledModels,
     providerConnections,
     unattended: true,
+    forEveryone: true,
   });
   const keptKey = keepPinsFor?.join(",") ?? "";
   const context = useMemo<AgentConfigContext>(

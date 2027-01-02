@@ -97,7 +97,12 @@ export async function evaluateSessionAdmission(
       slackPostGate(row, ctx.serviceTeamId ? { teamId: ctx.serviceTeamId } : null))
   ) {
     const admission = {
-      row: { ...row, ownerUserId: row.userId ?? null, collaboratorIds: [] },
+      row: {
+        ...row,
+        ownerUserId: row.userId ?? null,
+        collaboratorIds: [],
+        harness: row.harness,
+      },
       viewer: viewerFromContext(ctx, new Map()),
     };
     if (slot === "session") ctx.sessionAdmission = admission;
@@ -120,6 +125,7 @@ export async function evaluateSessionAdmission(
     ...row,
     ownerUserId: row.userId ?? null,
     collaboratorIds: await new SessionCollaboratorStore(ctx.db).listUserIds(sessionId),
+    harness: row.harness,
   };
   if (slot === "session") ctx.sessionAdmission = { row: accessRow, viewer };
   if (slot === "child") ctx.childSessionAdmission = { row: accessRow, viewer };

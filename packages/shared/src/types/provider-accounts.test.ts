@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   MODEL_PROVIDER_ACCOUNT_ID_PATTERN,
+  PERSONAL_PROVIDER_IDS,
+  STATIC_CREDENTIAL_PROVIDER_IDS,
+  isPersonalProvider,
   SUBSCRIPTION_PROVIDER_DISPLAY_METADATA,
   SUBSCRIPTION_PROVIDER_IDS,
   connectModelProviderAccountRequestSchema,
@@ -33,6 +36,7 @@ describe("subscription provider registry", () => {
       "anthropic",
       "google-vertex",
       "amazon-bedrock",
+      "google",
     ]);
     expect(SUBSCRIPTION_PROVIDER_DISPLAY_METADATA).toEqual({
       openai: { displayName: "OpenAI", subscriptionName: "ChatGPT" },
@@ -46,7 +50,38 @@ describe("subscription provider registry", () => {
         displayName: "Amazon Bedrock",
         subscriptionName: "AWS default credentials",
       },
+      google: { displayName: "Google", subscriptionName: "Google AI" },
     });
+  });
+
+  it("treats Google as a personal, harness-signed-in, static-credential provider", () => {
+    expect(PERSONAL_PROVIDER_IDS).toEqual(["google"]);
+    expect(isPersonalProvider("google")).toBe(true);
+    expect(isPersonalProvider("anthropic")).toBe(false);
+    expect(STATIC_CREDENTIAL_PROVIDER_IDS).toContain("google");
+    expect(
+      modelProviderAccountReconnectMethod({ provider: "google", externalAccountId: "a@b.test" })
+    ).toBe("harness_sign_in");
+    expect(
+      modelProviderSelectionsSchema.safeParse({
+        google: { mode: "provider_account", accountId: ACCOUNT_ID },
+      }).success
+    ).toBe(true);
+    // A session that signs in has no auth row: only a bound account is ever recorded.
+    expect(
+      sessionModelProviderAuthResponseSchema.safeParse({
+        providerAuth: [
+          { provider: "google", authMode: "harness_sign_in", selectionSource: "sign_in_required" },
+        ],
+      }).success
+    ).toBe(false);
+    expect(
+      connectModelProviderAccountRequestSchema.safeParse({
+        provider: "google",
+        displayName: "Google",
+        refreshToken: "token",
+      }).success
+    ).toBe(false);
   });
 
   it("validates generated account IDs without accepting generic strings", () => {

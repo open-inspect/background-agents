@@ -27,7 +27,12 @@ export async function assertMcpUserAccess(
   ]);
   if (!session || authorization.suspendedAt !== null) throw new McpError("mcp_denied");
   const mode = parseTeamsEnforcementMode(env.TEAMS_ENFORCEMENT);
-  const row = { ...session, ownerUserId: session.userId ?? null, collaboratorIds };
+  const row = {
+    ...session,
+    ownerUserId: session.userId ?? null,
+    collaboratorIds,
+    harness: session.harness,
+  };
   const viewer = {
     kind: "user" as const,
     userId,

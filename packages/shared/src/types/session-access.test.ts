@@ -33,6 +33,7 @@ const row: SessionAccessRow = {
   ownerTeamId: "team_one",
   visibility: "team",
   collaboratorIds: ["user_collaborator"],
+  harness: "opencode",
 };
 
 function viewer(
@@ -72,6 +73,37 @@ function viewer(
 }
 
 describe("checkSessionAccess", () => {
+  it("opens the sandbox of a session on a personal subscription only to its owner", () => {
+    for (const visibility of visibilities) {
+      for (const ownerTeamId of visibility === "team" ? ["team_one"] : ["team_one", null]) {
+        const target = { ...row, visibility, ownerTeamId, harness: "antigravity" as const };
+        for (const relation of relations) {
+          for (const roleKey of ["owner", "administrator", "member"] as const) {
+            const actor = viewer(relation, roleKey);
+            const context = `${visibility}, team=${ownerTeamId}, ${relation}, ${roleKey}`;
+            expect(checkSessionAccess(actor, target, "sandbox").allowed, context).toBe(
+              relation === "owner"
+            );
+            // Nothing else about the session narrows.
+            for (const action of SESSION_ACTIONS.filter((candidate) => candidate !== "sandbox")) {
+              expect(checkSessionAccess(actor, target, action), context).toEqual(
+                checkSessionAccess(actor, { ...target, harness: "opencode" }, action)
+              );
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it("still requires the sandbox permission of a personal-subscription session's owner", () => {
+    const actor = viewer("owner", "member", false, ["sessions.read"]);
+    expect(checkSessionAccess(actor, { ...row, harness: "antigravity" }, "sandbox")).toEqual({
+      allowed: false,
+      reason: "missing_permission",
+    });
+  });
+
   it("decides every action across visibility, relation, role key, and suspension", () => {
     for (const visibility of visibilities) {
       for (const relation of relations) {

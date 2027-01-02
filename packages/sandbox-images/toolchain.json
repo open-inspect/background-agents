@@ -81,6 +81,11 @@
     "version": "0.180.0",
     "sha256": "2cb8bcc392ab7d5a18e767bbd7350fbd88d499ada25d6ba7baaf33dc10b70cb2"
   },
+  "antigravity": {
+    "version": "1.5.21",
+    "build": "6662629461196800",
+    "sha256": "45c992ac7a08475fe895a4fc7cbb865f62d8454027f2f5174a5902c4621b426b"
+  },
   "references": {
     "docker": "https://download.docker.com/linux/debian/dists/bookworm/pool/stable/amd64/",
     "chrome": "https://googlechromelabs.github.io/chrome-for-testing/",
@@ -101,6 +106,7 @@
     "libvncserver": "https://github.com/LibVNC/libvncserver/releases",
     "x11vnc": "https://github.com/LibVNC/x11vnc/releases",
     "novnc": "https://github.com/novnc/noVNC/releases",
-    "codex": "https://github.com/openai/codex/releases"
+    "codex": "https://github.com/openai/codex/releases",
+    "antigravity": "https://antigravity.google/download"
   }
 }

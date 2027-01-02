@@ -204,6 +204,7 @@ export async function handleListSessions(
         ownerTeamId: row.ownerTeamId,
         visibility: row.visibility,
         collaboratorIds: collaborators.get(row.id) ?? [],
+        harness: row.harness,
       },
       teamsEnforcementMode(ctx, env)
     ),
@@ -374,6 +375,7 @@ async function encodeInboxPage(
         ownerTeamId: row.ownerTeamId,
         visibility: row.visibility,
         collaboratorIds: collaborators.get(row.id) ?? [],
+        harness: row.harness,
       },
       mode
     );

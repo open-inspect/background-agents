@@ -1,4 +1,7 @@
-import type { ModelProviderAccountDefault } from "@open-inspect/shared/types/provider-accounts";
+import {
+  isPersonalProvider,
+  type ModelProviderAccountDefault,
+} from "@open-inspect/shared/types/provider-accounts";
 import { modelProviderIdSchema, type ModelProviderId } from "@open-inspect/shared/model-providers";
 import type { SqlDatabase, SqlStatement } from "./sql-database";
 import { z } from "zod";
@@ -92,6 +95,11 @@ export class ProviderDefaultStore {
   ): Promise<void> {
     assertProvider(provider);
     assertValidDefaultWrite(actorId, now);
+    if (isPersonalProvider(provider)) {
+      throw new ProviderDefaultConstraintError(
+        `${provider} accounts are personal and cannot be an installation default`
+      );
+    }
     const result = await this.db
       .prepare(
         `INSERT INTO model_provider_account_defaults (

@@ -200,16 +200,17 @@ function providerAuthRows(modes: {
   anthropic?: ProviderAuthMode;
   "google-vertex"?: ProviderAuthMode;
   "amazon-bedrock"?: ProviderAuthMode;
+  /** Antigravity only: a session that has not signed in has no row at all. */
+  google?: ProviderAuthMode;
 }): D1Row[] {
-  return (["openai", "xai", "anthropic", "google-vertex", "amazon-bedrock"] as const).map(
-    (provider) => ({
-      provider,
-      auth_mode: modes[provider] ?? "api_key",
-      provider_account_id: modes[provider] === "provider_account" ? "1".repeat(32) : null,
-      selection_source: "explicit",
-      inherited_from_session_id: null,
-    })
-  );
+  const providers = ["openai", "xai", "anthropic", "google-vertex", "amazon-bedrock"] as const;
+  return [...providers, ...(modes.google ? (["google"] as const) : [])].map((provider) => ({
+    provider,
+    auth_mode: modes[provider] ?? "api_key",
+    provider_account_id: modes[provider] === "provider_account" ? "1".repeat(32) : null,
+    selection_source: "explicit",
+    inherited_from_session_id: null,
+  }));
 }
 
 const API_KEY_MODES = { openai: "api_key", xai: "api_key", anthropic: "api_key" } as const;
@@ -939,6 +940,43 @@ describe("UserEnvResolver", () => {
       );
     });
   });
+
+  describe("a Google account waiting for its owner to confirm it", () => {
+    const GEMINI_MODEL = "google/gemini-4-hydrogen";
+
+    function boundTo(account: Partial<D1Row>) {
+      const h = makeHarness();
+      h.db.sessionIndexRow = { ...h.db.sessionIndexRow, user_id: "owner" };
+      h.db.providerAuthRows = providerAuthRows({ ...API_KEY_MODES, google: "provider_account" });
+      h.db.accountRow = accountRow("disabled", {
+        provider: "google",
+        created_by: "owner",
+        pending_confirmation_session_id: "sess-public-1",
+        ...account,
+      });
+      return h.resolver.getProviderAuthenticationError(GEMINI_MODEL);
+    }
+
+    it("serves the session that signed in to it", async () => {
+      expect(await boundTo({})).toBeNull();
+    });
+
+    it("is refused in any other session, which is told to confirm it", async () => {
+      const refusal = await boundTo({ pending_confirmation_session_id: "sess-other" });
+      expect(refusal).toContain("is waiting to be confirmed");
+      expect(refusal).toContain("Confirm it under Settings > Model Providers");
+      expect(refusal).not.toContain("Remove it");
+    });
+
+    it.each([
+      ["another user's account", { created_by: "someone-else" }],
+      ["an account its owner disabled", { pending_confirmation_session_id: null }],
+      ["an archived account", { archived_at: 5 }],
+    ])("still refuses %s", async (_case, account) => {
+      expect(await boundTo(account)).not.toBeNull();
+    });
+  });
+
   describe("amazon-bedrock credentials", () => {
     const BEDROCK_ACCOUNT_ID = "1".repeat(32);
     const BEDROCK_MODEL = "amazon-bedrock/global.amazon.nova-2-lite-v1:0";

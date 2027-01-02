@@ -33,6 +33,7 @@ class HarnessId(StrEnum):
     OPENCODE = "opencode"
     CLAUDE = "claude"
     CODEX = "codex"
+    ANTIGRAVITY = "antigravity"
 
 
 DEFAULT_HARNESS_ID = HarnessId.OPENCODE
@@ -75,6 +76,12 @@ class HarnessPrompt:
     reasoning_effort: str | None = None
     attachments: Sequence[HydratedSessionAttachment] = ()
     author: Mapping[str, Any] = field(default_factory=dict)
+    # The control plane held ``text`` out of the transcript as a sign-in code.
+    # It must never reach the model, even when no sign-in is waiting any more.
+    sign_in_code: bool = False
+    # Nobody is watching this turn, so the harness must fail rather than ask for
+    # something only a person can do, such as signing in.
+    unattended: bool = False
     # What is left of this prompt's budget, when the caller spent part of it
     # before the turn began (holding the prompt while the sandbox booted).
     # ``None`` means the harness's configured ``prompt_max_duration_seconds``.

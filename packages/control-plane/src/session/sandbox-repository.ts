@@ -271,6 +271,21 @@ export class SandboxRepository {
   }
 
   /**
+   * Whether the session waits for an in-session sign-in code. A spawn or resume keeps it: the
+   * login dies with the old sandbox, but a code for it may still arrive and must stay hidden.
+   */
+  isSignInPending(): boolean {
+    return this.getSandbox()?.sign_in_pending === 1;
+  }
+
+  setSignInPending(pending: boolean): void {
+    this.sql.exec(
+      `UPDATE sandbox SET sign_in_pending = ? WHERE id = (SELECT id FROM sandbox LIMIT 1)`,
+      pending ? 1 : 0
+    );
+  }
+
+  /**
    * Revoke this generation's credentials and socket authority for good. A
    * fenced runtime's next sandbox-authenticated call or reconnect is refused,
    * which is what stops a sandbox on a provider with no explicit stop, and

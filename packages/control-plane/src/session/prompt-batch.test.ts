@@ -72,6 +72,21 @@ const plan = (lead: MessageRow, queue: MessageRow[], parse = noAttachments) =>
   planBatch(lead, queue, parse, sessionSettings);
 const ids = (planned: ReturnType<typeof planBatch>) => planned?.messages.map((m) => m.id) ?? null;
 
+describe("a message holding a sign-in code", () => {
+  const code = () => message({ content: "Sign-in code sent", sign_in_code: "4/0AfakeCode" });
+
+  it("never leads a batch, which would drop the messages it absorbed", () => {
+    const lead = code();
+    expect(plan(lead, [lead, message()])).toBeNull();
+  });
+
+  it("never joins one, which would deliver its placeholder in place of the code", () => {
+    const [lead, second, held] = [message(), message(), code()];
+    expect(ids(plan(lead, [lead, held]))).toBeNull();
+    expect(ids(plan(lead, [lead, second, held, message()]))).toEqual([lead.id, second.id]);
+  });
+});
+
 describe("batchKindOf", () => {
   it("merges chat typed into a session and pull request feedback only", () => {
     expect(batchKindOf(message())).toBe("chat");

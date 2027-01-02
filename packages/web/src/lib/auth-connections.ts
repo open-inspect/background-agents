@@ -21,6 +21,7 @@ import {
 import { DEFAULT_MODEL, getModelProviderId, type ModelCategory } from "@open-inspect/shared/models";
 import {
   SUBSCRIPTION_PROVIDER_IDS,
+  isPersonalProvider,
   type ModelProviderAccount,
   type ModelProviderAccountDefault,
   type ModelProviderSelections,
@@ -28,7 +29,7 @@ import {
   type ProviderAuthSelection,
   type SubscriptionProviderId,
 } from "@open-inspect/shared/types/provider-accounts";
-import { credentialLabel, subscriptionLabel } from "@/lib/credential-copy";
+import { SIGN_IN_LABEL, credentialLabel, subscriptionLabel } from "@/lib/credential-copy";
 
 /**
  * One way to authenticate a provider: an API key, a subscription account, or (when the individual
@@ -70,6 +71,8 @@ export interface AuthConnectionSources {
   providerConnections: readonly ProviderConnection[] | undefined;
   /** Whether the configuration is for unattended sessions (automations and integrations). */
   unattended?: boolean;
+  /** Whether everyone's sessions use the configuration (integrations), not one person's. */
+  forEveryone?: boolean;
 }
 
 /** How one stored API key is named: its display name plus its fingerprint, when it has one. */
@@ -228,6 +231,31 @@ export function listAuthConnections(sources: AuthConnectionSources): AuthConnect
 
     if (!pinnable) continue;
     const accountHarnesses = getHarnessesForProviderAuth(provider, "provider_account");
+    if (isPersonalProvider(provider)) {
+      // Nobody may use another person's account, and only its owner can sign in to one. A session
+      // also signs in when the default account is no longer active.
+      const defaultUsable = active.some(
+        (account) => account.id === providerDefault?.providerAccountId
+      );
+      const followed = sources.forEveryone
+        ? { id: `${provider}|own`, label: "Each person's own account" }
+        : !sources.unattended && accountsKnown && defaultsKnown && !defaultUsable
+          ? { id: `${provider}|sign-in`, label: SIGN_IN_LABEL }
+          : undefined;
+      if (followed) {
+        add(
+          {
+            ...followed,
+            mode: "default",
+            selection: undefined,
+            isDefault: true,
+            isDefaultKey: false,
+          },
+          accountHarnesses
+        );
+      }
+      if (sources.forEveryone) continue;
+    }
     for (const account of active) {
       add(
         {

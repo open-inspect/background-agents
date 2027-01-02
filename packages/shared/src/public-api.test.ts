@@ -29,6 +29,7 @@ describe("package root compatibility", () => {
       "anthropic",
       "google-vertex",
       "amazon-bedrock",
+      "google",
     ]);
     expect(
       shared.modelProviderSelectionsSchema.safeParse({ xai: { mode: "api_key" } }).success

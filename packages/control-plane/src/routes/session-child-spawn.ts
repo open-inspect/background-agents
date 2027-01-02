@@ -1,10 +1,16 @@
 import {
+  CHILD_SIGN_IN_REQUIRED_MESSAGE,
   HarnessAdmissionError,
+  checkUnattendedProviderAuth,
   harnessErrorResponse,
   resolveChildHarnessSelection,
 } from "../harness-admission";
 import { getProviderConnections } from "../model-providers/connection-status";
-import { checkHarnessCompatibility } from "@open-inspect/shared/harnesses";
+import {
+  OWNER_SUBSCRIPTION_PROMPT_MESSAGE,
+  checkHarnessCompatibility,
+  harnessRunsOnOwnerSubscription,
+} from "@open-inspect/shared/harnesses";
 import { parseBody } from "./body";
 import { Hono } from "hono";
 import { admit } from "../routing/admit";
@@ -24,6 +30,8 @@ import {
 import { generateId } from "../auth/crypto";
 import { getEffectiveEnabledModels } from "../db/model-preferences";
 import { SessionIndexStore } from "../db/session-index";
+import { ModelProviderAccountStore } from "../db/model-provider-accounts";
+import { inheritProviderAuthForOwner } from "../session/provider-account-resolution";
 import { SessionMemorySelectionStore } from "../db/session-memory-selections";
 import { TeamMembershipStore } from "../db/team-memberships";
 import { createLogger } from "../logger";
@@ -237,6 +245,14 @@ export async function handleSpawnChild(
     return error(`Model "${body.model}" is not enabled`, 400);
   }
   const harness = spawnContext.harness;
+  // Only the owner prompts a session on their personal subscription, so only the
+  // owner's prompt can spawn from it, and the child runs as that same owner.
+  if (
+    harnessRunsOnOwnerSubscription(harness) &&
+    (!childOwnerUserId || childOwnerUserId !== parentSession?.userId)
+  ) {
+    return error(OWNER_SUBSCRIPTION_PROMPT_MESSAGE, 403);
+  }
   let selection;
   try {
     // A child runs on the deployment's connections as they are now: a provider disconnected
@@ -256,7 +272,11 @@ export async function handleSpawnChild(
 
   let providerAuth;
   try {
-    providerAuth = await sessionStore.getProviderAuth(parentId);
+    providerAuth = await inheritProviderAuthForOwner(
+      await sessionStore.getProviderAuth(parentId),
+      childOwnerUserId,
+      new ModelProviderAccountStore(ctx.db)
+    );
   } catch (cause) {
     logger.error("Failed to load parent provider auth", {
       event: "session.spawn_child_provider_auth_failed",
@@ -269,12 +289,15 @@ export async function handleSpawnChild(
   }
   // The child inherits the parent's auth modes but may run a different model,
   // so the auth half of the harness rule is checked against the child's model.
-  const harnessAuthIncompatibility = checkHarnessCompatibility(
-    harness,
-    model,
-    Object.fromEntries(providerAuth.map((auth) => [auth.provider, auth.authMode]))
+  const providerAuthModes = Object.fromEntries(
+    providerAuth.map((auth) => [auth.provider, auth.authMode])
   );
+  const harnessAuthIncompatibility = checkHarnessCompatibility(harness, model, providerAuthModes);
   if (harnessAuthIncompatibility) return harnessErrorResponse(harnessAuthIncompatibility);
+  // Each child would otherwise post a sign-in link of its own and wait on it.
+  if (checkUnattendedProviderAuth(model, providerAuthModes)) {
+    return error(CHILD_SIGN_IN_REQUIRED_MESSAGE, 409);
+  }
 
   const childDepth = parentDepth + 1;
   const childId = generateId();

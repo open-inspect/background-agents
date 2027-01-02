@@ -151,6 +151,7 @@ export const githubAutofixSessionResponseSchema = z.discriminatedUnion("kind", [
       "budget_exhausted",
       "queue_full",
       "attempt_limit",
+      "owner_only_session",
     ]),
   }),
   z.object({

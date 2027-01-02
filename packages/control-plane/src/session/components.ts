@@ -540,6 +540,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     lifecycleManager,
     alarmScheduler,
     alarmDeadlines,
+    sandboxRepository,
     (): void => messageQueue.broadcastPromptQueue(),
     (): Promise<void> => messageQueue.processMessageQueue()
   );
@@ -574,6 +575,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     getExecutionTimeoutMs,
     () => lifecycleManager.mayProcessQueuedWork(),
     () => sandboxPromptBlockReason(lifecycleManager.shutdownSnapshot()),
+    sandboxRepository,
     (messageId) => mcpContext.prepare(messageId),
     (messageId) => {
       const warning = mcpContext.withheldWarning(messageId);
@@ -925,6 +927,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
             ownerTeamId: session.ownerTeamId,
             visibility: session.visibility,
             collaboratorIds,
+            harness: session.harness,
           },
         };
       } catch (error) {

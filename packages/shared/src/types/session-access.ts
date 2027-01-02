@@ -5,6 +5,7 @@ import {
   type PermissionId,
   type ScopedPermissionStem,
 } from "../rbac";
+import { harnessRunsOnOwnerSubscription, type HarnessId } from "../harnesses";
 import type { SessionVisibility, TeamRole } from "./teams";
 
 export const SESSION_ACTIONS = [
@@ -30,7 +31,8 @@ export type AccessDenialReason =
   | "private"
   | "missing_permission"
   | "not_owner_or_lead"
-  | "not_collaborator";
+  | "not_collaborator"
+  | "not_owner";
 export type AuditObligation = "session.private_break_glass";
 export type AccessDecision =
   { allowed: true; audit?: AuditObligation } | { allowed: false; reason: AccessDenialReason };
@@ -53,6 +55,16 @@ export interface SessionAccessRow {
   ownerTeamId: string | null;
   visibility: SessionVisibility;
   collaboratorIds: readonly string[];
+  /** Required, so no caller decides sandbox access without it; see {@link isSandboxOwnerOnly}. */
+  harness: HarnessId | undefined;
+}
+
+/**
+ * Whether only the owner may open the session's sandbox. A harness on its owner's personal
+ * subscription keeps that person's login there, so anyone else with a terminal could use it.
+ */
+export function isSandboxOwnerOnly(row: Pick<SessionAccessRow, "harness">): boolean {
+  return row.harness !== undefined && harnessRunsOnOwnerSubscription(row.harness);
 }
 
 export interface SessionCapabilities {
@@ -213,6 +225,7 @@ export function checkSessionAccess(
   if (action === "read")
     return permit(facts.breakGlass ? "session.private_break_glass" : undefined);
   if (row.ownerTeamId !== null && facts.teamRole === undefined) return deny("not_member");
+  if (action === "sandbox" && isSandboxOwnerOnly(row) && !facts.isOwner) return deny("not_owner");
   return decide(SESSION_RULES[action], facts);
 }
 

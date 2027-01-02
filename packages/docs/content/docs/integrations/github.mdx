@@ -249,6 +249,7 @@ Feedback that is not queued is recorded with a reason. The ones you are most lik
 | `empty_feedback`                                   | Nothing to act on                                                        |
 | `attempt_limit`                                    | The PR reached its 24-hour attempt cap                                   |
 | `session_closed`, `budget_exhausted`, `queue_full` | The owning session cannot accept more prompts                            |
+| `owner_only_session`                               | An Antigravity session, which accepts prompts only from its owner        |
 
 Feedback larger than 200,000 bytes after serialization is rejected outright.
 

@@ -40,7 +40,7 @@ function database(input: {
 }
 
 describe("getModelProviderConnectionStatuses", () => {
-  it("reports nothing connected on an empty workspace and hides noop", async () => {
+  it("reports only in-session sign-in providers connected on an empty workspace and hides noop", async () => {
     const statuses = await getModelProviderConnectionStatuses(database({}), {});
     expect(statuses.map((s) => s.id)).toEqual(
       MODEL_PROVIDERS.filter((p) => p.id !== "noop").map((p) => p.id)
@@ -50,7 +50,21 @@ describe("getModelProviderConnectionStatuses", () => {
       subscription: { connected: false, accounts: 0 },
       apiKey: { configured: false },
     });
-    expect(await getProviderConnections(database({}), {})).toEqual([]);
+    expect(await getProviderConnections(database({}), {})).toEqual([
+      { id: "google", apiKey: false, subscription: true },
+    ]);
+  });
+
+  it("reports Google connected without counting personal accounts", async () => {
+    const statuses = await getModelProviderConnectionStatuses(
+      database({ accounts: [{ provider: "google", accounts: 3 }] }),
+      {}
+    );
+    expect(statuses.find((s) => s.id === "google")).toEqual({
+      id: "google",
+      subscription: { connected: true, accounts: 0 },
+      apiKey: null,
+    });
   });
 
   it("counts active subscription accounts and returns null for absent methods", async () => {
@@ -73,6 +87,7 @@ describe("getModelProviderConnectionStatuses", () => {
     expect(statuses.filter((s) => s.apiKey?.configured).map((s) => s.id)).toEqual(["opencode"]);
     expect(await getProviderConnections(database({ apiKeys: ["deepseek"] }), {})).toEqual([
       { id: "deepseek", apiKey: true, subscription: false },
+      { id: "google", apiKey: false, subscription: true },
     ]);
   });
 
@@ -104,6 +119,7 @@ describe("getProviderConnections", () => {
     ).toEqual([
       { id: "openai", apiKey: true, subscription: false },
       { id: "anthropic", apiKey: false, subscription: true },
+      { id: "google", apiKey: false, subscription: true },
     ]);
   });
 });

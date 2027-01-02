@@ -5,6 +5,8 @@ import {
   getHarnessCapabilities,
   getHarnessReasoningConfig,
   getValidHarnessOrDefault,
+  harnessRunsOnOwnerSubscription,
+  OWNER_SUBSCRIPTION_PROMPT_MESSAGE,
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
 import { inheritReasoningEffort } from "../harness-admission";
@@ -46,6 +48,7 @@ import type { ClaimedUserMessage, MessageRepository } from "./message-repository
 import {
   batchKindOf,
   buildBatchPrompt,
+  isChatSource,
   planBatch,
   type BatchPrompt,
   type PlannedBatch,
@@ -80,6 +83,8 @@ import type {
   EnqueuePromptCoreData,
   PromptMessageData,
 } from "./message-queue-types";
+import type { SandboxSignInState } from "./sandbox-ports";
+import { looksLikeSignInCode, SIGN_IN_CODE_PLACEHOLDER } from "./sign-in-code";
 
 const AUTOFIX_ATTEMPT_WINDOW_MS = 24 * 60 * 60 * 1_000;
 const STUCK_PROCESSING_ERROR = "Execution timed out (stuck processing)";
@@ -231,7 +236,7 @@ export class SessionMessageQueue {
     private readonly checkPromptModel: (model: string) => Promise<PromptModelRefusal | null>,
     private readonly messageFailures: MessageFailureService,
     private readonly sandboxLifecycle: SandboxLifecycle,
-    private readonly sessionIndex: Pick<SessionIndexStore, "touchUpdatedAt">,
+    private readonly sessionIndex: Pick<SessionIndexStore, "touchUpdatedAt" | "get">,
     private readonly scmProvider: SourceControlProviderName,
     private readonly alarmScheduler: AlarmScheduler,
     private readonly executionStop: ExecutionStopCoordinator,
@@ -239,6 +244,7 @@ export class SessionMessageQueue {
     private readonly getExecutionTimeoutMs: () => number,
     private readonly mayDispatch: () => boolean,
     private readonly getSandboxPromptBlockReason: () => string | null,
+    private readonly signInState: SandboxSignInState,
     private readonly prepareManagedMcp?: (messageId: string) => Promise<ManagedMcpExecution | null>,
     /** Records warnings the sandbox cannot give itself, once the prompt is running. */
     private readonly reportManagedMcpWarnings?: (messageId: string) => void
@@ -250,6 +256,18 @@ export class SessionMessageQueue {
     const session = this.repository.getSession();
     const userId = `github:${command.author.id}`;
     const harness = getValidHarnessOrDefault(session?.harness);
+    if (harnessRunsOnOwnerSubscription(harness)) {
+      // Review feedback is never the owner's own prompt, so dispatch would fail it anyway.
+      const reason = "owner_only_session" as const;
+      this.log.info("autofix.rejected", {
+        event: "autofix.rejected",
+        feedback_key: command.feedbackKey,
+        pull_request_number: command.pullRequest.number,
+        artifact_id: command.pullRequest.artifactId,
+        reason,
+      });
+      return { kind: "rejected", reason };
+    }
     const selectionError =
       getHarnessCapabilities(harness).selectionPolicy === "strict"
         ? await this.checkPromptModel(session?.model ?? DEFAULT_MODEL)
@@ -518,9 +536,15 @@ export class SessionMessageQueue {
       resolvedModel,
       message.reasoning_effort ?? inheritedReasoningEffort
     );
+    const ownerError = await this.ownerSubscriptionPromptError(
+      harness,
+      message.author_canonical_user_id ?? null
+    );
     const modelRefusal = harnessIncompatibility
       ? promptModelRefusal(harnessIncompatibility)
-      : await this.checkPromptModel(resolvedModel);
+      : ownerError
+        ? ({ code: "HARNESS_MODEL_INCOMPATIBLE", message: ownerError } as const)
+        : await this.checkPromptModel(resolvedModel);
     if (!this.mayDispatch()) return;
     if (this.repository.getSession()?.budget_exhausted === 1) return;
     if (modelRefusal) {
@@ -630,7 +654,9 @@ export class SessionMessageQueue {
     const command: SandboxCommand = {
       type: "prompt",
       messageId: message.id,
-      content: batchPrompt?.content ?? message.content,
+      content: message.sign_in_code ?? batchPrompt?.content ?? message.content,
+      ...(message.sign_in_code ? { signInCode: true as const } : {}),
+      ...(isChatSource(message.source) ? {} : { unattended: true as const }),
       model: resolvedModel,
       reasoningEffort: resolvedEffort,
       author: {
@@ -707,6 +733,7 @@ export class SessionMessageQueue {
       await this.sandboxLifecycle.terminateUnresponsiveSandbox("prompt_dispatch_send_failed");
       await this.executionStop.resumeAfterSandboxTermination();
     } else {
+      if (message.sign_in_code) this.messageRepository.clearSignInCode(message.id);
       for (const { event } of userMessages) {
         this.messenger.broadcast({ type: "sandbox_event", event });
       }
@@ -1108,6 +1135,18 @@ export class SessionMessageQueue {
       // mutable model/auth policy is consulted: it is not new work.
       const duplicate = this.findDuplicatePrompt(data, requestFingerprint);
       if (duplicate) return duplicate;
+      const ownerError = await this.ownerSubscriptionPromptError(
+        harness,
+        data.promptAccountUserId !== undefined
+          ? data.promptAccountUserId
+          : (data.canonicalUserId ?? data.participant.canonical_user_id ?? null)
+      );
+      if (ownerError) {
+        throw new PromptModelRefusedError({
+          code: "HARNESS_MODEL_INCOMPATIBLE",
+          message: ownerError,
+        });
+      }
       const modelRefusal = await this.checkPromptModel(
         legacyOverride ?? (data.model || session?.model || DEFAULT_MODEL)
       );
@@ -1172,6 +1211,9 @@ export class SessionMessageQueue {
       this.log,
       getValidHarnessOrDefault(this.repository.getSession()?.harness)
     );
+    // A code answering a pending in-session sign-in never enters the transcript.
+    // The harness reads only the text, so an attachment does not change that.
+    const holdsSignInCode = looksLikeSignInCode(data.content) && this.signInState.isSignInPending();
     try {
       // A failed insert rejects the prompt, so it must not keep the identity either.
       this.repository.transaction(() => {
@@ -1186,7 +1228,8 @@ export class SessionMessageQueue {
                 : (participant.canonical_user_id ?? null),
             admittedCanonicalUserId: data.admittedCanonicalUserId,
             mcpEligible: data.mcpEligible,
-            content: data.content,
+            content: holdsSignInCode ? SIGN_IN_CODE_PLACEHOLDER : data.content,
+            signInCode: holdsSignInCode ? data.content : null,
             source: data.source,
             model: messageModel,
             reasoningEffort: messageReasoningEffort,
@@ -1235,6 +1278,22 @@ export class SessionMessageQueue {
   }
 
   /**
+   * On a harness that runs on its owner's personal subscription (Antigravity),
+   * only the session owner may prompt; anyone else would spend the owner's
+   * individual entitlement. Null when the prompt may proceed.
+   */
+  private async ownerSubscriptionPromptError(
+    harness: HarnessId,
+    authorCanonicalUserId: string | null
+  ): Promise<string | null> {
+    if (!harnessRunsOnOwnerSubscription(harness)) return null;
+    // The index follows the owner through a user merge; the session's own participants do not.
+    const sessionId = this.publicSessionId();
+    const owner = sessionId ? (await this.sessionIndex.get(sessionId))?.userId : null;
+    return owner && authorCanonicalUserId === owner ? null : OWNER_SUBSCRIPTION_PROMPT_MESSAGE;
+  }
+
+  /**
    * Store an admitted prompt's identity snapshot on its author and return the stored row.
    * Called in the insert's transaction, after the request's last await: a deduplicated
    * or conflicting retry may carry an older snapshot than a later request already stored.
@@ -1261,10 +1320,14 @@ export class SessionMessageQueue {
     return this.participantRepository.getParticipantById(participant.id) ?? participant;
   }
 
+  private publicSessionId(): string | undefined {
+    const session = this.repository.getSession();
+    return session?.session_name || session?.id;
+  }
+
   /** Refresh the session index's activity timestamp in the background. */
   private touchSessionActivity(): void {
-    const session = this.repository.getSession();
-    const sessionId = session?.session_name || session?.id;
+    const sessionId = this.publicSessionId();
     if (!sessionId) return;
     this.backgroundTasks.submit(() => this.sessionIndex.touchUpdatedAt(sessionId), {
       name: "session_index.touch_updated_at",

@@ -29,6 +29,7 @@ describe("client session access", () => {
     ownerTeamId: "team-b",
     visibility: "team",
     collaboratorIds: [],
+    harness: "opencode",
   };
   const member: UserViewer = {
     kind: "user",
@@ -683,8 +684,13 @@ describe("client session access", () => {
 
   it.each(
     (["off", "shadow", "on"] as const).flatMap((mode) => [
-      { mode, label: "non-collaborators", collaboratorIds: [] },
-      { mode, label: "nonmember collaborators", collaboratorIds: [member.userId] },
+      { mode, label: "non-collaborators", collaboratorIds: [], harness: "opencode" },
+      {
+        mode,
+        label: "nonmember collaborators",
+        collaboratorIds: [member.userId],
+        harness: "opencode",
+      },
     ])
   )("refuses private $label in $mode mode", async ({ mode, collaboratorIds }) => {
     const { authenticator, close } = accessHarness(mode, member, {
