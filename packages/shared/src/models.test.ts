@@ -57,7 +57,7 @@ const OPENAI_MODELS = [
   "openai/gpt-6-luna",
 ] as const;
 
-const XAI_MODELS = ["xai/grok-4.5", "xai/grok-4.6", "xai/grok-4.7", "xai/grok-build-0.1"] as const;
+const XAI_MODELS = ["xai/grok-4.5", "xai/grok-4.6", "xai/grok-4.7"] as const;
 
 const ZEN_MODELS = [
   "opencode/kimi-k3",
@@ -364,6 +364,7 @@ describe("model utilities", () => {
       "anthropic/claude-opus-5-5"
     );
     for (const [retired, replacement] of [
+      ["xai/grok-build-0.1", "xai/grok-4.7"],
       ["opencode/qwen3.7-max", "opencode/qwen3.8-max"],
       ["opencode/minimax-m2.5", "opencode/minimax-m3"],
       ["opencode/gemini-4-argon", "opencode/gemini-4-carbon"],
@@ -545,7 +546,6 @@ describe("model utilities", () => {
     expect(supportsReasoning("claude-opus-4-8")).toBe(true);
     expect(supportsReasoning("openai/gpt-5.4")).toBe(true);
     expect(supportsReasoning("openai/gpt-5.6-terra")).toBe(true);
-    expect(supportsReasoning("xai/grok-build-0.1")).toBe(false);
     expect(supportsReasoning("deepseek/deepseek-flash")).toBe(false);
     expect(supportsReasoning("invalid")).toBe(false);
 
@@ -567,7 +567,6 @@ describe("model utilities", () => {
     expect(getDefaultReasoningEffort("openai/gpt-5.6-sol")).toBe("medium");
     expect(getDefaultReasoningEffort("openai/gpt-5.6-terra")).toBe("medium");
     expect(getDefaultReasoningEffort("openai/gpt-5.6-luna")).toBe("medium");
-    expect(getDefaultReasoningEffort("xai/grok-build-0.1")).toBeUndefined();
     expect(getDefaultReasoningEffort("deepseek/deepseek-v4-pro")).toBeUndefined();
   });
 
@@ -667,7 +666,6 @@ describe("model utilities", () => {
       efforts: ["low", "medium", "high", "xhigh"],
       default: "high",
     });
-    expect(getReasoningConfig("xai/grok-build-0.1")).toBeUndefined();
     expect(getReasoningConfig("deepseek/deepseek-flash")).toBeUndefined();
     expect(getReasoningConfig("deepseek/deepseek-flash")).toBeUndefined();
     for (const model of ["opencode/gemini-4-neon", "opencode/gemini-4-hydrogen"]) {
@@ -759,8 +757,6 @@ describe("model utilities", () => {
     expect(isValidReasoningEffort("xai/grok-4.7", "xhigh")).toBe(true);
     expect(isValidReasoningEffort("xai/grok-4.7", "max")).toBe(false);
     expect(isValidReasoningEffort("xai/grok-4.5", "xhigh")).toBe(false);
-    expect(isValidReasoningEffort("xai/grok-build-0.1", "high")).toBe(false);
-    expect(isValidReasoningEffort("xai/grok-build-0.1", "xhigh")).toBe(false);
     expect(isValidReasoningEffort("deepseek/deepseek-v4-pro", "high")).toBe(false);
     expect(isValidReasoningEffort("invalid", "high")).toBe(false);
     expect(isValidReasoningEffort("anthropic/claude-haiku-4-5", "")).toBe(false);
