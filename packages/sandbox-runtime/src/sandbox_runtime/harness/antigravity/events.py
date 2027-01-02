@@ -110,6 +110,11 @@ def _tool_output(update: dict[str, Any]) -> str:
     return text[:MAX_TOOL_OUTPUT_CHARS]
 
 
+def _bridge_status(call: dict[str, Any]) -> str:
+    status = call.get("status")
+    return "error" if status == "failed" else _STATUS.get(status or "", "running")
+
+
 class AcpTurnEvents:
     """Per-prompt projection state. Text events carry the cumulative reply, throttled."""
 
@@ -124,7 +129,14 @@ class AcpTurnEvents:
         self._last_text: str | None = None
         self._last_text_at: float | None = None
         self._tools: dict[str, dict[str, Any]] = {}
+        # A tool call started since the last text, so the next text is a new paragraph.
+        self._new_paragraph = False
         self.title: str | None = None
+
+    @property
+    def tool_running(self) -> bool:
+        """Whether a tool call is unfinished; agy sends nothing for as long as one takes."""
+        return any(_bridge_status(known) == "running" for known in self._tools.values())
 
     def start(self) -> dict[str, Any]:
         return {
@@ -141,7 +153,7 @@ class AcpTurnEvents:
         if kind == "agent_message_chunk":
             content = update.get("content")
             if isinstance(content, dict) and content.get("type") == "text":
-                self._append(str(content.get("text") or ""))
+                self._append_reply(str(content.get("text") or ""))
             return self._text_event()
         if kind in {"tool_call", "tool_call_update"}:
             return [*self._text_event(force=True), *self._tool_event(update)]
@@ -175,6 +187,13 @@ class AcpTurnEvents:
             }
         )
         return events
+
+    def _append_reply(self, text: str) -> None:
+        if text and self._new_paragraph:
+            if self._text and not self._text[-1].endswith("\n"):
+                self._append("\n\n")
+            self._new_paragraph = False
+        self._append(text)
 
     def _append(self, text: str) -> None:
         if not text or self._text_truncated:
@@ -212,12 +231,13 @@ class AcpTurnEvents:
             return []
         # Updates may be sparse: carry forward what the first frame named.
         # A field an update omits keeps its last value; one it sends replaces it.
+        if call_id not in self._tools:
+            self._new_paragraph = True
         known = self._tools.setdefault(call_id, {})
         for key in ("name", "kind", "rawInput", "args", "status", "content", "rawOutput"):
             if update.get(key) is not None:
                 known[key] = update[key]
-        status = known.get("status")
-        bridge_status = "error" if status == "failed" else _STATUS.get(status or "", "running")
+        bridge_status = _bridge_status(known)
         return [
             {
                 "type": "tool_call",

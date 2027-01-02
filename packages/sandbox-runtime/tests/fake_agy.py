@@ -2,9 +2,11 @@
 """A scripted stand-in for ``agy`` speaking the slice of ACP the harness uses.
 
 ``acp --login`` prints a consent URL, reads a code and saves a credential
-(code ``bad-code-...`` is refused). ``acp`` serves initialize/authenticate/
-session/* over stdio. ``authenticate`` fails without a saved credential, and
-``gemini-4-neon`` is refused as a model, like a free-tier account.
+(a code containing ``bad-code`` is refused). ``acp`` serves initialize/authenticate/
+session/* over stdio. ``authenticate`` fails without a saved credential. Like
+agy 1.5.21, it answers a credential Google rejected (one containing ``revoked``)
+and one it could not check (``offline``) alike, and tells them apart only in its log. ``gemini-4-neon`` is refused as a
+model, like a free-tier account.
 """
 
 import json
@@ -38,7 +40,7 @@ def login():
     print("Then paste the authorization code, or the full URL of the page you land on:")
     sys.stdout.flush()
     code = sys.stdin.readline().strip()
-    if not code or code.startswith("bad-code"):
+    if not code or "bad-code" in code:
         print("login failed: invalid_grant")
         return 1
     CREDENTIAL.parent.mkdir(parents=True, exist_ok=True)
@@ -84,6 +86,11 @@ def serve():
                     send({"id": frame["id"], "result": {"stopReason": "cancelled"}})
                     return
                 time.sleep(0.05)
+        if "quiet" in text:
+            quiet = {"toolCallId": "c0", "name": "run_command", "kind": "execute"}
+            update(sid, {"sessionUpdate": "tool_call", "status": "in_progress", **quiet})
+            time.sleep(1.2)
+            update(sid, {"sessionUpdate": "tool_call_update", "status": "completed", **quiet})
         if "tool" in text:
             call = {
                 "toolCallId": "c1",
@@ -156,7 +163,17 @@ def serve():
                 }
             )
         elif method == "authenticate":
-            if CREDENTIAL.is_file():
+            saved = CREDENTIAL.read_text() if CREDENTIAL.is_file() else ""
+            verdict = (
+                "keyringAuth: token validation failed due to network error (token may still be valid)"
+                if "offline" in saved
+                else 'keyringAuth: saved token invalid: oauth2: "invalid_grant" "Bad Request"'
+            )
+            if "offline" in saved or "revoked" in saved:
+                logs = GEMINI_DIR / "antigravity-cli" / "log"
+                logs.mkdir(parents=True, exist_ok=True)
+                (logs / f"acp-server-{os.getpid()}.log").write_text(f"{verdict}\n")
+            if saved and "revoked" not in saved and "offline" not in saved:
                 tier = {"name": "Fake Tier", "id": "free-tier"}
                 send({"id": fid, "result": {"_meta": {"antigravity": {"tier": tier}}}})
             else:

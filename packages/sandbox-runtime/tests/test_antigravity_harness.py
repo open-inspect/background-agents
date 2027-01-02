@@ -19,6 +19,8 @@ from sandbox_runtime.credentials.provider_credential_client import (
 )
 from sandbox_runtime.harness.antigravity import (
     CONTEXT_LOST_NOTICE,
+    CREDENTIAL_UNAVAILABLE,
+    UNATTENDED_SIGN_IN,
     AntigravityHarness,
     AntigravityHarnessConfig,
     CredentialUnavailable,
@@ -31,7 +33,7 @@ from sandbox_runtime.harness.antigravity.env import (
     oi_mcp_server,
 )
 from sandbox_runtime.harness.antigravity.events import AcpTurnEvents, canonical_tool_name
-from sandbox_runtime.harness.antigravity.signin import looks_like_code
+from sandbox_runtime.harness.antigravity.signin import AgySignIn, looks_like_code
 from sandbox_runtime.harness.base import HarnessPrompt, HarnessStartError, PromptLimits
 from sandbox_runtime.managed_mcp import MANAGED_MCP_VERSION
 from sandbox_runtime.process_output import wait_for_process_exit
@@ -41,7 +43,10 @@ SECRET = json.dumps({"token": {"refresh_token": "stored"}, "id_token_email": "us
 
 
 class FakeCredentials:
-    def __init__(self, *, deny: bool = False, unavailable: bool = False) -> None:
+    def __init__(
+        self, *, deny: bool = False, unavailable: bool = False, secret: str = SECRET
+    ) -> None:
+        self.secret = secret
         self.deny = deny
         self.unavailable = unavailable
         self.fetched: list[str] = []
@@ -54,7 +59,7 @@ class FakeCredentials:
         if self.unavailable:
             raise RuntimeCredentialUnavailable("HTTP 503")
         return RuntimeCredential(
-            kind="stored_provider_secret", secret=SECRET, credential_version=1, expires_at=None
+            kind="stored_provider_secret", secret=self.secret, credential_version=1, expires_at=None
         )
 
     async def store(self, provider: str, secret: str) -> None:
@@ -253,12 +258,12 @@ async def test_rejected_code_shows_a_new_link_and_keeps_the_request(tmp_path, ag
     harness = _harness(tmp_path, agy, managed=False)
     try:
         await _run(harness, "original request", "m1")
-        outcome, events = await _run(harness, "bad-code-not-accepted-by-google", "m2")
+        outcome, events = await _run(harness, "4/bad-code-not-accepted-by-google", "m2")
         assert outcome.success
         assert "Google did not accept that code. Try again with a new link." in _text(events)
         assert "https://accounts.google.com/" in _text(events)
-        # The spent code ends one wait, and the new link starts another.
-        assert _pending(events) == [False, True]
+        # Still waiting throughout, so a code sent again meanwhile is held too.
+        assert _pending(events) == [True]
         outcome, events = await _run(harness, "4/0AsecondAttemptCode1234", "m3")
     finally:
         await harness.close()
@@ -340,12 +345,12 @@ async def test_resume_adopts_a_known_session_only(tmp_path, agy):
         await harness.close()
 
 
-async def test_resume_without_a_sign_in_starts_fresh(tmp_path, agy):
+async def test_resume_without_a_sign_in_waits_for_one(tmp_path, agy):
     harness = _harness(tmp_path, agy, managed=False)
     try:
-        assert not await harness.resume_session("persisted")
+        assert await harness.resume_session("persisted")
         await harness.create_session()
-        assert harness.session_id is None
+        assert harness.session_id == "persisted" and harness._client is None
     finally:
         await harness.close()
 
@@ -447,7 +452,12 @@ def test_reply_text_is_cumulative_and_bounded(monkeypatch):
     "text,expected",
     [
         ("4/0AfakeAuthorizationCode123", True),
+        ("4%2F0AfakeAuthorizationCode123", True),
         ("https://antigravity.google/oauth-callback?code=4/0Aabc&state=x", True),
+        ("https://antigravity.google/oauth-callback?state=x&code=4%2F0Aabc", True),
+        ("https://github.com/acme/web/pull/2767", False),
+        ("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", False),
+        ("feature/a-branch-name-with-no-spaces", False),
         ("please sign me in", False),
         ("short", False),
     ],
@@ -738,7 +748,7 @@ async def test_a_code_reaching_a_new_sandbox_is_dropped_and_asks_for_the_request
         assert "That sign-in link expired. Try again with a new link." in _text(events)
         assert "Send your request again once you are signed in." in _text(events)
         assert "Your request runs as soon as" not in _text(events)
-        rejected, _ = await _run(harness, "bad-code-not-accepted-by-google", "m2")
+        rejected, _ = await _run(harness, "4/bad-code-not-accepted-by-google", "m2")
         assert rejected.success
         done, events = await _run(harness, "4/0AsecondAttemptCode1234", "m3", sign_in_code=True)
     finally:
@@ -760,7 +770,7 @@ async def test_a_code_sent_once_signed_in_never_reaches_the_model(tmp_path, agy,
     assert _prompted(frames) == []
 
 
-async def test_receiving_the_code_ends_the_wait_before_the_exchange(tmp_path, agy):
+async def test_the_wait_ends_only_once_the_exchange_has_settled(tmp_path, agy):
     harness = _harness(tmp_path, agy, managed=False)
     try:
         await _run(harness, "original request", "m1")
@@ -780,7 +790,9 @@ async def test_receiving_the_code_ends_the_wait_before_the_exchange(tmp_path, ag
         await harness.run_prompt(HarnessPrompt("m2", "4/0AfakeAuthorizationCode123"), emit)
     finally:
         await harness.close()
-    assert _pending(seen[0]) == [False]
+    # A code sent again while agy checks the first one must still be held.
+    assert _pending(seen[0]) == []
+    assert _pending(events) == [False]
 
 
 async def test_stop_after_the_link_ends_the_login_and_drops_the_request(tmp_path, agy, frames):
@@ -874,10 +886,12 @@ async def test_no_second_login_starts_while_the_first_cannot_be_stopped(tmp_path
             return False
 
         signin.stop = stuck_stop
-        outcome, _ = await _run(harness, "bad-code-not-accepted-by-google", "m2")
+        outcome, events = await _run(harness, "4/bad-code-not-accepted-by-google", "m2")
         assert not outcome.success
         assert "could not be stopped" in outcome.error
         assert len(started) == 1 and harness._unstopped_signins == [signin]
+        # No login is left to take a code, so nothing is waiting for one.
+        assert _pending(events)[-1] is False
 
         signin.stop = real_stop
         outcome, events = await _run(harness, "try again", "m3")
@@ -920,3 +934,202 @@ async def test_a_transport_failure_is_not_a_timeout_because_cleanup_ran_late(tmp
         harness.stop_execution = real_stop
         await harness.close()
     assert outcome.error == "Antigravity transport failed; retry to resume the conversation"
+
+
+async def test_cancelling_while_the_wait_is_being_announced_still_ends_it(tmp_path, agy):
+    harness = _harness(tmp_path, agy, managed=False)
+    events: list[dict] = []
+    reached = asyncio.Event()
+
+    async def emit(event):
+        events.append(event)
+        if event == {"type": "sign_in_pending", "pending": True}:
+            reached.set()
+            await asyncio.sleep(60)
+
+    try:
+        turn = asyncio.create_task(harness.run_prompt(HarnessPrompt("m1", "request"), emit))
+        await asyncio.wait_for(reached.wait(), 10)
+        turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+    finally:
+        await harness.close()
+    assert _pending(events)[-1] is False
+
+
+async def test_a_rejected_saved_sign_in_asks_for_a_new_one(tmp_path, agy):
+    credentials = FakeCredentials(secret="revoked")
+    harness = _harness(tmp_path, agy, credentials=credentials)
+    try:
+        outcome, events = await _run(harness, "hello")
+    finally:
+        await harness.close()
+    assert outcome.success
+    assert "Open this link" in _text(events)
+
+
+async def test_a_saved_sign_in_that_could_not_be_checked_is_kept(tmp_path, agy):
+    harness = _harness(tmp_path, agy, credentials=FakeCredentials(secret="offline"))
+    try:
+        outcome, events = await _run(harness, "hello", "m1")
+        assert not outcome.success
+        assert outcome.error == CREDENTIAL_UNAVAILABLE
+        assert "Open this link" not in _text(events)
+        saved = credential_path(tmp_path / "state")
+        assert saved.read_text() == "offline"
+        # Google answers again: the same sign-in works.
+        saved.write_text(SECRET)
+        outcome, events = await _run(harness, "hello", "m2")
+    finally:
+        await harness.close()
+    assert outcome.success
+    assert _text(events) == "Hello from gemini-4-hydrogen"
+
+
+async def test_an_unattended_turn_fails_instead_of_posting_a_link(tmp_path, agy, frames):
+    harness = _harness(tmp_path, agy, credentials=FakeCredentials(deny=True))
+    try:
+        outcome, events = await _run(harness, "nightly report", "m1", unattended=True)
+        assert not outcome.success
+        assert outcome.error == UNATTENDED_SIGN_IN
+        assert "accounts.google.com" not in _text(events)
+        assert True not in _pending(events)
+        assert harness._signin is None
+    finally:
+        await harness.close()
+    assert _prompted(frames) == []
+
+
+async def test_an_unattended_turn_leaves_a_waiting_sign_in_alone(tmp_path, agy, frames):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "original request", "m1")
+        outcome, _ = await _run(harness, "nightly report", "m2", unattended=True)
+        assert not outcome.success and outcome.error == UNATTENDED_SIGN_IN
+        assert harness._signin.waiting
+        await _run(harness, "4/0AfakeAuthorizationCode123", "m3", sign_in_code=True)
+    finally:
+        await harness.close()
+    assert _prompted(frames) == ["original request"]
+
+
+async def test_messages_sent_before_the_code_all_run_after_it(tmp_path, agy, frames):
+    image = {"mimeType": "image/png", "content": "aGk="}
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "original request", "m1", attachments=(image,))
+        await _run(harness, "also update the docs", "m2", attachments=(image,))
+        await _kill_login(harness)
+        await _run(harness, "and the changelog", "m3")
+        await _run(harness, "4/0AfakeAuthorizationCode123", "m4", sign_in_code=True)
+    finally:
+        await harness.close()
+    assert _prompted(frames) == ["original request\n\nalso update the docs\n\nand the changelog"]
+    prompt = next(frame for frame in frames() if frame["method"] == "session/prompt")
+    assert [part["type"] for part in prompt["params"]["prompt"]] == ["text", "image", "image"]
+
+
+async def test_the_held_request_runs_on_the_model_the_code_was_admitted_with(tmp_path, agy, frames):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "request", "m1", model="google/gemini-4-carbon", reasoning_effort="low")
+        _, events = await _run(
+            harness,
+            "4/0AfakeAuthorizationCode123",
+            "m2",
+            sign_in_code=True,
+            model="google/gemini-4-hydrogen",
+            reasoning_effort="high",
+        )
+    finally:
+        await harness.close()
+    assert _text(events).endswith("Hello from gemini-4-hydrogen")
+    chosen = [
+        frame["params"]["value"]
+        for frame in frames()
+        if frame["method"] == "session/set_config_option"
+    ]
+    assert chosen == ["gemini-4-hydrogen", "high"]
+
+
+@pytest.mark.parametrize("conversation,kept", [("persisted", True), ("deleted", False)])
+async def test_a_restored_conversation_is_reopened_after_signing_in_again(
+    tmp_path, agy, frames, conversation, kept
+):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        assert await harness.resume_session(conversation)
+        await harness.create_session()
+        await _run(harness, "carry on", "m1")
+        outcome, events = await _run(
+            harness, "4/0AfakeAuthorizationCode123", "m2", sign_in_code=True
+        )
+        assert outcome.success
+        assert (harness.session_id == conversation) is kept
+    finally:
+        await harness.close()
+    assert ("session/new" not in [frame["method"] for frame in frames()]) is kept
+    assert (CONTEXT_LOST_NOTICE not in _text(events)) is kept
+
+
+async def test_a_silent_tool_call_does_not_use_up_the_inactivity_budget(tmp_path, agy):
+    harness = _harness(tmp_path, agy)
+    harness.limits = PromptLimits(0.5, 60, 5)
+    try:
+        outcome, events = await _run(harness, "quiet build")
+    finally:
+        await harness.close()
+    assert outcome.success, outcome
+    assert _text(events) == "Hello from gemini-4-hydrogen"
+
+
+async def test_silence_outside_a_tool_call_still_ends_the_turn(tmp_path, agy):
+    harness = _harness(tmp_path, agy)
+    harness.limits = PromptLimits(0.5, 60, 5)
+    try:
+        outcome, _ = await _run(harness, "slow")
+    finally:
+        await harness.close()
+    assert not outcome.success
+    assert "produced no output" in outcome.error
+
+
+def test_text_around_a_tool_call_is_kept_apart():
+    state = AcpTurnEvents("m", "gemini-4-hydrogen")
+
+    def say(text):
+        state.accept(
+            {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
+        )
+
+    def tool(call_id, status):
+        state.accept({"sessionUpdate": "tool_call", "toolCallId": call_id, "status": status})
+
+    say("Let me check.")
+    tool("c1", "in_progress")
+    say("It is run")
+    # Progress on a call already shown does not split the sentence.
+    tool("c1", "completed")
+    say("ning.")
+    tool("c2", "completed")
+    tool("c3", "completed")
+    say("Done.")
+    (event, _) = state.finish({"stopReason": "end_turn"})
+    assert event["content"] == "Let me check.\n\nIt is running.\n\nDone."
+
+
+async def test_a_link_split_across_writes_is_shown_whole(tmp_path):
+    script = (
+        "import sys, time\n"
+        "sys.stdout.write('  https://accounts.google.com/o/oauth2/auth?client_id=fake')\n"
+        "sys.stdout.flush(); time.sleep(0.4)\n"
+        "print('&state=abc\\n', flush=True)\n"
+        "sys.stdin.readline()\n"
+    )
+    signin = AgySignIn((sys.executable, "-c", script), os.environ, tmp_path)
+    try:
+        url = await signin.start()
+    finally:
+        await signin.stop()
+    assert url == "https://accounts.google.com/o/oauth2/auth?client_id=fake&state=abc"

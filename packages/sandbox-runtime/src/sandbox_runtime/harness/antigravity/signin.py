@@ -25,11 +25,15 @@ if TYPE_CHECKING:
 URL_TIMEOUT_SECONDS = 30.0
 EXCHANGE_TIMEOUT_SECONDS = 60.0
 STOP_TIMEOUT_SECONDS = 5.0
-_URL = re.compile(rb"https://accounts\.google\.com/\S+")
+# The link is whole only once something follows it: one read can end inside it.
+_URL = re.compile(rb"https://accounts\.google\.com/\S+(?=\s)")
 _SIGNED_IN = re.compile(rb"Logged in as (\S+?)\.?\s*$", re.MULTILINE)
-# What the Antigravity callback page shows: an authorization code ("4/0A..."),
-# or the page's own URL. Either is one token with no whitespace.
-_CODE = re.compile(r"^\S{20,4096}$")
+# What the Antigravity callback page shows: a Google authorization code
+# ("4/0A..."), or the page's own URL, which carries one. Mirrors
+# ``looksLikeSignInCode`` in the control plane; a commit SHA, a branch name or an
+# ordinary link must not match.
+_CODE = re.compile(r"^(?:4(?:/|%2F)\S{10,}|https?://\S+[?&]code=\S+)$", re.IGNORECASE)
+_MAX_CODE_CHARS = 4096
 
 
 class SignInError(RuntimeError):
@@ -37,7 +41,8 @@ class SignInError(RuntimeError):
 
 
 def looks_like_code(text: str) -> bool:
-    return bool(_CODE.match(text.strip()))
+    code = text.strip()
+    return len(code) <= _MAX_CODE_CHARS and bool(_CODE.match(code))
 
 
 class AgySignIn:

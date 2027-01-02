@@ -27,6 +27,11 @@ AGY_BINARY = "/opt/openinspect/antigravity/agy"
 PERSONAL_AUTH_METHOD = "oauth-personal"
 # Where agy saves the personal sign-in, relative to ``--gemini-dir``.
 CREDENTIAL_RELATIVE_PATH = Path("antigravity-cli") / "antigravity-oauth-token"
+# agy's own logs, one per process, relative to ``--gemini-dir``.
+_LOG_RELATIVE_DIR = Path("antigravity-cli") / "log"
+# What agy logs when it could not reach Google to check a saved sign-in. Its
+# ACP error is the same as for a sign-in Google rejected.
+_UNCHECKED_SIGN_IN_LOG = "token may still be valid"
 # Variables that would route agy (or a tool it starts) to pay-per-token Gemini
 # or Google Cloud credentials instead of the user's subscription.
 _STRIPPED_PREFIXES = ("GEMINI_", "GOOGLE_", "ANTIGRAVITY_", "OI_MCP_")
@@ -34,6 +39,16 @@ _STRIPPED_PREFIXES = ("GEMINI_", "GOOGLE_", "ANTIGRAVITY_", "OI_MCP_")
 
 def credential_path(gemini_dir: Path) -> Path:
     return gemini_dir / CREDENTIAL_RELATIVE_PATH
+
+
+def sign_in_unchecked(gemini_dir: Path) -> bool:
+    """Whether the latest agy process failed to check its saved sign-in, rather than lost it."""
+    try:
+        logs = [path for path in (gemini_dir / _LOG_RELATIVE_DIR).iterdir() if path.is_file()]
+        latest = max(logs, key=lambda path: path.stat().st_mtime_ns)
+        return _UNCHECKED_SIGN_IN_LOG in latest.read_text(errors="replace")
+    except (OSError, ValueError):
+        return False
 
 
 def skills_dir(gemini_dir: Path) -> Path:

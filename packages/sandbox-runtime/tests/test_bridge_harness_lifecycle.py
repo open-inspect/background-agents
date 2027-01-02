@@ -203,3 +203,24 @@ class TestPromptDelivery:
         )
 
         assert [prompt.sign_in_code for prompt in harness.prompts] == [expected]
+
+    @pytest.mark.parametrize(("marker", "expected"), [({"unattended": True}, True), ({}, False)])
+    async def test_an_unattended_prompt_reaches_the_harness_marked_as_one(
+        self, marker: dict, expected: bool
+    ) -> None:
+        harness = ScriptedHarness()
+        bridge = _bridge(harness)
+        bridge._send_event = AsyncMock()
+        bridge.git_signing.refresh = AsyncMock()
+
+        await bridge._handle_prompt(
+            {
+                "type": "prompt",
+                "messageId": "msg-1",
+                "content": "nightly report",
+                "author": {"gitIdentity": {"mode": "agent-only"}},
+                **marker,
+            }
+        )
+
+        assert [prompt.unattended for prompt in harness.prompts] == [expected]
