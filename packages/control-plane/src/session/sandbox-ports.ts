@@ -19,6 +19,13 @@ export interface SandboxRuntimeFacts {
   recordReportedSandboxRuntimeVersion(runtimeVersion: string | null): void;
   recordBootProgress(phase: SandboxBootPhase, bootSeq: number): boolean;
   updateSandboxGitSyncStatus(status: GitSyncStatus): void;
+  setSignInPending(pending: boolean): void;
+}
+
+/** Whether the current sandbox's harness waits for an in-session sign-in code. */
+export interface SandboxSignInState {
+  isSignInPending(): boolean;
+  setSignInPending(pending: boolean): void;
 }
 
 /** Persistence used by final graceful shutdown without exposing the repository aggregate. */

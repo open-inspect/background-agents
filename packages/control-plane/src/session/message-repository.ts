@@ -581,6 +581,15 @@ export class MessageRepository {
     );
   }
 
+  /** Whether a queued message already holds a sign-in code the sandbox has not been sent. */
+  hasHeldSignInCode(): boolean {
+    return (
+      this.sql
+        .exec(`SELECT 1 AS held FROM messages WHERE sign_in_code IS NOT NULL LIMIT 1`)
+        .toArray().length > 0
+    );
+  }
+
   /** Drop a message's held sign-in code once the sandbox has it. */
   clearSignInCode(messageId: string): void {
     this.sql.exec(

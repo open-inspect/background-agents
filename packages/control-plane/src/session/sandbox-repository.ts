@@ -271,6 +271,21 @@ export class SandboxRepository {
   }
 
   /**
+   * Whether the harness in this sandbox waits for an in-session sign-in code.
+   * The login it belongs to dies with the sandbox, so a spawn or resume clears it.
+   */
+  isSignInPending(): boolean {
+    return this.getSandbox()?.sign_in_pending === 1;
+  }
+
+  setSignInPending(pending: boolean): void {
+    this.sql.exec(
+      `UPDATE sandbox SET sign_in_pending = ? WHERE id = (SELECT id FROM sandbox LIMIT 1)`,
+      pending ? 1 : 0
+    );
+  }
+
+  /**
    * Revoke this generation's credentials and socket authority for good. A
    * fenced runtime's next sandbox-authenticated call or reconnect is refused,
    * which is what stops a sandbox on a provider with no explicit stop, and
@@ -313,7 +328,8 @@ export class SandboxRepository {
          active_socket_id = '',
          boot_phase = NULL,
          boot_seq = NULL,
-         fenced = 0, startup_rejected = 0
+         fenced = 0, startup_rejected = 0,
+         sign_in_pending = 0
        WHERE id = (SELECT id FROM sandbox LIMIT 1)`,
       data.status,
       data.createdAt,
@@ -368,7 +384,8 @@ export class SandboxRepository {
          last_heartbeat = NULL,
          boot_phase = NULL,
          boot_seq = NULL,
-         fenced = 0, startup_rejected = 0
+         fenced = 0, startup_rejected = 0,
+         sign_in_pending = 0
        WHERE id = (SELECT id FROM sandbox LIMIT 1)`,
       data.status,
       data.createdAt

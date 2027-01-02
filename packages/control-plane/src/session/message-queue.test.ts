@@ -362,6 +362,7 @@ function buildQueue(
     () => executionTimeoutMs,
     mayDispatch,
     getSandboxPromptBlockReason,
+    { isSignInPending: () => false, setSignInPending: () => {} },
     prepareManagedMcp,
     reportManagedMcpWarnings
   );

@@ -893,7 +893,7 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
     run: (sql) => {
       runMigration(
         sql,
-        "ALTER TABLE session ADD COLUMN sign_in_pending INTEGER NOT NULL DEFAULT 0"
+        "ALTER TABLE sandbox ADD COLUMN sign_in_pending INTEGER NOT NULL DEFAULT 0"
       );
       runMigration(sql, "ALTER TABLE messages ADD COLUMN sign_in_code TEXT");
     },

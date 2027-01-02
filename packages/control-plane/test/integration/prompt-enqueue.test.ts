@@ -3,6 +3,7 @@ import { createExecutionContext, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { handleControlPlaneHttp } from "../../src/cloudflare/http-host";
 import { createCloudflareEnv } from "../../src/cloudflare/platform";
+import type { SessionWebSocket } from "../../src/platform-ports";
 import { cleanD1Tables } from "./cleanup";
 import {
   collectMessages,
@@ -10,6 +11,7 @@ import {
   initSession,
   openSandboxWs,
   queryDO,
+  seedMessage,
   seedSandboxAuth,
   serviceRequestHeaders,
   closeWebSocket,
@@ -395,7 +397,7 @@ describe("POST /internal/prompt", () => {
     const codeId = await enqueue(code);
     const prompt = (await dispatched).find((message) => message.type === "prompt");
 
-    expect(prompt).toMatchObject({ messageId: codeId, content: code });
+    expect(prompt).toMatchObject({ messageId: codeId, content: code, signInCode: true });
     expect(
       await queryDO(stub, "SELECT content, sign_in_code FROM messages WHERE id = ?", codeId)
     ).toEqual([{ content: "Sign-in code sent", sign_in_code: null }]);
@@ -407,7 +409,7 @@ describe("POST /internal/prompt", () => {
     expect(JSON.parse(event.data).content).toBe("Sign-in code sent");
     expect(JSON.stringify(await queryDO(stub, "SELECT data FROM events"))).not.toContain(code);
     // One code per link: the next code-shaped message is an ordinary prompt.
-    expect(await queryDO(stub, "SELECT sign_in_pending FROM session")).toEqual([
+    expect(await queryDO(stub, "SELECT sign_in_pending FROM sandbox")).toEqual([
       { sign_in_pending: 0 },
     ]);
     await closeWebSocket(sandboxWs!);
@@ -475,7 +477,7 @@ describe("POST /internal/prompt", () => {
       });
       expect(response.status).toBe(200);
     }
-    expect(await queryDO(stub, "SELECT sign_in_pending FROM session")).toEqual([
+    expect(await queryDO(stub, "SELECT sign_in_pending FROM sandbox")).toEqual([
       { sign_in_pending: 0 },
     ]);
     const sha = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
@@ -488,6 +490,100 @@ describe("POST /internal/prompt", () => {
     expect(
       await queryDO(stub, "SELECT content, sign_in_code FROM messages WHERE id = ?", messageId)
     ).toEqual([{ content: sha, sign_in_code: null }]);
+  });
+
+  describe("while the harness waits for a sign-in code", () => {
+    const code = "4/0AfakeAuthorizationCode123";
+    const sha = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+
+    const enqueue = async (stub: DurableObjectStub, content: string) => {
+      const response = await stub.fetch("http://internal/internal/prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content, authorId: "user-1", source: "web" }),
+      });
+      return (await response.json<{ messageId: string }>()).messageId;
+    };
+    const stored = async (stub: DurableObjectStub, messageId: string) =>
+      (
+        await queryDO(stub, "SELECT content, sign_in_code FROM messages WHERE id = ?", messageId)
+      )[0];
+
+    /** A session whose harness posted a link, with a running turn that keeps new prompts queued. */
+    async function waitingSession() {
+      const { stub } = await initSession();
+      const [owner] = await queryDO<{ id: string }>(
+        stub,
+        "SELECT id FROM participants WHERE role = 'owner'"
+      );
+      await seedMessage(stub, {
+        id: "running",
+        authorId: owner.id,
+        content: "work",
+        source: "web",
+        status: "processing",
+        createdAt: Date.now(),
+        startedAt: Date.now(),
+      });
+      const response = await stub.fetch("http://internal/internal/sandbox-event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "sign_in_pending",
+          pending: true,
+          sandboxId: "sb-1",
+          timestamp: Date.now() / 1000,
+        }),
+      });
+      expect(response.status).toBe(200);
+      return stub;
+    }
+
+    it("still holds a code sent again after the queued one is cancelled", async () => {
+      const stub = await waitingSession();
+      const cancelled = await enqueue(stub, code);
+      expect(await stored(stub, cancelled)).toEqual({
+        content: "Sign-in code sent",
+        sign_in_code: code,
+      });
+
+      await runInSessionDO(stub, (instance) =>
+        componentsOf(instance).messageQueue.cancelQueuedPrompt(
+          { send() {} } as unknown as SessionWebSocket,
+          { messageId: cancelled, clientRequestId: "cancel-1" }
+        )
+      );
+      expect(await stored(stub, cancelled)).toBeUndefined();
+
+      expect(await stored(stub, await enqueue(stub, code))).toEqual({
+        content: "Sign-in code sent",
+        sign_in_code: code,
+      });
+    });
+
+    it("holds one code at a time", async () => {
+      const stub = await waitingSession();
+      await enqueue(stub, code);
+      expect(await stored(stub, await enqueue(stub, sha))).toEqual({
+        content: sha,
+        sign_in_code: null,
+      });
+    });
+
+    it("stops holding codes once the sandbox is replaced", async () => {
+      const stub = await waitingSession();
+      await runInSessionDO(stub, (instance) =>
+        componentsOf(instance).sandboxRepository.updateSandboxForSpawn({
+          status: "spawning",
+          createdAt: Date.now(),
+          modalSandboxId: "sb-2",
+        })
+      );
+      expect(await stored(stub, await enqueue(stub, sha))).toEqual({
+        content: sha,
+        sign_in_code: null,
+      });
+    });
   });
 
   it("stores a code-shaped message as written when no sign-in is pending", async () => {

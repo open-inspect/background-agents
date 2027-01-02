@@ -61,8 +61,6 @@ export const sessionRowSchema = z.object({
   max_cost_usd: z.number().nullable(), // Mutable effective session cost limit; NULL = unlimited
   budget_exhausted: z.number(), // 0 = promptable by budget, 1 = paused
   environment_id: z.string().nullable(), // Launch environment provenance; NULL for repo-launched/ad-hoc sessions
-  // 1 while the harness waits for an in-session sign-in code (Antigravity).
-  sign_in_pending: z.number().optional(),
   created_at: z.number(),
   updated_at: z.number(),
 });
@@ -244,6 +242,8 @@ export const sandboxRowSchema = z.object({
    */
   fenced: z.number(),
   startup_rejected: z.number().default(0),
+  /** 1 while this sandbox's harness waits for an in-session sign-in code (Antigravity). */
+  sign_in_pending: z.number().optional(),
   created_at: z.number(),
 });
 
@@ -263,6 +263,8 @@ interface PromptCommand {
   type: "prompt";
   messageId: string;
   content: string;
+  /** Set when `content` is an in-session sign-in code, which must never reach the model. */
+  signInCode?: true;
   model?: string; // LLM model for per-message override
   reasoningEffort?: string; // Reasoning effort level
   author: {

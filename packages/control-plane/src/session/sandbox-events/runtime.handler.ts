@@ -72,7 +72,7 @@ export class SandboxRuntimeEventHandler {
    * out of history, or it reports it no longer waits for one.
    */
   handleSignInPending(event: Extract<SandboxEvent, { type: "sign_in_pending" }>): void {
-    this.repository.setSignInPending(event.pending !== false);
+    this.sandboxRepository.setSignInPending(event.pending !== false);
   }
 
   async handleReady(

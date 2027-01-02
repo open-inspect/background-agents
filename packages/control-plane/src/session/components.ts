@@ -574,6 +574,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     getExecutionTimeoutMs,
     () => lifecycleManager.mayProcessQueuedWork(),
     () => sandboxPromptBlockReason(lifecycleManager.shutdownSnapshot()),
+    sandboxRepository,
     (messageId) => mcpContext.prepare(messageId),
     (messageId) => {
       const warning = mcpContext.withheldWarning(messageId);

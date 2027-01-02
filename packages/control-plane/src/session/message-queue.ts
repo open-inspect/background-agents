@@ -82,6 +82,7 @@ import type {
   EnqueuePromptCoreData,
   PromptMessageData,
 } from "./message-queue-types";
+import type { SandboxSignInState } from "./sandbox-ports";
 import { looksLikeSignInCode, SIGN_IN_CODE_PLACEHOLDER } from "./sign-in-code";
 
 const AUTOFIX_ATTEMPT_WINDOW_MS = 24 * 60 * 60 * 1_000;
@@ -242,6 +243,7 @@ export class SessionMessageQueue {
     private readonly getExecutionTimeoutMs: () => number,
     private readonly mayDispatch: () => boolean,
     private readonly getSandboxPromptBlockReason: () => string | null,
+    private readonly signInState: SandboxSignInState,
     private readonly prepareManagedMcp?: (messageId: string) => Promise<ManagedMcpExecution | null>,
     /** Records warnings the sandbox cannot give itself, once the prompt is running. */
     private readonly reportManagedMcpWarnings?: (messageId: string) => void
@@ -637,6 +639,7 @@ export class SessionMessageQueue {
       type: "prompt",
       messageId: message.id,
       content: message.sign_in_code ?? batchPrompt?.content ?? message.content,
+      ...(message.sign_in_code ? { signInCode: true as const } : {}),
       model: resolvedModel,
       reasoningEffort: resolvedEffort,
       author: {
@@ -713,7 +716,12 @@ export class SessionMessageQueue {
       await this.sandboxLifecycle.terminateUnresponsiveSandbox("prompt_dispatch_send_failed");
       await this.executionStop.resumeAfterSandboxTermination();
     } else {
-      if (message.sign_in_code) this.messageRepository.clearSignInCode(message.id);
+      if (message.sign_in_code) {
+        this.messageRepository.clearSignInCode(message.id);
+        // Answered only now: a code cancelled or failed before this leaves the
+        // harness still waiting, so the next one must be held as well.
+        this.signInState.setSignInPending(false);
+      }
       for (const { event } of userMessages) {
         this.messenger.broadcast({ type: "sandbox_event", event });
       }
@@ -1192,13 +1200,15 @@ export class SessionMessageQueue {
     );
     // A code answering a pending in-session sign-in never enters the transcript.
     // The harness reads only the text, so an attachment does not change that.
+    // One code answers the wait, so nothing behind a queued one is taken for another.
     const holdsSignInCode =
-      this.repository.getSession()?.sign_in_pending === 1 && looksLikeSignInCode(data.content);
+      looksLikeSignInCode(data.content) &&
+      this.signInState.isSignInPending() &&
+      !this.messageRepository.hasHeldSignInCode();
     try {
       // A failed insert rejects the prompt, so it must not keep the identity either.
       this.repository.transaction(() => {
         const participant = this.storeAdmittedIdentity(data);
-        if (holdsSignInCode) this.repository.setSignInPending(false);
         this.messageRepository.createMessageWithAttachments(
           {
             id: messageId,
