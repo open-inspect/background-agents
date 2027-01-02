@@ -67,6 +67,8 @@ export interface UserEnvResolverDeps {
 }
 
 interface UserEnvContext {
+  sessionId: string;
+  ownerUserId: string | null;
   sandboxEnv: Record<string, string>;
   providerAuthModes: Record<SubscriptionProviderId, ProviderAuthMode>;
   /** Bound account per provider in provider_account mode. */
@@ -138,10 +140,21 @@ export class UserEnvResolver {
     const provider = model.split("/", 1)[0] as SubscriptionProviderId;
     const accountId = context.providerAccountIds[provider];
     if (!accountId || context.providerAuthModes[provider] !== "provider_account") return null;
-    const account = await new ModelProviderAccountStore(this.db).getById(accountId);
+    const accounts = new ModelProviderAccountStore(this.db);
+    const account = await accounts.getById(accountId);
     const subscription = SUBSCRIPTION_PROVIDER_DISPLAY_METADATA[provider].subscriptionName;
     if (!account || account.archivedAt !== null) {
       return `The connected ${subscription} account for this session was removed. Start a new session with another account or an API key.`;
+    }
+    if (account.pendingConfirmation) {
+      // The sandbox routes serve an unconfirmed sign-in to the session it came
+      // from and to no other, so that session's later prompts must pass here too.
+      if (
+        account.createdBy === context.ownerUserId &&
+        (await accounts.getPendingConfirmationSessionId(accountId)) === context.sessionId
+      )
+        return null;
+      return `The connected ${subscription} account for this session is waiting to be confirmed. Confirm it under Settings > Model Providers, then send your prompt again.`;
     }
     if (account.status !== "active") {
       const state = account.status === "disabled" ? "disabled" : "needs to be reconnected";
@@ -249,7 +262,14 @@ export class UserEnvResolver {
       ),
       providerAccountEnv: await this.loadProviderAccountEnv(providerAuthModes, providerAccountIds),
     });
-    return { sandboxEnv, providerAuthModes, providerAccountIds, apiKeyIds };
+    return {
+      sessionId,
+      ownerUserId: indexedSession.userId ?? null,
+      sandboxEnv,
+      providerAuthModes,
+      providerAccountIds,
+      apiKeyIds,
+    };
   }
 
   /**
