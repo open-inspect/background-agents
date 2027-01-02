@@ -5,7 +5,8 @@ New features, integrations, and notable improvements to Open-Inspect — newest 
 ## January 2, 2027
 
 **Grok Build 0.1 removed.** Removes `xai/grok-build-0.1`, which xAI stopped serving on November
-19, 2026. Saved selections move to `xai/grok-4.7`. See
+19, 2026. Saved selections move to `xai/grok-4.7`. If you had enabled Grok Build but not Grok 4.7,
+enable Grok 4.7 under **Settings > Models**. See
 [Choosing a model](packages/docs/content/docs/models/choosing-a-model.mdx#xai--supergrok).
 
 ## December 28, 2026
