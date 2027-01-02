@@ -17,6 +17,7 @@ from sandbox_runtime.credentials.provider_credential_client import (
     RuntimeCredentialDenied,
     RuntimeCredentialUnavailable,
 )
+from sandbox_runtime.event_size import MAX_EVENT_BYTES, event_size_bytes
 from sandbox_runtime.harness.antigravity import (
     CONTEXT_LOST_NOTICE,
     CREDENTIAL_UNAVAILABLE,
@@ -458,6 +459,17 @@ def test_reply_text_is_cumulative_and_bounded(monkeypatch):
     (event, finish) = state.finish({"stopReason": "end_turn"})
     assert event["content"] == "hello he" + module.TEXT_TRUNCATION_NOTICE
     assert finish["reason"] == "end_turn" and "tokens" not in finish
+
+
+def test_the_longest_reply_still_fits_in_one_event():
+    state = AcpTurnEvents("m", "gemini-4-hydrogen")
+    # Outside the BMP each character is escaped as two \\uXXXX units, the most JSON ever needs.
+    text = "\N{ROCKET}" * 200_000
+    (event,) = state.accept(
+        {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
+    )
+    assert event["content"].startswith("\N{ROCKET}" * 10_000)
+    assert event_size_bytes(event) <= MAX_EVENT_BYTES
 
 
 @pytest.mark.parametrize(

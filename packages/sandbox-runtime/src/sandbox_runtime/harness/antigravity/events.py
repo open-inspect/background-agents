@@ -10,7 +10,9 @@ from typing import Any
 from ..tools import OI_TOOL_SERVER_NAME
 
 TEXT_UPDATE_INTERVAL_SECONDS = 0.1
-MAX_TEXT_CHARS = 512 * 1024
+# Each update carries the whole reply, and JSON can need 12 bytes for one character, so this
+# keeps the longest reply within MAX_EVENT_BYTES.
+MAX_TEXT_CHARS = 64 * 1024
 TEXT_TRUNCATION_NOTICE = "\n\n[Response exceeds the display limit; remaining text omitted.]"
 MAX_TOOL_OUTPUT_CHARS = 64 * 1024
 TURN_FAILED_MESSAGE = "Antigravity could not complete the turn"
