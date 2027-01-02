@@ -617,7 +617,7 @@ class AntigravityHarness:
         """Complete a pending sign-in with this message; returns the prompt to run next, if any."""
         assert self._signin is not None
         await emit(events.start())
-        if not looks_like_code(prompt.text):
+        if not (prompt.sign_in_code or looks_like_code(prompt.text)):
             # Anything else replaces the stashed request and shows the link again.
             await self._start_sign_in(prompt, events, emit, started=True)
             return None

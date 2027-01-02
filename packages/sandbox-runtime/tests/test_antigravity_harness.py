@@ -266,6 +266,19 @@ async def test_rejected_code_shows_a_new_link_and_keeps_the_request(tmp_path, ag
     assert _text(events).endswith("Hello from gemini-4-hydrogen")
 
 
+async def test_a_marked_code_is_never_held_as_a_request(tmp_path, agy, frames):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "original request", "m1")
+        # The control plane decides what is a code, even one this side would not recognise.
+        _, events = await _run(harness, "bad-code", "m2", sign_in_code=True)
+        assert "Google did not accept that code" in _text(events)
+        await _run(harness, "4/0AsecondAttemptCode1234", "m3", sign_in_code=True)
+    finally:
+        await harness.close()
+    assert _prompted(frames) == ["original request"]
+
+
 async def test_plain_message_while_signing_in_repeats_the_link(tmp_path, agy):
     harness = _harness(tmp_path, agy, managed=False)
     try:
