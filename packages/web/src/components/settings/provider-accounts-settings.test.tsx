@@ -1462,7 +1462,7 @@ describe("ProviderAccountsSettings personal Google accounts", () => {
     await waitFor(() => expect(archiveAccount).toHaveBeenCalledWith(googleAccount.id, "google"));
   });
 
-  it("says new sessions will ask for a sign-in only when the default goes", async () => {
+  it("says what new sessions use once an account is removed", async () => {
     render(<ProviderAccountsSettings />);
     const askRemove = async (index: number) => {
       fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[index]);
@@ -1470,13 +1470,23 @@ describe("ProviderAccountsSettings personal Google accounts", () => {
     };
 
     const removingDefault = await askRemove(0);
-    expect(removingDefault).toHaveTextContent("New sessions will ask you to sign in again.");
+    expect(removingDefault).toHaveTextContent(
+      "New sessions will ask you to sign in unless you choose another account."
+    );
     fireEvent.click(within(removingDefault).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
 
     const removingOther = await askRemove(1);
     expect(removingOther).toHaveTextContent("New sessions keep using your default account.");
-    expect(removingOther).not.toHaveTextContent("sign in again");
+    expect(removingOther).not.toHaveTextContent("sign in");
+  });
+
+  it("says new sessions will ask for a sign-in when no usable account is left", async () => {
+    accountsResult = [googleAccount, { ...secondGoogleAccount, status: "disabled" }];
+    render(<ProviderAccountsSettings />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("New sessions will ask you to sign in again.");
   });
 
   it("says what removing an account does to the sessions on it", async () => {

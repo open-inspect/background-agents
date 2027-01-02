@@ -555,14 +555,21 @@ export function ProviderAccountsSettings() {
     if (!operationInFlightRef.current) setConfirm(next);
   }
 
-  /** Whether new sessions still have an account to use once `account` is removed. */
-  function keepsUsableDefault(account: ModelProviderAccount): boolean {
+  /** What new sessions use once the personal `account` is removed. */
+  function afterRemoval(account: ModelProviderAccount): string {
     const defaultId = defaults.find(
       (item) => item.provider === account.provider
     )?.providerAccountId;
-    return accounts.some(
-      (item) => item.id === defaultId && item.id !== account.id && item.status === "active"
+    const remaining = accounts.filter(
+      (item) =>
+        item.provider === account.provider && item.id !== account.id && item.status === "active"
     );
+    if (remaining.some((item) => item.id === defaultId)) {
+      return "New sessions keep using your default account.";
+    }
+    return remaining.length > 0
+      ? "New sessions will ask you to sign in unless you choose another account."
+      : "New sessions will ask you to sign in again.";
   }
 
   function renderAccount(account: ModelProviderAccount) {
@@ -1249,11 +1256,9 @@ export function ProviderAccountsSettings() {
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirm && isPersonalProvider(confirm.account.provider)
-                ? `Sessions that use this account stop accepting prompts. ${
-                    keepsUsableDefault(confirm.account)
-                      ? "New sessions keep using your default account."
-                      : "New sessions will ask you to sign in again."
-                  }`
+                ? `Sessions that use this account stop accepting prompts. ${afterRemoval(
+                    confirm.account
+                  )}`
                 : `${
                     confirm?.account.provider === "anthropic"
                       ? `${ANTHROPIC_CREDENTIAL_ROTATION_WARNING} `
