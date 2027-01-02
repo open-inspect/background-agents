@@ -77,6 +77,7 @@ function createHandler() {
       author_id: "participant-1",
     })),
     getProcessingPromptAccount: vi.fn<() => string | null>(() => null),
+    getProcessingAutomationId: vi.fn<() => string | null>(() => null),
     getParticipantById: vi.fn<(id: string) => ParticipantRow | null>(() => createParticipant()),
   };
   const getSession = vi.fn<() => SessionRow | null>();
@@ -419,6 +420,7 @@ describe("ChildSessionsHandler", () => {
       scmUserId: "222",
       scmLogin: "second-user",
       promptAccountUserId: null,
+      automationId: null,
     });
     expect(body).not.toHaveProperty("scmAccessTokenEncrypted");
     expect(body).not.toHaveProperty("scmRefreshTokenEncrypted");
