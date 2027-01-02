@@ -36,11 +36,43 @@ and organizations apply only to GitHub sign-in, and GitHub still requires a veri
 one of those rules matches. An organization match requires active membership.
 
 These rules are checked when you sign in and on other operations that recheck eligibility, such as
-internal GitHub account-info resolution. Removing someone from an allowlist does not end an ordinary
-existing browser session; an Administrator or Owner can suspend the member when access must be
-revoked. Removing someone from a GitHub organization is the exception when the GitHub App delivers
-organization events: see [Organization membership changes](#organization-membership-changes). See
-[Suspension](#suspension) for live-connection timing and limitations.
+internal GitHub account-info resolution. Removing someone from an allowlist does not by itself end
+an ordinary existing browser session; an Administrator or Owner can suspend the member when access
+must be revoked. Removing someone from a GitHub organization is handled in two ways: at once when
+the GitHub App delivers organization events to a deployed GitHub bot (see
+[Organization membership changes](#organization-membership-changes)), and otherwise by the daily job
+below, which needs neither the bot nor the event. See [Suspension](#suspension) for live-connection
+timing and limitations.
+
+When the GitHub App is configured and at least one organization rule is set, a daily job (04:41 UTC)
+lists each allowed organization's members, using the App's installation on that organization, and
+suspends any member none of whose linked GitHub accounts is in any of them. It considers only people
+who have signed in with GitHub: someone known only through the GitHub bot is left alone. Each
+leaver's membership is read again directly before they are suspended. Suspension ends their browser
+sessions, and each one is recorded in the authorization audit log as a `github-organization-sweep`
+service action.
+
+Other rules can keep a leaver active. A username rule is checked against their current GitHub login,
+read live, since the stored login can be missing or out of date; a deleted GitHub account matches no
+username rule. Because only the primary email is stored, a leaver is never suspended while any email
+or domain rule is set, since a verified secondary address might still admit them. Such leavers, and
+any whose login or membership cannot be read, are logged for an administrator instead.
+
+The job never suspends an Owner (it logs a warning) and fails closed. It suspends nobody if any
+allowed organization cannot be listed, if reading logins takes more than a minute, or if it finds
+more than 25 leavers or more than a fifth of the candidates (always allowing one). Owners do not
+count toward this limit; leavers whose login could not be read do. A run stopped by the limit logs
+the error `auth.organization_sweep_too_many_leavers` with the members' user IDs. If they really have
+left, suspend them by hand until the rest fit within the limit; otherwise check the App's access.
+
+The job needs the App installed on every allowed organization with Organization Members read-only
+permission. It does nothing while `UNSAFE_ALLOW_ALL_USERS` is on, even with an organization rule set
+(sign-in ignores that flag once a rule exists), or when the saved admission policy cannot be read.
+
+If an Administrator restores a member this job suspended, the next run suspends them again unless
+they are back in an allowed organization or a rule now admits them. To keep such a member, add a
+username rule for them. Adding an email or domain rule also keeps them, but it stops the job from
+suspending anyone.
 
 Authentication does not make someone an Owner or Administrator. Every admitted user has exactly one
 workspace role, and new users receive the Member role by default.
