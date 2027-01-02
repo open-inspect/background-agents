@@ -128,6 +128,49 @@ describe("updateUserPreferences", () => {
     expect(prefs?.branch).toBe("feature/test");
   });
 
+  it("keeps a retired stored model and its effort when only branch is changed", async () => {
+    const env = makeEnv();
+    await env.SLACK_KV.put(
+      "user_prefs:U123",
+      JSON.stringify({
+        userId: "U123",
+        model: "openai/gpt-5.3-codex",
+        reasoningEffort: "high",
+        updatedAt: 1,
+      })
+    );
+
+    await updateUserPreferences(env, "U123", { branch: "feature/test" });
+
+    const prefs = await getUserPreferences(env, "U123");
+    expect(prefs).toMatchObject({
+      model: "openai/gpt-5.3-codex",
+      reasoningEffort: "high",
+      branch: "feature/test",
+    });
+    expect(resolveUserPreferences(prefs, env.DEFAULT_MODEL)).toMatchObject({
+      model: "openai/gpt-6-sol",
+      modelOrigin: "app-home",
+      reasoningEffort: "high",
+    });
+  });
+
+  it("keeps an untouched effort when the default model cannot be resolved", async () => {
+    const env = makeEnv();
+    await env.SLACK_KV.put(
+      "user_prefs:U123",
+      JSON.stringify({ userId: "U123", reasoningEffort: "none", updatedAt: 1 })
+    );
+
+    // Without the workspace's OpenAI default, the deployment default has no "none" effort.
+    await updateUserPreferences(env, "U123", { branch: "feature/test" });
+
+    const prefs = await getUserPreferences(env, "U123");
+    expect(prefs).toMatchObject({ reasoningEffort: "none", branch: "feature/test" });
+    expect(resolveUserPreferences(prefs, env.DEFAULT_MODEL).reasoningEffort).not.toBe("none");
+    expect(resolveUserPreferences(prefs, "openai/gpt-6-sol").reasoningEffort).toBe("none");
+  });
+
   it("preserves reasoning effort on branch updates using the Slack default model context", async () => {
     const env = makeEnv();
     await env.SLACK_KV.put(

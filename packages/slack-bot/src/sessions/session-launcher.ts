@@ -52,7 +52,11 @@ import {
 } from "../user-preferences";
 import { isDirectMessageChannel } from "../dm-utils";
 import { checkPublicationAccess, createSession } from "./control-plane-client";
-import { getAuthoritativeSlackSettings, type SlackSettings } from "../slack-settings";
+import {
+  getAuthoritativeSlackSettings,
+  resolveSlackDefaultModel,
+  type SlackSettings,
+} from "../slack-settings";
 import { deliverPrompt } from "./prompt-delivery";
 import { buildThreadSession, storeThreadSession } from "./thread-session-store";
 import {
@@ -84,15 +88,16 @@ export async function loadAuthoritativeSlackLaunchSettings(
       getAuthoritativeUserPreferences(env, userId),
     ]);
     if (!availability || !slackConfig) return null;
+    const slackDefaultModel = resolveSlackDefaultModel(slackConfig, availability.enabledModels);
     const userPreferences = resolveUserPreferences(
       prefs,
-      slackConfig.defaultModel ?? env.DEFAULT_MODEL,
+      slackDefaultModel ?? env.DEFAULT_MODEL,
       slackConfig.harness
     );
     const modelSource =
       userPreferences.modelOrigin === "app-home"
         ? "app-home"
-        : slackConfig.defaultModel
+        : slackDefaultModel
           ? "slack-default"
           : "system-default";
     return { ...availability, slackConfig, userPreferences, modelSource };

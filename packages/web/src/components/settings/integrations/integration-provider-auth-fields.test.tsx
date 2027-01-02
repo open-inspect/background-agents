@@ -107,6 +107,12 @@ describe("classification pins", () => {
     expect(classificationOnlyPinProvider("codex", "not-a-model")).toBeUndefined();
   });
 
+  it("names the classification provider when a retired session model uses another one", () => {
+    expect(classificationOnlyPinProvider("opencode", HAIKU, "openai/gpt-5.3-codex")).toBe(
+      "anthropic"
+    );
+  });
+
   it("keeps an API-key pin for the classification provider and drops a subscription pin", () => {
     expect(
       providerSelectionsForHarness(

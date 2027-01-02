@@ -295,6 +295,7 @@ describe("listAuthConnections", () => {
 describe("authProviderOf", () => {
   it("is the model's provider, else the provider a pin names that the harness runs", () => {
     expect(authProviderOf(GPT, "opencode", {})).toBe("openai");
+    expect(authProviderOf("openai/gpt-5.3-codex", "opencode", {})).toBe("openai"); // retired
     expect(authProviderOf("", "opencode", {})).toBeUndefined();
     expect(authProviderOf("", "codex", { openai: { mode: "api_key" } })).toBe("openai");
     // Claude Agent does not run OpenAI, so that pin says nothing about its provider.
@@ -547,6 +548,23 @@ describe("chooseAgentHarness", () => {
     expect(chooseAgentHarness(selection(), "claude", context).model).toBe(SONNET);
     const openai = selection({ model: GPT });
     expect(chooseAgentHarness(openai, "codex", context).model).toBe(GPT);
+  });
+
+  it("moves a retired model to its replacement when the harness runs it", () => {
+    const replacement = "openai/gpt-6-sol";
+    const options: ModelCategory[] = OPTIONS.map((group) =>
+      group.category === "OpenAI"
+        ? {
+            ...group,
+            models: [...group.models, { id: replacement, name: "GPT 6 Sol", description: "" }],
+          }
+        : group
+    );
+    const retired = selection({ model: "openai/gpt-5.3-codex", reasoningEffort: "high" });
+
+    expect(
+      chooseAgentHarness(retired, "codex", { ...context, enabledModelOptions: options })
+    ).toMatchObject({ model: replacement, reasoningEffort: "high" });
   });
 
   it("drops a pin the new harness cannot honour", () => {

@@ -3326,39 +3326,71 @@ describe("POST /interactions", () => {
     slackFetch.mockRestore();
   });
 
-  it("keeps a stored reasoning effort for the workspace default model when saving a harness", async () => {
+  it.each([
+    ["current", "openai/gpt-5.4", "openai/gpt-5.4"],
+    ["retired", "openai/gpt-5.3-codex", "openai/gpt-6-sol"],
+  ])(
+    "keeps a stored reasoning effort for a %s workspace default model when saving a harness",
+    async (_state, slackDefaultModel, runnableModel) => {
+      mockPublishView.mockResolvedValue({ ok: true });
+      const slackFetch = mockSlackFetch();
+      const env = makeSessionEnv([], {
+        slackDefaults: { model: slackDefaultModel },
+        enabledModels: [TEST_MODELS.default, runnableModel],
+      });
+      const kv = env.SLACK_KV as unknown as {
+        get: (key: string, type: string) => Promise<unknown>;
+        put: (key: string, value: string) => Promise<void>;
+      };
+      // No App Home model, so the effort applies to the Slack default model, not DEFAULT_MODEL.
+      await kv.put(
+        "user_prefs:U123",
+        JSON.stringify({ userId: "U123", reasoningEffort: "xhigh", updatedAt: 1 })
+      );
+      const ctx = makeCtx();
+
+      const response = await app.fetch(
+        slackInteractionRequest({
+          type: "block_actions",
+          user: { id: "U123" },
+          actions: [{ action_id: "select_harness", selected_option: { value: "opencode" } }],
+        }),
+        env,
+        ctx
+      );
+      expect(response.status).toBe(200);
+      await flushWaitUntil(ctx);
+
+      expect(await kv.get("user_prefs:U123", "json")).toEqual(
+        expect.objectContaining({ harness: "opencode", reasoningEffort: "xhigh" })
+      );
+
+      slackFetch.mockRestore();
+    }
+  );
+
+  it("offers a retired workspace default's replacement efforts while it is enabled", async () => {
     mockPublishView.mockResolvedValue({ ok: true });
     const slackFetch = mockSlackFetch();
     const env = makeSessionEnv([], {
-      slackDefaults: { model: "openai/gpt-5.4" },
-      enabledModels: [TEST_MODELS.default, "openai/gpt-5.4"],
+      slackDefaults: { model: "openai/gpt-5.3-codex" },
+      enabledModels: [TEST_MODELS.default, "openai/gpt-6-sol"],
     });
-    const kv = env.SLACK_KV as unknown as {
-      get: (key: string, type: string) => Promise<unknown>;
-      put: (key: string, value: string) => Promise<void>;
-    };
-    // No App Home model, so the effort applies to the Slack default model, not DEFAULT_MODEL.
-    await kv.put(
-      "user_prefs:U123",
-      JSON.stringify({ userId: "U123", reasoningEffort: "xhigh", updatedAt: 1 })
-    );
     const ctx = makeCtx();
 
-    const response = await app.fetch(
+    await app.fetch(
       slackInteractionRequest({
         type: "block_actions",
         user: { id: "U123" },
-        actions: [{ action_id: "select_harness", selected_option: { value: "opencode" } }],
+        actions: [{ action_id: "select_reasoning_effort", selected_option: { value: "none" } }],
       }),
       env,
       ctx
     );
-    expect(response.status).toBe(200);
     await flushWaitUntil(ctx);
 
-    expect(await kv.get("user_prefs:U123", "json")).toEqual(
-      expect.objectContaining({ harness: "opencode", reasoningEffort: "xhigh" })
-    );
+    const kv = env.SLACK_KV as unknown as { get: (key: string, type: string) => Promise<unknown> };
+    expect(await kv.get("user_prefs:U123", "json")).toMatchObject({ reasoningEffort: "none" });
 
     slackFetch.mockRestore();
   });

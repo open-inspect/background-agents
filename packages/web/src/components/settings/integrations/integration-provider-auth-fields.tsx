@@ -39,7 +39,8 @@ export function classificationOnlyPinProvider(
   if (!isClassificationProvider(provider)) return undefined;
   const pinnable = (SUBSCRIPTION_PROVIDER_IDS as readonly string[]).includes(provider);
   if (!pinnable) return undefined;
-  const sessionProvider = sessionModel ? getModelProviderId(sessionModel) : undefined;
+  const runnableSessionModel = getValidModelOrReplacement(sessionModel);
+  const sessionProvider = runnableSessionModel && getModelProviderId(runnableSessionModel);
   const sessionUsesIt = getHarnessesForProvider(provider).includes(harness);
   const otherSessionProvider = sessionProvider !== undefined && sessionProvider !== provider;
   if (sessionUsesIt && !otherSessionProvider) return undefined;

@@ -1479,6 +1479,21 @@ describe("SessionMessageQueue", () => {
     expect(h.sessionStatus.transition).toHaveBeenCalledWith("active");
   });
 
+  it("checks a prompt's effort against the replacement of a retired session model", async () => {
+    const h = buildQueue();
+    h.repository.getSession.mockReturnValue(createSession({ model: "openai/gpt-5.3-codex" }));
+
+    await h.queue.handlePromptMessage({} as WebSocket, createClientInfo(), {
+      content: "hello",
+      reasoningEffort: "high",
+    });
+
+    expect(h.repository.createMessageWithAttachments).toHaveBeenCalledWith(
+      expect.objectContaining({ model: null, reasoningEffort: "high" }),
+      expect.anything()
+    );
+  });
+
   it("deduplicates a correlated web prompt before attachment lookup or mutation", async () => {
     const h = buildQueue();
     mockPromptRequest(

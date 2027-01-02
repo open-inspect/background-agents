@@ -9,7 +9,7 @@ import {
   type GitHubGlobalConfig,
   type ResolvedGitHubAutofixSettings,
 } from "@open-inspect/shared";
-import { isValidModel, type ModelCategory } from "@open-inspect/shared/models";
+import type { ModelCategory } from "@open-inspect/shared/models";
 import type { ProviderConnection } from "@open-inspect/shared/model-providers";
 import {
   DEFAULT_HARNESS,
@@ -18,7 +18,7 @@ import {
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
-import { shouldClearModelForHarness } from "@/lib/session-harness";
+import { isUnusableDefaultModel } from "@/lib/session-harness";
 import { resolveAgentConfig, type AgentSelection } from "@/lib/auth-connections";
 import { useAgentConfigContext } from "@/hooks/use-auth-connections";
 import { AgentConfigFields } from "@/components/agent-config-fields";
@@ -132,8 +132,7 @@ export function GlobalSettingsSection({
   // the new harness cannot run is cleared, mirroring the composer behavior.
   const harnessNeedsModel = getHarnessCapabilities(harness).modelFamilies !== "any";
   const invalidModelSelection =
-    (harnessNeedsModel && !model) ||
-    (model !== "" && (!isValidModel(model) || shouldClearModelForHarness(harness, model)));
+    (harnessNeedsModel && !model) || isUnusableDefaultModel(harness, model);
   const selection: AgentSelection = {
     harness,
     model,

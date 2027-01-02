@@ -16,7 +16,7 @@ import {
   DEFAULT_HARNESS,
   getHarnessLabel,
   getHarnessReasoningConfig,
-  HARNESS_IDS,
+  isRecognizedReasoningEffort,
   isValidHarnessReasoningEffort,
   resolveSelectableModel,
   type HarnessId,
@@ -167,9 +167,7 @@ export function applyInlineModelOverrides(
     configuredEffort &&
     (options.model
       ? isValidHarnessReasoningEffort(harness, model, configuredEffort)
-      : HARNESS_IDS.some((candidate) =>
-          isValidHarnessReasoningEffort(candidate, model, configuredEffort)
-        ))
+      : isRecognizedReasoningEffort(model, configuredEffort))
       ? configuredEffort
       : null;
   return { ok: true, selection: { model, reasoningEffort } };

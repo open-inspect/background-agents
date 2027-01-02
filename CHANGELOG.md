@@ -9,6 +9,12 @@ New features, integrations, and notable improvements to Open-Inspect — newest 
 enable Grok 4.7 under **Settings > Models**. See
 [Choosing a model](packages/docs/content/docs/models/choosing-a-model.mdx#xai--supergrok).
 
+**Saved selections survive a model's removal.** Integration settings can be saved while their
+default model is a removed one. Slack uses a removed default's replacement once it is enabled under
+**Settings > Models**, and until then the deployment default. Changing your branch in the Slack
+app's Home tab keeps your saved model and effort, and a reasoning effort chosen for a follow-up
+applies in sessions started on a removed model.
+
 ## December 28, 2026
 
 **Kimi K3.2 Flash and Claude Sonnet 5.6 default.** Adds `opencode-go/kimi-k3.2-flash` and

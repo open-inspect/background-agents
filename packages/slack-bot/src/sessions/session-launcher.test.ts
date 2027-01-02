@@ -15,6 +15,7 @@ import type * as ThreadSessionStoreModule from "./thread-session-store";
 import {
   announceLaunchedSession,
   LAUNCH_PLAN_BUDGET_MS,
+  loadAuthoritativeSlackLaunchSettings,
   startSessionAndSendPrompt,
   type SlackLaunchSettings,
 } from "./session-launcher";
@@ -117,6 +118,34 @@ beforeEach(() => {
   vi.mocked(postLaunchPlan).mockResolvedValue({ kind: "posted", ts: "111.444" });
   vi.mocked(checkPublicationAccess).mockResolvedValue("allowed");
   vi.mocked(armSoloThread).mockResolvedValue(false);
+});
+
+describe("loadAuthoritativeSlackLaunchSettings", () => {
+  it.each([
+    ["enabled", "openai/gpt-6-sol", "openai/gpt-6-sol", "slack-default"],
+    ["not enabled", TEST_MODELS.default, TEST_MODELS.default, "system-default"],
+  ])(
+    "resolves a retired Slack default whose replacement is %s",
+    async (_state, enabledModel, model, modelSource) => {
+      const fetch = vi.fn(async (input: RequestInfo | URL) =>
+        String(input).includes("/model-preferences")
+          ? Response.json({ enabledModels: [enabledModel] })
+          : Response.json({ settings: { defaults: { model: "openai/gpt-5.3-codex" } } })
+      );
+      const env = {
+        ...makeEnv(),
+        SERVICE_AUTH_SECRET: "test-secret",
+        DEFAULT_MODEL: TEST_MODELS.default,
+        CONTROL_PLANE: { fetch },
+        SLACK_KV: { get: vi.fn(async () => null) },
+      } as unknown as Env;
+
+      const settings = await loadAuthoritativeSlackLaunchSettings(env, "U123");
+
+      expect(settings).toMatchObject({ modelSource, userPreferences: { model } });
+      expect(fetch).toHaveBeenCalledTimes(2);
+    }
+  );
 });
 
 describe("startSessionAndSendPrompt team boundaries", () => {

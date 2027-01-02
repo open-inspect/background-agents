@@ -4,6 +4,7 @@ import type { HarnessId } from "@open-inspect/shared/harnesses";
 import { publishView } from "@open-inspect/shared/slack";
 import type * as SlackModule from "@open-inspect/shared/slack";
 import type * as BranchPreferencesModule from "../branch-preferences";
+import type * as SlackSettingsModule from "../slack-settings";
 import type { Env } from "../types";
 import type { AppHomeView } from "./slack-types";
 import { publishAppHome } from "./publisher";
@@ -17,7 +18,8 @@ vi.mock("../branch-preferences", async (importOriginal) => ({
   getUserRepoBranchPreferences: vi.fn(async () => new Map()),
 }));
 vi.mock("../classifier/repos", () => ({ getAvailableRepos: vi.fn(async () => []) }));
-vi.mock("../slack-settings", () => ({
+vi.mock("../slack-settings", async (importOriginal) => ({
+  ...(await importOriginal<typeof SlackSettingsModule>()),
   getSlackSettings: vi.fn(async () => ({ harness: "opencode" })),
 }));
 

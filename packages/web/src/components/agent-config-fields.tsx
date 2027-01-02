@@ -9,6 +9,7 @@ import {
   reconcileProviderSelectionsForHarness,
   type HarnessId,
 } from "@open-inspect/shared/harnesses";
+import { getValidModelOrReplacement } from "@open-inspect/shared/models";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
 import { AuthProviderSelect } from "@/components/auth-provider-select";
 import { Button } from "@/components/ui/button";
@@ -166,7 +167,10 @@ export function AgentConfigFields({
     authOverride === true;
   const effortModel = selection.model || (variant === "override" ? inheritedModel : undefined);
   const reasoningConfig = effortModel
-    ? getHarnessReasoningConfig(view.harness, effortModel)
+    ? getHarnessReasoningConfig(
+        view.harness,
+        getValidModelOrReplacement(effortModel) ?? effortModel
+      )
     : undefined;
   const efforts = reasoningConfig?.efforts ?? [];
   const modelListed = view.modelOptions.some((group) =>
