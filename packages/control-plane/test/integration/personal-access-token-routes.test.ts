@@ -565,6 +565,40 @@ describe("prompting a session with a token", () => {
     ).toEqual([{ mcp_eligible: 0 }]);
   });
 
+  it("queues a repeated clientRequestId once and finds it by that id", async () => {
+    const { stub, sessionName } = await initSession({ userId: OWNER });
+    const token = await issueToken(OWNER, ["sessions.read", "sessions.collaborate"]);
+    const send = (content: string) =>
+      withToken(token, `/sessions/${sessionName}/prompt`, {
+        method: "POST",
+        body: { content, clientRequestId: "send:1" },
+      });
+    const lookup = async () => {
+      const response = await withToken(
+        token,
+        `/sessions/${sessionName}/prompt-request?clientRequestId=${encodeURIComponent("send:1")}`
+      );
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect(await lookup()).toEqual({ messageId: null });
+
+    const [first, second] = await Promise.all([send("Fix the bug"), send("Fix the bug")]);
+    const { messageId } = await first.json<{ messageId: string }>();
+    await expect(second.json()).resolves.toMatchObject({ messageId });
+    expect(await lookup()).toEqual({ messageId });
+
+    const conflicting = await send("Fix a different bug");
+    expect(conflicting.status).toBe(409);
+    await expect(conflicting.json()).resolves.toMatchObject({ code: "PROMPT_REQUEST_CONFLICT" });
+
+    await queryDO(stub, "UPDATE session SET status = 'archived'");
+    const late = await send("Fix the bug");
+    expect(late.status).toBe(200);
+    await expect(late.json()).resolves.toMatchObject({ messageId, deduplicated: true });
+    expect(await queryDO(stub, "SELECT id FROM messages")).toEqual([{ id: messageId }]);
+  });
+
   it("loses sessions.collaborate without sessions.read, which every session's admission needs", async () => {
     const { stub, sessionName } = await initSession({ userId: OWNER });
     // Issued straight into storage: issuance refuses this grant, but a grant can outlive a rule.

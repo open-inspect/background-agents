@@ -43,15 +43,19 @@ export interface ClaimedUserMessage {
 /** Thrown inside the claim transaction to roll it back when an absorbed message moved on. */
 class BatchMemberUnavailableError extends Error {}
 
-/** What a retried request id resolves to: the message that delivered it, and who sent it. */
+/** What a retried request id resolves to: the prompt it queued, and who sent it. */
 export interface PromptRequestMatch {
+  /** The message the request queued; its `messages` row is gone once a batch absorbs it. */
   messageId: string;
+  /** The message whose turn delivers it: its own, or the lead of the batch that absorbed it. */
+  deliveringMessageId: string;
   authorId: string;
   requestFingerprint: string | null;
 }
 
 const promptRequestMatchRowSchema = z.object({
   message_id: z.string(),
+  delivering_message_id: z.string(),
   author_id: z.string(),
   request_fingerprint: z.string().nullable(),
 });
@@ -347,18 +351,19 @@ export class MessageRepository {
   }
 
   /**
-   * The prompt a client request id was queued as. A request absorbed into a batch resolves to the
-   * batch's lead, with its own author and fingerprint, so a retry is not queued a second time.
+   * The prompt a client request id was queued as. A request absorbed into a batch is still found,
+   * with its own message id, author and fingerprint, so a retry is not queued a second time.
    */
   findPromptRequest(clientRequestId: string): PromptRequestMatch | null {
     const own = this.sql.exec(
-      `SELECT id AS message_id, author_id, request_fingerprint
+      `SELECT id AS message_id, id AS delivering_message_id, author_id, request_fingerprint
        FROM messages WHERE client_request_id = ?`,
       clientRequestId
     );
     const absorbed = () =>
       this.sql.exec(
-        `SELECT lead_id AS message_id, author_id, request_fingerprint
+        `SELECT member_id AS message_id, lead_id AS delivering_message_id, author_id,
+                request_fingerprint
          FROM message_batch_members WHERE client_request_id = ?`,
         clientRequestId
       );
@@ -368,6 +373,7 @@ export class MessageRepository {
     return row
       ? {
           messageId: row.message_id,
+          deliveringMessageId: row.delivering_message_id,
           authorId: row.author_id,
           requestFingerprint: row.request_fingerprint,
         }

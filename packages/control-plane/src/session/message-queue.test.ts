@@ -177,7 +177,12 @@ function mockPromptRequest(
 ): void {
   h.repository.findPromptRequest.mockReturnValue(
     row
-      ? { messageId: row.id, authorId: row.author_id, requestFingerprint: row.request_fingerprint }
+      ? {
+          messageId: row.id,
+          deliveringMessageId: row.id,
+          authorId: row.author_id,
+          requestFingerprint: row.request_fingerprint,
+        }
       : null
   );
 }
@@ -705,6 +710,35 @@ describe("SessionMessageQueue", () => {
     expect(h.participantService.create).not.toHaveBeenCalled();
     expect(h.repository.createMessageWithAttachments).not.toHaveBeenCalled();
     expect(h.sessionStatus.transition).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an archived session", "archived" as const, null],
+    ["a held sandbox", "active" as const, "Sandbox recovery required"],
+  ])("answers a repeated API prompt with its original on %s", async (_name, status, hold) => {
+    const h = buildQueue(
+      () => false,
+      () => hold
+    );
+    h.repository.getSession.mockReturnValue(createSession({ status }));
+    mockPromptRequest(
+      h,
+      createMessage({
+        id: "msg-original",
+        client_request_id: "request-1",
+        request_fingerprint: await fingerprintWebPrompt("part-1", { content: "Continue" }),
+      })
+    );
+
+    await expect(
+      h.queue.enqueuePromptFromApi({
+        content: "Continue",
+        authorId: "user-1",
+        source: "api",
+        clientRequestId: "request-1",
+      })
+    ).resolves.toMatchObject({ messageId: "msg-original", deduplicated: true });
+    expect(h.repository.createMessageWithAttachments).not.toHaveBeenCalled();
   });
 
   it("rechecks the safety hold after asynchronous prompt fingerprinting", async () => {

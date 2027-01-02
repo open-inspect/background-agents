@@ -194,13 +194,19 @@ describe("MessageRepository", () => {
   it("looks up idempotent requests and unfinished positions", () => {
     const positions = `SELECT id FROM messages WHERE status IN ('pending', 'processing')
        ORDER BY CASE status WHEN 'processing' THEN 0 ELSE 1 END, created_at ASC, rowid ASC`;
-    // An absorbed request resolves to its batch's lead, with its own author and fingerprint.
+    // An absorbed request keeps its own ID, author and fingerprint beside its batch's lead.
     mock.setMatchingData(/FROM message_batch_members WHERE client_request_id = \?/, [
-      { message_id: "msg-2", author_id: "p-1", request_fingerprint: "fp" },
+      {
+        message_id: "msg-3",
+        delivering_message_id: "msg-2",
+        author_id: "p-1",
+        request_fingerprint: "fp",
+      },
     ]);
     mock.setData(positions, [{ id: "msg-1" }, { id: "msg-2" }]);
     expect(repository.findPromptRequest("request-1")).toEqual({
-      messageId: "msg-2",
+      messageId: "msg-3",
+      deliveringMessageId: "msg-2",
       authorId: "p-1",
       requestFingerprint: "fp",
     });
