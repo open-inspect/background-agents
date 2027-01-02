@@ -474,6 +474,24 @@ export const TOOLS: ToolDefinition[] = [
       client.post(`/sessions/${encodeURIComponent(args.session_id)}/unarchive`, {}),
   }),
   defineTool({
+    name: "retire_session_sandbox",
+    scopes: ["sessions.read", "sessions.lifecycle"],
+    title: "Save and stop a session's sandbox",
+    readOnly: false,
+    destructive: true,
+    description:
+      "Save a session's work, stop its sandbox, and report whether the stop is confirmed. A " +
+      "prompt in progress is interrupted and ends unsuccessfully, and queued prompts wait until " +
+      "resume_session. Outcome stopped means nothing is running any more; stopping means it is " +
+      "still saving, so call again in about a minute. A 409 means the sandbox may still be " +
+      "running, and calling again tries again. If the work cannot be saved, or saving keeps " +
+      "failing for about 30 minutes, the sandbox is stopped anyway and changes since the last " +
+      "save are lost.",
+    inputSchema: { session_id: sessionId },
+    run: (client, args) =>
+      client.post(`/sessions/${encodeURIComponent(args.session_id)}/retire-sandbox`, {}),
+  }),
+  defineTool({
     name: "resume_session",
     scopes: ["sessions.read", "sessions.lifecycle"],
     title: "Resume a paused session",

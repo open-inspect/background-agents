@@ -113,6 +113,7 @@ export const SessionInternalPaths = {
   wsToken: "/internal/ws-token",
   archive: "/internal/archive",
   unarchive: "/internal/unarchive",
+  retireSandbox: "/internal/retire-sandbox",
   resume: "/internal/resume",
   expireDraft: "/internal/expire-draft",
   expireSandbox: "/internal/expire-sandbox",

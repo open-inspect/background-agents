@@ -97,6 +97,7 @@ import type {
   SandboxWorkAdmission,
   SandboxPushAdmission,
   SandboxResumeOutcome,
+  SandboxRetirementOutcome,
 } from "./ports";
 import { shutdownPolicyForLaunch, type ShutdownLifecyclePolicy } from "./shutdown-policy";
 import type { SandboxAccess } from "./sandbox-access";
@@ -185,6 +186,8 @@ export interface SandboxShutdownLifecycle extends VmStartupReconciliationShutdow
   recover(action: ShutdownRecoveryAction): Promise<void>;
   /** Forgets a stopped sandbox once its retention ends; the caller deletes it. */
   expireStopped(providerObjectId: string, retention: SandboxRetentionConfig): SandboxExpiryOutcome;
+  /** Saves and stops the source, reporting whether the provider confirmed the stop. */
+  retireSandbox(): Promise<SandboxRetirementOutcome>;
   /** Releases a saved pause for an already-authorized caller, and nothing else. */
   resumePaused(): SandboxResumeOutcome;
   /** Returns the safe public projection, excluding private provider handles and recovery receipts. */
@@ -2156,6 +2159,12 @@ export class SandboxLifecycleManager
 
   recoverShutdown(action: ShutdownRecoveryAction): Promise<void> {
     return this.shutdown.recover(action);
+  }
+
+  async retireSandbox(): Promise<SandboxRetirementOutcome> {
+    // A shutdown claimed while the provider call is in flight discards the handle it returns.
+    if (this.isSpawningSandbox || this.providerStartupPending) return "unconfirmed";
+    return this.shutdown.retireSandbox();
   }
 
   resumePaused(): SandboxResumeOutcome {

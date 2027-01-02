@@ -1,6 +1,7 @@
 import type {
   SandboxExpiry,
   SandboxResumeOutcome,
+  SandboxRetirementOutcome,
   SandboxSessionCommands,
 } from "../../../sandbox/lifecycle/ports";
 import type { SandboxShutdownState } from "@open-inspect/shared/types/sandbox-shutdown";
@@ -39,6 +40,12 @@ function archiveResponse(
 ): Response {
   return Response.json({ ...fields, outcome }, { status: SESSION_ARCHIVE_HTTP_STATUS[outcome] });
 }
+
+const RETIREMENT_HTTP_STATUS = {
+  stopped: 200,
+  stopping: 202,
+  unconfirmed: 409,
+} as const satisfies Record<SandboxRetirementOutcome, number>;
 
 const RESUME_HTTP_STATUS = {
   resumed: 200,
@@ -286,6 +293,19 @@ export class SessionLifecycleHandler {
     return Response.json({ status: settled });
   }
 
+  /** Save and stop the sandbox after route-level lifecycle authorization has succeeded. */
+  async retireSandbox(): Promise<Response> {
+    if (!this.sessionCoreRepository.getSession()) {
+      return Response.json({ error: "Session not found" }, { status: 404 });
+    }
+    const outcome = await this.sandboxLifecycle.retireSandbox();
+    return this.sandboxCommandResponse(
+      outcome,
+      RETIREMENT_HTTP_STATUS[outcome],
+      "The sandbox stop could not be confirmed; it may still be running"
+    );
+  }
+
   /** Continue a paused session after route-level lifecycle authorization has succeeded. */
   resume(): Response {
     const session = this.sessionCoreRepository.getSession();
@@ -296,15 +316,21 @@ export class SessionLifecycleHandler {
       return Response.json({ error: `Session is ${session.status}` }, { status: 409 });
     }
     const outcome = this.sandboxLifecycle.resumePaused();
-    const sandboxPreservation = this.sandboxLifecycle.shutdownSnapshot();
-    const error =
-      outcome === "unavailable"
-        ? { error: "The session cannot be resumed from its current sandbox state" }
-        : {};
-    return Response.json(
-      { ...error, outcome, sandboxPreservation },
-      { status: RESUME_HTTP_STATUS[outcome] }
+    return this.sandboxCommandResponse(
+      outcome,
+      RESUME_HTTP_STATUS[outcome],
+      "The session cannot be resumed from its current sandbox state"
     );
+  }
+
+  private sandboxCommandResponse(
+    outcome: SandboxRetirementOutcome | SandboxResumeOutcome,
+    status: 200 | 202 | 409,
+    refusal: string
+  ): Response {
+    const sandboxPreservation = this.sandboxLifecycle.shutdownSnapshot();
+    const error = status === 409 ? { error: refusal } : {};
+    return Response.json({ ...error, outcome, sandboxPreservation }, { status });
   }
 
   async cancel(): Promise<Response> {

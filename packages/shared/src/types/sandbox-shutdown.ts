@@ -35,6 +35,8 @@ export const sandboxShutdownSchema = z.object({
   discardAvailable: z.boolean().optional(),
   /** Queued work requires an explicit user resume after an active prompt was interrupted. */
   continuationPaused: z.boolean().optional(),
+  /** The provider confirmed that this sandbox stopped, whether or not its work was saved. */
+  stopConfirmed: z.boolean().optional(),
 });
 
 export type SandboxShutdownState = z.infer<typeof sandboxShutdownSchema>;

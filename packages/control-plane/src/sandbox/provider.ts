@@ -413,6 +413,8 @@ export interface StopConfig {
 export interface StopResult {
   /** Whether the stop succeeded */
   success: boolean;
+  /** The provider accepted the stop but the sandbox has not been observed stopped. */
+  stopPending?: boolean;
   /** Error message if stop failed */
   error?: string;
 }

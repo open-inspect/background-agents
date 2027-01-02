@@ -652,6 +652,28 @@ describe("final graceful shutdown lifecycle integration", () => {
     expect(f.shutdown.requestShutdown).toHaveBeenCalledExactlyOnceWith("session_archived");
   });
 
+  it("does not retire a sandbox while the provider call that creates it is in flight", async () => {
+    let finishCreate!: () => void;
+    const created = new Promise<void>((resolve) => (finishCreate = resolve));
+    const createSandbox = vi.fn(async () => {
+      await created;
+      throw new Error("create failed");
+    });
+    const f = fixture(
+      createMockProvider({ createSandbox }),
+      createMockSandbox({ status: "pending", modal_object_id: null })
+    );
+    const spawning = f.manager.spawnSandbox();
+    await vi.waitFor(() => expect(createSandbox).toHaveBeenCalled());
+
+    expect(await f.manager.retireSandbox()).toBe("unconfirmed");
+    expect(f.shutdown.retireSandbox).not.toHaveBeenCalled();
+
+    finishCreate();
+    await spawning;
+    expect(await f.manager.retireSandbox()).toBe("stopped");
+  });
+
   it("keeps a sandbox whose snapshots stop it running after a finished turn", async () => {
     const sandbox = createMockSandbox({ status: "ready" });
     const f = fixture(
