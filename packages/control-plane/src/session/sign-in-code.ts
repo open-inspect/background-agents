@@ -12,10 +12,12 @@ export const SIGN_IN_CODE_PLACEHOLDER = "Sign-in code sent";
 // Mirrors `looks_like_code` in sandbox_runtime/harness/antigravity/signin.py:
 // a message the harness would redeem as a code is the one kept out of history.
 // Google shows a code starting `4/`, or the address bar holds the redirect with it.
-const SIGN_IN_CODE = /^(?:4(?:\/|%2F)\S{10,}|https?:\/\/\S+[?&]code=\S+)$/i;
+// JavaScript and Python disagree on what whitespace is, so the margin class is their union.
+const SIGN_IN_CODE =
+  // eslint-disable-next-line no-control-regex
+  /^[\s\x1c-\x1f\x85\ufeff]*(?:4(?:\/|%2F)[!-~]{10,}|https?:\/\/[!-~]+[?&]code=[!-~]+)[\s\x1c-\x1f\x85\ufeff]*$/i;
 const MAX_SIGN_IN_CODE_CHARS = 4096;
 
 export function looksLikeSignInCode(text: string): boolean {
-  const code = text.trim();
-  return code.length <= MAX_SIGN_IN_CODE_CHARS && SIGN_IN_CODE.test(code);
+  return text.length <= MAX_SIGN_IN_CODE_CHARS && SIGN_IN_CODE.test(text);
 }

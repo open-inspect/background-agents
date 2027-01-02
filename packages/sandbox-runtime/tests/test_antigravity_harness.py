@@ -242,6 +242,18 @@ async def test_first_session_signs_in_then_runs_the_stashed_request(tmp_path, ag
     assert pending == [{"type": "sign_in_pending", "pending": False}]
 
 
+async def test_agy_gets_the_code_without_what_was_pasted_around_it(tmp_path, agy):
+    harness = _harness(tmp_path, agy, managed=False)
+    try:
+        await _run(harness, "hello", "m1")
+        await _run(harness, "\ufeff4/0AfakeAuthorizationCode123\x85", "m2", sign_in_code=True)
+    finally:
+        await harness.close()
+
+    saved = json.loads(credential_path(tmp_path / "state").read_text())
+    assert saved["token"]["refresh_token"] == "r-4/0AfakeAuthorizationCode123"
+
+
 async def test_a_stopped_sign_in_is_cleared_on_the_next_turn(tmp_path, agy):
     harness = _harness(tmp_path, agy, managed=False)
     try:
@@ -453,6 +465,13 @@ def test_reply_text_is_cumulative_and_bounded(monkeypatch):
     [
         ("4/0AfakeAuthorizationCode123", True),
         ("4%2F0AfakeAuthorizationCode123", True),
+        # The same cases as the control plane's sign-in-code.test.ts: a code only one side
+        # recognizes is redeemed here but kept in the session's history there.
+        ("\x854/0AfakeAuthorizationCode123\x1f", True),
+        ("\ufeff4/0AfakeAuthorizationCode123\xa0", True),
+        ("4/0AfakeAuthorization\x85Code123", False),
+        ("4/0AfakeAuthorization\ufeffCode123", False),
+        ("4/0Afa\u212aeAuthorizationCode123", False),
         ("https://antigravity.google/oauth-callback?code=4/0Aabc&state=x", True),
         ("https://antigravity.google/oauth-callback?state=x&code=4%2F0Aabc", True),
         ("https://github.com/acme/web/pull/2767", False),

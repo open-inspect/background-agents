@@ -32,7 +32,12 @@ _SIGNED_IN = re.compile(rb"Logged in as (\S+?)\.?\s*$", re.MULTILINE)
 # ("4/0A..."), or the page's own URL, which carries one. Mirrors
 # ``looksLikeSignInCode`` in the control plane; a commit SHA, a branch name or an
 # ordinary link must not match.
-_CODE = re.compile(r"^(?:4(?:/|%2F)\S{10,}|https?://\S+[?&]code=\S+)$", re.IGNORECASE)
+# Python and JavaScript disagree on what whitespace is, so the margin is their union.
+_MARGIN = r"[\s\x1c-\x1f\x85\ufeff]*"
+# Inside the code, `a` keeps `i` from also matching non-ASCII letters, as in JavaScript.
+_CODE = re.compile(
+    rf"{_MARGIN}((?ai:4(?:/|%2F)[!-~]{{10,}}|https?://[!-~]+[?&]code=[!-~]+)){_MARGIN}"
+)
 _MAX_CODE_CHARS = 4096
 
 
@@ -40,9 +45,13 @@ class SignInError(RuntimeError):
     """The sign-in could not start or the code was not accepted. The message is user-facing."""
 
 
+def _find_code(text: str) -> str | None:
+    match = _CODE.fullmatch(text) if len(text) <= _MAX_CODE_CHARS else None
+    return match.group(1) if match else None
+
+
 def looks_like_code(text: str) -> bool:
-    code = text.strip()
-    return len(code) <= _MAX_CODE_CHARS and bool(_CODE.match(code))
+    return _find_code(text) is not None
 
 
 class AgySignIn:
@@ -93,7 +102,7 @@ class AgySignIn:
             raise SignInError("The sign-in link expired")
         mark = len(self._output)
         try:
-            process.stdin.write(code.strip().encode() + b"\n")
+            process.stdin.write((_find_code(code) or code.strip()).encode() + b"\n")
             await process.stdin.drain()
             async with asyncio.timeout(EXCHANGE_TIMEOUT_SECONDS):
                 await wait_for_process_exit(process)
