@@ -872,7 +872,7 @@ function RepoOverrideRow({
           selection={selection}
           context={context}
           inheritedHarness={inheritedHarness}
-          inheritedModel={getValidModelOrDefault(inheritedModel)}
+          inheritedModel={inheritedModel && getValidModelOrDefault(inheritedModel)}
           authOverride={authOverride}
           inheritedProviderSelections={inheritedProviderSelections ?? {}}
           onReset={() => {

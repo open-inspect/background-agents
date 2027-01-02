@@ -51,7 +51,11 @@ interface AgentConfigFieldsProps {
   variant: "global" | "override";
   /** The harness an override inherits; offered as the "inherit" harness when it fits. */
   inheritedHarness?: HarnessId;
-  /** Override only: the model a level without its own runs, whose effort it can still override. */
+  /**
+   * Override only: the model a level without its own runs, whose effort it can still override.
+   * Leave it out when the level above names none: the bot then runs its deployment's default model,
+   * which is not known here, so a saved effort can only be cleared.
+   */
   inheritedModel?: string;
   /**
    * Override only: whether the level replaces the pins of the level above. While it does not, the
@@ -314,10 +318,10 @@ export function AgentConfigFields({
         </>
       )}
 
-      {showEffort && (view.provider || effortModel) && (
+      {showEffort && (view.provider || effortModel || selection.reasoningEffort) && (
         <Field label={labels.effort} layout={layout}>
           <Select
-            disabled={disabled || !reasoningConfig}
+            disabled={disabled || (!reasoningConfig && !selection.reasoningEffort)}
             value={selection.reasoningEffort || MODEL_DEFAULT_VALUE}
             onValueChange={(effort) =>
               onChange(

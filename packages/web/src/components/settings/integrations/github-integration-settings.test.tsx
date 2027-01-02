@@ -1292,6 +1292,35 @@ describe("GitHubIntegrationSettings", () => {
     expect(sent(1)).toEqual(auth);
   });
 
+  it("only clears a saved effort while the inherited model is unknown", async () => {
+    const user = userEvent.setup();
+    setupSWR({
+      global: { defaults: { autoReviewOnOpen: true } },
+      repos: [
+        { repo: "acme/web", settings: { reasoningEffort: "high" } },
+        { repo: "acme/api", settings: { autoReviewOnOpen: false } },
+      ],
+      availableRepos: [repo("acme/web"), repo("acme/api")],
+    });
+    fetchMock.mockImplementation(async () => okJson({}));
+    render(<GitHubIntegrationSettings />);
+    expect(
+      within(repoOverrideRow("acme/api")).queryByRole("combobox", { name: "Reasoning effort" })
+    ).not.toBeInTheDocument();
+
+    const row = repoOverrideRow("acme/web");
+    await user.click(within(row).getByRole("combobox", { name: "Reasoning effort" }));
+    expect(await screen.findByRole("option", { name: "high" })).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    );
+    expect(screen.queryByRole("option", { name: "max" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "Use global effort" }));
+    await user.click(within(row).getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string).settings).toEqual({});
+  });
+
   it("labels the repo effort reset as inheriting the global effort", async () => {
     const user = userEvent.setup();
     setupSWR({
