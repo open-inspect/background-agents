@@ -720,8 +720,7 @@ modelProviderAccountRoutes.post(
       const now = Date.now();
       let confirmed: { meta: { changes: number } };
       try {
-        [, , confirmed] = await ctx.db.batch([
-          ...store.bindRetireOtherPendingWithSameReport(id, ctx.principal.userId, now),
+        [confirmed] = await ctx.db.batch([
           store.bindConfirmPending(id, ctx.principal.userId, now),
           new ProviderUserDefaultStore(ctx.db).bindSetIfMissingAfterChange(
             ctx.principal.userId,

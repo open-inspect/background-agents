@@ -573,18 +573,25 @@ describe("in-session Google sign-in", () => {
     expect(pending.map((account) => account?.archivedAt)).toEqual([null, null]);
     expect(pending[0]?.displayName).not.toBe(pending[1]?.displayName);
 
-    // Confirming one from the owner's browser retires the other.
     expect((await confirmAccount(own.accountId)).status).toBe(200);
-    expect((await store.getById(stray.accountId))?.archivedAt).toEqual(expect.any(Number));
     expect(await store.getById(own.accountId)).toMatchObject({
       displayName: "owner@example.com",
       status: "active",
     });
-    // The session that signed in to the retired one goes on, on the confirmed account.
+    // The address is only the sandbox's claim, so sharing one gives the other session nothing:
+    // it stays on the sign-in it made itself, which cannot be confirmed under the same address.
     expect(
       await new SessionIndexStore(env.DB).getProviderAuthForProvider(first, "google")
-    ).toMatchObject({ authMode: "provider_account", providerAccountId: own.accountId });
-    expect((await confirmAccount(stray.accountId)).status).toBe(404);
+    ).toMatchObject({ authMode: "provider_account", providerAccountId: stray.accountId });
+    const served = await fetchRuntimeCredential(first, "sandbox-token", "sandbox-1", "google");
+    expect(served.status).toBe(200);
+    expect(await served.text()).toContain("1//stray");
+    expect((await confirmAccount(stray.accountId)).status).toBe(409);
+    expect(await store.getById(stray.accountId)).toMatchObject({
+      archivedAt: null,
+      status: "disabled",
+      pendingConfirmation: true,
+    });
   });
 
   it("keeps one pending sign-in per session, bound to the latest upload", async () => {
@@ -728,14 +735,22 @@ describe("in-session Google sign-in", () => {
       .bind(OWNER)
       .all<{ id: string }>();
     expect(rows.results).toHaveLength(2);
-    expect((await confirmAccount(rows.results[0].id)).status).toBe(200);
+    const [confirmed, other] = rows.results;
+    expect((await confirmAccount(confirmed.id)).status).toBe(200);
+    expect((await confirmAccount(other.id)).status).toBe(409);
     const live = await env.DB.prepare(
-      `SELECT id FROM model_provider_accounts
+      `SELECT id, status FROM model_provider_accounts
        WHERE provider = 'google' AND created_by = ? AND archived_at IS NULL`
     )
       .bind(OWNER)
       .all();
-    expect(live.results).toEqual([{ id: rows.results[0].id }]);
+    expect(live.results).toHaveLength(2);
+    expect(live.results).toEqual(
+      expect.arrayContaining([
+        { id: confirmed.id, status: "active" },
+        { id: other.id, status: "disabled" },
+      ])
+    );
   });
 
   it("never delivers an account to another user's session", async () => {

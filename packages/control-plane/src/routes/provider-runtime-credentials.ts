@@ -305,8 +305,8 @@ async function handleSignedInCredential(
   // never replaces, re-activates, rebinds or archives an account that belongs
   // to another session or that the owner confirmed. Pending accounts are
   // named by session, so several may report the same address without blocking
-  // each other; the owner confirms one from their own browser, which retires
-  // the rest.
+  // each other. The owner confirms one from their own browser; the rest stay
+  // usable only in the session that uploaded them.
   const reportedEmail = file.email ? file.email.slice(0, DISPLAY_NAME_MAX_LENGTH) : null;
   if (reportedEmail) {
     const confirmed = (await accounts.list(provider)).find(
